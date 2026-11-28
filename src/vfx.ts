@@ -21,7 +21,7 @@ export interface Projectile {
   color: number;
   piercing: boolean;
   hitOnce: boolean;
-  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake';
+  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'wave';
   tag?: 'gojo_blue' | 'gojo_red';
   controlTime?: number;
   tickCooldown?: number;
@@ -345,6 +345,145 @@ export class VfxManager {
     this.domainTimer = duration;
   }
 
+  public spawnEarthquakeRocks(center: THREE.Vector3) {
+    const group = new THREE.Group();
+    group.position.copy(center);
+
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.9,
+      metalness: 0.1,
+    });
+    const fissureMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+    });
+
+    // Center fissure crack
+    const fissure = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 16), fissureMat);
+    fissure.rotation.x = -Math.PI / 2;
+    fissure.position.y = 0.08;
+    group.add(fissure);
+
+    const rocks: { mesh: THREE.Mesh; side: number; targetY: number }[] = [];
+    for (let i = 0; i < 10; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const zOff = (Math.floor(i / 2) - 2) * 2.8;
+      const size = 1.0 + Math.random() * 1.1;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), rockMat);
+      rock.position.set(side * (1.2 + Math.random() * 1.0), -1.8, zOff);
+      rock.rotation.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
+      group.add(rock);
+      rocks.push({ mesh: rock, side, targetY: 1.4 + Math.random() * 1.8 });
+    }
+
+    this.scene.add(group);
+    this.spawnShockwave(center, 0x7dd3fc, 15, 0.7);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 1.15,
+      update: (dt, t) => {
+        if (t < 0.35) {
+          const rise = t / 0.35;
+          rocks.forEach((r) => {
+            r.mesh.position.y = THREE.MathUtils.lerp(-1.8, r.targetY, rise);
+            r.mesh.position.x += r.side * dt * 4.5;
+            r.mesh.rotation.z -= r.side * dt * 2.5;
+          });
+        } else {
+          const fade = Math.max(0, 1 - (t - 0.35) / 0.65);
+          rocks.forEach((r) => {
+            r.mesh.position.y -= dt * 3.5;
+            r.mesh.scale.setScalar(Math.max(0.01, fade));
+          });
+          fissureMat.opacity = fade * 0.9;
+        }
+      },
+    });
+  }
+
+  public spawnTwinTsunamis(center: THREE.Vector3, arenaRadius = 32) {
+    const waveMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.85,
+      roughness: 0.25,
+      metalness: 0.1,
+    });
+    const foamMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const makeWave = (side: -1 | 1) => {
+      const g = new THREE.Group();
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 9.5, 4.2), waveMat.clone());
+      wall.position.y = 4.75;
+      const crest = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 26, 12), foamMat.clone());
+      crest.rotation.z = Math.PI / 2;
+      crest.position.set(0, 9.2, side * -1.4);
+      g.add(wall, crest);
+
+      // Start from opposite sides of the arena
+      g.position.set(center.x, 0, center.z + side * (arenaRadius * 0.85));
+      this.scene.add(g);
+      return { group: g, wall, crest, startZ: g.position.z };
+    };
+
+    const waveA = makeWave(-1);
+    const waveB = makeWave(1);
+    let crashed = false;
+
+    this.items.push({
+      mesh: waveA.group,
+      age: 0,
+      maxAge: 2.1,
+      update: (_dt, t) => {
+        if (t < 0.55) {
+          // Both tsunamis rush inward toward center
+          const rush = t / 0.55;
+          const ease = rush * rush;
+          waveA.group.position.z = THREE.MathUtils.lerp(waveA.startZ, center.z - 1.5, ease);
+          waveB.group.position.z = THREE.MathUtils.lerp(waveB.startZ, center.z + 1.5, ease);
+          const hScale = 0.8 + rush * 0.45;
+          waveA.group.scale.y = hScale;
+          waveB.group.scale.y = hScale;
+        } else {
+          if (!crashed) {
+            crashed = true;
+            this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4.5, 0)), 9.0);
+            this.spawnShockwave(center, 0x38bdf8, 24, 1.0);
+            this.spawnShockwave(center, 0xe0f2fe, 16, 0.75);
+            this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 4, 0)), 0xbae6fd, 32);
+          }
+          const fade = Math.max(0, 1 - (t - 0.55) / 0.45);
+          (waveA.wall.material as THREE.MeshStandardMaterial).opacity = fade * 0.85;
+          (waveB.wall.material as THREE.MeshStandardMaterial).opacity = fade * 0.85;
+          (waveA.crest.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
+          (waveB.crest.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
+          waveA.group.scale.y = 1.25 + (1 - fade) * 0.6;
+          waveB.group.scale.y = 1.25 + (1 - fade) * 0.6;
+        }
+      },
+    });
+
+    // Ensure waveB is also cleaned up when item expires
+    this.items.push({
+      mesh: waveB.group,
+      age: 0,
+      maxAge: 2.1,
+      update: () => {},
+    });
+  }
+
   public spawnCataclysmPillars(center: THREE.Vector3) {
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * Math.PI * 2;
@@ -379,6 +518,103 @@ export class VfxManager {
     }
     this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4, 0)), 8.5);
     this.spawnShockwave(center, 0xbae6fd, 22, 1.1);
+  }
+
+  public spawnConquerorHaki(center: THREE.Vector3, radius = 15) {
+    const group = new THREE.Group();
+    group.position.copy(center);
+
+    // Expanding crimson/black Conqueror's Haki dome
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.5, 20, 14), domeMat);
+    dome.position.y = 1.5;
+    group.add(dome);
+
+    // Dark inner pressure sphere
+    const darkMat = new THREE.MeshBasicMaterial({
+      color: 0x1a0408,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.75,
+    });
+    const darkWire = new THREE.Mesh(new THREE.IcosahedronGeometry(1.8, 2), darkMat);
+    darkWire.position.y = 1.5;
+    group.add(darkWire);
+
+    // 14 radial black-and-red Haki lightning bolts!
+    const bolts: THREE.Mesh[] = [];
+    for (let i = 0; i < 14; i++) {
+      const angle = (i / 14) * Math.PI * 2;
+      const boltMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xef4444 : 0x090408,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 3.8), boltMat);
+      bolt.position.set(Math.cos(angle) * 2.2, 1.4 + (i % 3) * 0.9, Math.sin(angle) * 2.2);
+      bolt.rotation.y = -angle + Math.PI / 2;
+      bolt.rotation.z = (Math.random() - 0.5) * 0.7;
+      group.add(bolt);
+      bolts.push(bolt);
+    }
+
+    this.scene.add(group);
+    this.spawnShockwave(center, 0xef4444, radius, 0.65);
+    this.spawnShockwave(center, 0xf59e0b, radius * 0.75, 0.5);
+    this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 2, 0)), 0xef4444, 28);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.75,
+      update: (dt, t) => {
+        const s = 1 + t * (radius * 0.52);
+        dome.scale.setScalar(s);
+        darkWire.scale.setScalar(s * 0.9);
+        darkWire.rotation.y += dt * 5;
+        domeMat.opacity = (1 - t) * 0.45;
+        darkMat.opacity = (1 - t) * 0.75;
+        bolts.forEach((b, idx) => {
+          const angle = (idx / 14) * Math.PI * 2;
+          b.position.x += Math.cos(angle) * dt * 22;
+          b.position.z += Math.sin(angle) * dt * 22;
+          b.scale.z = 1 + t * 1.4;
+          (b.material as THREE.MeshBasicMaterial).opacity = 1 - t;
+        });
+      },
+    });
+  }
+
+  public spawnStunHalo(targetPos: THREE.Vector3, duration = 1.3) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.09, 8, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(targetPos.x, targetPos.y + 3.4, targetPos.z);
+    this.scene.add(ring);
+
+    this.items.push({
+      mesh: ring,
+      age: 0,
+      maxAge: duration,
+      update: (dt, t) => {
+        ring.rotation.z += dt * 9;
+        (ring.material as THREE.MeshBasicMaterial).opacity = t > 0.75 ? (1 - t) * 4 : 0.95;
+      },
+    });
   }
 
   public spawnHollowPurpleExplosion(pos: THREE.Vector3) {
@@ -455,7 +691,36 @@ export class VfxManager {
     controlTime?: number;
   }) {
     let mesh: THREE.Object3D;
-    if (opts.kind === 'drill') {
+    if (opts.kind === 'wave') {
+      // Real 3D mini-tsunami wall with glowing foam crest!
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(opts.radius * 2.4, opts.radius * 2.1, opts.radius * 0.9),
+        new THREE.MeshStandardMaterial({
+          color: 0x0284c7,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 0.55,
+          transparent: true,
+          opacity: 0.88,
+          roughness: 0.2,
+        })
+      );
+      body.position.y = opts.radius * 0.8;
+      const crest = new THREE.Mesh(
+        new THREE.CylinderGeometry(opts.radius * 0.42, opts.radius * 0.42, opts.radius * 2.5, 10),
+        new THREE.MeshBasicMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      crest.rotation.z = Math.PI / 2;
+      crest.position.set(0, opts.radius * 1.85, opts.radius * 0.32);
+      g.add(body, crest);
+      g.lookAt(opts.position.clone().add(opts.velocity));
+      mesh = g;
+    } else if (opts.kind === 'drill') {
       const g = new THREE.Group();
       const cone = new THREE.Mesh(
         new THREE.ConeGeometry(opts.radius * 0.7, opts.radius * 2.4, 8),
@@ -581,7 +846,7 @@ export class VfxManager {
       p.mesh.position.copy(p.position);
       if (p.kind === 'drill') {
         p.mesh.rotation.z += dt * 18;
-      } else {
+      } else if (p.kind !== 'wave') {
         p.mesh.rotation.y += dt * 6;
       }
       if (p.age >= p.maxAge) {

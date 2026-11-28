@@ -38,18 +38,26 @@ export class Fighter {
   public onGround = true;
   public jumpsRemaining = 2;
 
-  // Sparking Zero / Storm 4 Combo & Cancel System
+  // Sparking Zero / Storm 4 Combo, Frame Data & Cancel System
   public comboStep = 0;
   public comboRoute: ComboRoute = 'neutral';
   public comboResetTimer = 0;
   public attackHitDone = false;
-  public attackConnected = false; // allows clean combo cancels on hit or during swing
+  public attackConnected = false;
+  public attackElapsed = 0;
+  public attackStartup = 0.1;
+  public attackDuration = 0.26;
   public airSuspendTimer = 0; // keeps airborne fighters floating briefly during air combos
   public groundBouncePending = false;
 
   public dashCooldown = 0;
   public vanishCooldown = 0;
   public invulnTimer = 0;
+  public globalSkillLock = 0;
+
+  // Sparking Zero Anti-Infinite & Combo Scaling
+  public hitsTakenInCombo = 0;
+  public comboRecoveryResetTimer = 0;
 
   // Responsive hold-to-block + Parry timing
   public wantBlock = false;
@@ -60,8 +68,16 @@ export class Fighter {
   public awakened = false;
   public awakeningTimer = 0;
 
+  private pendingSkillSlot = -1;
+  private pendingSkillTimer = 0;
   private pendingUltTimer = 0;
   private pendingUltTarget: Fighter | null = null;
+  private pendingGrabTimer = 0;
+  private pendingGrabTarget: Fighter | null = null;
+  private pendingBisentoQuakeTimer = 0;
+  private pendingBisentoQuakeTarget: Fighter | null = null;
+  private bisentoSpinTimer = 0;
+  private bisentoTickTimer = 0;
   private elapsed = 0;
 
   constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3) {
@@ -103,6 +119,12 @@ export class Fighter {
     return this.awakened ? this.config.awakening.cooldownMult : 1.0;
   }
 
+  public get activeSkills() {
+    return this.awakened && this.config.awakenedSkills
+      ? this.config.awakenedSkills
+      : this.config.skills;
+  }
+
   public faceTarget(target: Fighter) {
     const dx = target.position.x - this.position.x;
     const dz = target.position.z - this.position.z;
@@ -118,10 +140,10 @@ export class Fighter {
     );
   }
 
-  /** Can cancel current attack OR skill recovery into Dash, Skill, Jump, M1 follow-up, or Ultimate! */
+  /** Can cancel current attack (after active frame) OR skill recovery into Dash, Skill, Jump, or Ultimate! */
   public canComboCancel(): boolean {
     return (
-      (this.state === 'attack' && this.stateTimer < 0.34) ||
+      (this.state === 'attack' && this.attackElapsed >= this.attackStartup) ||
       (this.state === 'skill' && this.stateTimer < 0.28)
     );
   }
@@ -186,10 +208,11 @@ export class Fighter {
     if (this.state === 'ultimate' || this.state === 'awakening') return;
 
     // 1. Z-VANISH (Substituição / Teleporte de Esquiva) while in hitstun or knockdown!
-    if ((this.state === 'hitstun' || this.state === 'knockdown') && this.vanishCooldown <= 0 && this.stormGauge >= 22) {
-      this.stormGauge -= 22;
-      this.vanishCooldown = 2.6;
-      this.invulnTimer = 0.42;
+    if ((this.state === 'hitstun' || this.state === 'knockdown') && this.vanishCooldown <= 0 && this.stormGauge >= 18) {
+      this.stormGauge -= 18;
+      this.vanishCooldown = 2.2;
+      this.invulnTimer = 0.48;
+      this.hitsTakenInCombo = 0;
       this.state = 'dash';
       this.stateTimer = 0.16;
       this.isBlocking = false;
@@ -211,15 +234,20 @@ export class Fighter {
       return;
     }
 
-    // 2. Allow Dash Cancel out of attack or normal dash!
+    // 2. Allow Dash Cancel out of attack/skill (costs 10% Storm gauge like Sparking Zero Ki!) or normal dash
     const isCancel = this.canComboCancel();
     if (!this.canAct() && !isCancel) return;
+    if (isCancel && this.stormGauge < 10) return;
     if (this.dashCooldown > 0 && !isCancel) return;
+
+    if (isCancel) {
+      this.stormGauge -= 10;
+    }
 
     this.isBlocking = false;
     this.state = 'dash';
-    this.stateTimer = 0.2;
-    this.dashCooldown = this.awakened ? 0.5 : 0.85;
+    this.stateTimer = 0.22;
+    this.dashCooldown = this.awakened ? 0.75 : 1.05;
     this.invulnTimer = 0.26;
 
     const toOpp = opponent.position.clone().sub(this.position);
@@ -228,22 +256,22 @@ export class Fighter {
     // If holding left/right without forward -> crisp lateral Sidestep Dodge!
     if (Math.abs(lateralInput) > 0.5 && dir.lengthSq() > 0.01 && !isCancel) {
       const sideDir = dir.clone().normalize();
-      this.velocity.x = sideDir.x * 32 * this.speedMult;
-      this.velocity.z = sideDir.z * 32 * this.speedMult;
+      this.velocity.x = sideDir.x * 30 * this.speedMult;
+      this.velocity.z = sideDir.z * 30 * this.speedMult;
       this.faceTarget(opponent);
       vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
       sound.dash();
       return;
     }
 
-    // Dragon Dash / Air Chase homing toward opponent (especially awesome after Up-Combo Launcher!)
+    // Dragon Dash / Air Chase homing toward opponent
     if (isCancel || dir.lengthSq() < 0.01 || (opponent.position.y > 1.8 && distToOpp < 24)) {
       const chaseDir = toOpp.clone().normalize();
-      const chaseSpeed = (isCancel ? 42 : 36) * this.speedMult;
+      const chaseSpeed = (isCancel ? 38 : 34) * this.speedMult;
       this.velocity.x = chaseDir.x * chaseSpeed;
       this.velocity.z = chaseDir.z * chaseSpeed;
       if (opponent.position.y > this.position.y + 1.0) {
-        this.velocity.y = Math.min(24, (opponent.position.y - this.position.y) * 4.5 + 6);
+        this.velocity.y = Math.min(22, (opponent.position.y - this.position.y) * 4.2 + 6);
         this.onGround = false;
         this.airSuspendTimer = 0.35;
       }
@@ -251,13 +279,12 @@ export class Fighter {
       if (isCancel) {
         this.comboStep = 0; // Reset combo counter so you can extend!
         this.comboResetTimer = 1.2;
-        cb?.onToast('DASH CANCEL!', '#facc15');
       }
     } else {
       const dashDir = dir.clone().normalize();
       this.yaw = Math.atan2(dashDir.x, dashDir.z);
-      this.velocity.x = dashDir.x * 35 * this.speedMult;
-      this.velocity.z = dashDir.z * 35 * this.speedMult;
+      this.velocity.x = dashDir.x * 33 * this.speedMult;
+      this.velocity.z = dashDir.z * 33 * this.speedMult;
       if (!this.onGround) this.velocity.y = Math.max(this.velocity.y, 2);
     }
 
@@ -272,80 +299,102 @@ export class Fighter {
    * - up (holding W):   3rd/4th hit launches enemy sky-high for Air Chase!
    * - down (holding S): 3rd/4th hit slams enemy into the ground with bounce!
    */
-  public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
+  public attackM1(opponent: Fighter, vfx: VfxManager, _cb: CombatCallbacks, route: ComboRoute = 'neutral') {
     if (this.isBlocking) return;
-    // Allow snappy chaining of M1 hits AND direct M1 combo-extension out of a Skill!
-    const canChainM1 = this.state === 'attack' && this.stateTimer < 0.14 && this.comboStep < 4;
-    const canExtendFromSkill = this.state === 'skill' && this.stateTimer < 0.24;
+    // Strict Frame Data chain window: only chain in the final 0.11s of recovery after the swing lands!
+    const canChainM1 =
+      this.state === 'attack' &&
+      this.attackHitDone &&
+      this.stateTimer <= 0.11 &&
+      this.comboStep < 4;
+    const canExtendFromSkill = this.state === 'skill' && this.stateTimer < 0.18;
     if (!this.canAct() && !canChainM1 && !canExtendFromSkill) return;
 
     this.faceTarget(opponent);
 
     if (canExtendFromSkill) {
       this.comboStep = 1;
-      cb.onToast('COMBO EXTEND!', '#38bdf8');
     } else {
       this.comboStep = this.comboResetTimer > 0 ? (this.comboStep % 4) + 1 : 1;
     }
     this.comboRoute = route;
-    this.comboResetTimer = 1.15;
+    const fd = this.config.frameData;
+    const isFinisher = this.comboStep === 4;
+    const speedDiv = this.awakened ? 1.08 : 1.0;
+
+    this.attackStartup = (isFinisher ? fd.heavyStartup : fd.lightStartup) / speedDiv;
+    this.attackDuration = (isFinisher ? fd.heavyTotal : fd.lightTotal) / speedDiv;
+    this.attackElapsed = 0;
+
+    this.comboResetTimer = Math.max(1.4, this.attackDuration + 0.85);
     this.state = 'attack';
-    this.stateTimer = this.comboStep === 4 ? 0.38 : 0.21;
+    this.stateTimer = this.attackDuration;
     this.attackHitDone = false;
     this.attackConnected = false;
 
     // Air combo suspension (Sparking Zero mid-air combat!)
     if (!this.onGround) {
-      this.airSuspendTimer = 0.38;
-      this.velocity.y = Math.max(this.velocity.y, 1.5);
+      this.airSuspendTimer = this.attackDuration + 0.2;
+      this.velocity.y = Math.max(this.velocity.y, 1.2);
     }
 
-    // Clean homing step-in toward opponent
+    // Visual wind-up telegraph spark for Heavy Brawler (Barba Branca) so you FEEL the weight!
+    if (fd.hasBrawlerArmor) {
+      const chargePos = this.position.clone().add(new THREE.Vector3(0, 2.2, 0));
+      vfx.spawnHitSparks(chargePos, isFinisher ? 0xf59e0b : 0xbae6fd, isFinisher ? 12 : 6);
+    }
+
+    // Heavy Brawler braces firmly during wind-up; lighter fighters step slightly
+    const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const step = fd.hasBrawlerArmor ? 1.5 : 4;
+    this.velocity.x = forward.x * step;
+    this.velocity.z = forward.z * step;
+  }
+
+  private triggerActiveMeleeSwing(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+    this.attackHitDone = true;
+    this.faceTarget(opponent);
+
+    const fd = this.config.frameData;
+    const isFinisher = this.comboStep === 4;
     const toOpp = opponent.position.clone().sub(this.position);
     const flatDist = Math.hypot(toOpp.x, toOpp.z);
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    const lunge = flatDist > 2.0 ? Math.min(18, flatDist * 3.2) : 4;
+
+    // Homing step-in right on the Active swing frame!
+    const lunge = flatDist > 2.2 ? Math.min(18, flatDist * 3.0) : 4;
     this.velocity.x = forward.x * lunge;
     this.velocity.z = forward.z * lunge;
-
-    // Match slight altitude difference when air-comboing
     if (!this.onGround && Math.abs(toOpp.y) < 4.5) {
-      this.velocity.y = toOpp.y * 4.5;
+      this.velocity.y = toOpp.y * 4.2;
     }
 
-    const isFinisher = this.comboStep === 4;
     const swingColor =
-      isFinisher && route === 'up'
+      isFinisher && this.comboRoute === 'up'
         ? 0x38bdf8
-        : isFinisher && route === 'down'
+        : isFinisher && this.comboRoute === 'down'
           ? 0xf59e0b
           : isFinisher
             ? this.config.secondaryHex
             : this.config.accentHex;
 
-    const swingPos = this.position.clone().add(new THREE.Vector3(0, 1.6, 0)).addScaledVector(forward, 1.4);
-    vfx.spawnSlashArc(swingPos, this.yaw, swingColor, isFinisher ? 3.5 : 2.1);
+    const swingPos = this.position.clone().add(new THREE.Vector3(0, 1.6 * this.config.scale, 0)).addScaledVector(forward, 1.5);
+    const arcScale = (this.config.id === 'whitebeard' ? 1.35 : 1.0) * (isFinisher ? 3.5 : 2.1);
+    vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
 
-    if (isFinisher && route === 'up') {
+    if (isFinisher && this.comboRoute === 'up') {
       sound.launch();
-    } else if (isFinisher && route === 'down') {
+    } else if (isFinisher && this.comboRoute === 'down') {
       sound.downslam();
     } else {
-      sound.punch(isFinisher);
+      sound.punch(isFinisher || this.config.id === 'whitebeard');
     }
 
-    this.checkMeleeHit(opponent, vfx, cb);
-  }
-
-  private checkMeleeHit(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
-    if (this.attackHitDone) return;
-    const range = (this.config.id === 'whitebeard' ? 4.6 : 3.7) * (this.comboStep === 4 ? 1.18 : 1.0);
+    const range = fd.meleeRange * (isFinisher ? 1.18 : 1.0);
     const dist = this.position.distanceTo(opponent.position);
     if (dist <= range) {
-      this.attackHitDone = true;
       this.attackConnected = true;
 
-      const isFinisher = this.comboStep === 4;
       const dmg = Math.round(this.config.attackDamage * (isFinisher ? 1.7 : 1.0) * this.damageMult);
       const flatDir = new THREE.Vector3(
         opponent.position.x - this.position.x,
@@ -355,24 +404,18 @@ export class Fighter {
 
       let impulse: THREE.Vector3;
       if (isFinisher && this.comboRoute === 'up') {
-        // UP COMBO: Sky Launcher!
         impulse = new THREE.Vector3(flatDir.x * 5, 22, flatDir.z * 5);
         opponent.airSuspendTimer = 0.15;
-        cb.onToast('LANÇAMENTO AÉREO! [SHIFT] PERSEGUIR', '#38bdf8');
       } else if (isFinisher && this.comboRoute === 'down') {
-        // DOWN COMBO: Ground Downslam + Bounce!
         impulse = new THREE.Vector3(flatDir.x * 7, -26, flatDir.z * 7);
         opponent.groundBouncePending = true;
         vfx.spawnShockwave(opponent.position, 0xf59e0b, 8.5, 0.45);
-        cb.onToast('DOWNSLAM!', '#f59e0b');
       } else if (isFinisher) {
-        // NEUTRAL COMBO: High-speed Smash Knockback!
-        impulse = new THREE.Vector3(flatDir.x * 26, 6.5, flatDir.z * 26);
+        impulse = new THREE.Vector3(flatDir.x * 27, 6.5, flatDir.z * 27);
       } else {
-        // Hits 1-3: Keep opponent close and suspended in air if airborne!
-        impulse = new THREE.Vector3(flatDir.x * 4.5, !opponent.onGround ? 3.5 : 0.8, flatDir.z * 4.5);
+        impulse = new THREE.Vector3(flatDir.x * 4.8, !opponent.onGround ? 3.5 : 0.8, flatDir.z * 4.8);
         if (!opponent.onGround) {
-          opponent.airSuspendTimer = 0.42;
+          opponent.airSuspendTimer = 0.48;
         }
       }
 
@@ -380,24 +423,37 @@ export class Fighter {
     }
   }
 
-  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, _cb: CombatCallbacks) {
     if (slot < 0 || slot > 3) return;
     if (this.isBlocking) return;
-    // Allow Skill Cancel directly out of any M1 attack!
+    if (this.globalSkillLock > 0) return;
     const isCancel = this.canComboCancel();
     if (!this.canAct() && !isCancel) return;
     if (this.skillCooldowns[slot] > 0) return;
 
-    const skill = this.config.skills[slot];
+    const skill = this.activeSkills[slot];
     this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
+    this.globalSkillLock = 0.9;
     this.faceTarget(opponent);
+
+    // Real Skill Frame Data: Startup wind-up -> Active execution -> Recovery!
     this.state = 'skill';
-    this.stateTimer = 0.36;
-    this.comboStep = 0; // Skills reset M1 chain so you can extend!
-    this.comboResetTimer = 1.4;
-    if (isCancel) {
-      cb.onToast('SKILL CANCEL!', '#a855f7');
-    }
+    this.pendingSkillSlot = slot;
+    this.pendingSkillTimer = skill.startup;
+    this.stateTimer = skill.startup + skill.recovery;
+    this.comboStep = 0;
+    this.comboResetTimer = 1.45;
+    this.velocity.x *= 0.25;
+    this.velocity.z *= 0.25;
+
+    // Visual charge telegraph during Skill Startup!
+    vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2.0, 0)), skill.color, 10);
+    vfx.spawnShockwave(this.position, skill.color, 3.8, Math.max(0.2, skill.startup));
+  }
+
+  private executeSkillEffect(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+    const skill = this.activeSkills[slot];
+    this.faceTarget(opponent);
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const spawnPos = this.position.clone().add(new THREE.Vector3(0, 1.8 * this.config.scale, 0)).addScaledVector(forward, 1.5);
@@ -496,42 +552,40 @@ export class Fighter {
         cb.onShake(0.65);
         break;
       }
-      case 'gura_punch': {
+      case 'gura_orb': {
         sound.quake();
-        vfx.spawnQuakeCrack(spawnPos, 3.8);
-        vfx.spawnShockwave(this.position, 0xbae6fd, 9, 0.5);
-        cb.onShake(0.6);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
-          const dir = opponent.position.clone().sub(this.position).normalize();
-          dir.y = 0.28;
-          opponent.receiveHit(this, dmg, dir.multiplyScalar(26), true, vfx, cb);
-        }
-        break;
-      }
-      case 'bisento': {
-        sound.punch(true);
-        vfx.spawnSlashArc(spawnPos, this.yaw, 0xfbbf24, 4.6);
+        this.stateTimer = 0.42;
+        vfx.spawnQuakeCrack(spawnPos, 2.8);
         vfx.spawnProjectile({
           ownerId: this.slotIndex,
           position: spawnPos,
-          velocity: toOpponent.multiplyScalar(31),
-          radius: 2.1,
+          velocity: toOpponent.multiplyScalar(25),
+          radius: 1.7,
           damage: dmg,
-          knockback: 20,
-          maxAge: 1.1,
-          color: 0xfbbf24,
-          kind: 'slash',
+          knockback: 24,
+          maxAge: 1.4,
+          color: 0xbae6fd,
+          kind: 'orb',
         });
+        cb.onShake(0.45);
+        break;
+      }
+      case 'bisento_spin': {
+        sound.punch(true);
+        this.stateTimer = 0.45;
+        this.bisentoSpinTimer = 1.65; // Fica girando por 1.65s causando dano contínuo!
+        this.bisentoTickTimer = 0;
+        vfx.spawnShockwave(this.position, 0xfbbf24, 9.5, 0.55);
         break;
       }
       case 'seaquake': {
         sound.quake();
-        vfx.spawnShockwave(this.position, 0x7dd3fc, 15, 0.7);
-        vfx.spawnQuakeCrack(this.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 5.5);
-        cb.onShake(0.75);
+        this.stateTimer = 0.58;
+        vfx.spawnEarthquakeRocks(this.position);
+        cb.onShake(0.8);
         if (this.position.distanceTo(opponent.position) <= skill.range) {
           const dir = opponent.position.clone().sub(this.position).normalize();
-          dir.y = 0.65;
+          dir.y = 0.68;
           opponent.receiveHit(this, dmg, dir.multiplyScalar(22), true, vfx, cb);
         }
         break;
@@ -548,6 +602,110 @@ export class Fighter {
           dir.y = 0.4;
           opponent.receiveHit(this, dmg, dir.multiplyScalar(28), true, vfx, cb);
         }
+        break;
+      }
+
+      // === BARBA BRANCA AWAKENING SKILLS ===
+      case 'conqueror_haki': {
+        sound.awaken();
+        sound.quake();
+        this.stateTimer = 0.42;
+        vfx.spawnConquerorHaki(this.position, skill.range);
+        cb.onShake(0.85);
+        if (this.position.distanceTo(opponent.position) <= skill.range) {
+          const dir = opponent.position.clone().sub(this.position).normalize();
+          dir.y = 0.12;
+          const wasBlocking = opponent.isBlocking;
+          opponent.receiveHit(this, dmg, dir.multiplyScalar(7), false, vfx, cb);
+          if (!wasBlocking) {
+            opponent.state = 'hitstun';
+            opponent.stateTimer = 1.05; // Stun equilibrado do Haki do Rei!
+            opponent.velocity.set(0, 0, 0);
+            vfx.spawnStunHalo(opponent.position, 1.05);
+            cb.onToast('HAKI DO REI! (STUN)', '#ef4444');
+          }
+        }
+        break;
+      }
+      case 'triple_tsunami': {
+        sound.quake();
+        this.stateTimer = 0.45;
+        vfx.spawnShockwave(this.position, 0x0ea5e9, 8, 0.4);
+        for (let i = -1; i <= 1; i++) {
+          const waveDir = toOpponent.clone().setY(0).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), i * 0.28);
+          const wavePos = this.position.clone().addScaledVector(waveDir, 2.2);
+          wavePos.y = 0.2;
+          vfx.spawnProjectile({
+            ownerId: this.slotIndex,
+            position: wavePos,
+            velocity: waveDir.multiplyScalar(25),
+            radius: 2.1,
+            damage: Math.round(dmg * 0.55),
+            knockback: 24,
+            maxAge: 1.45,
+            color: 0x0ea5e9,
+            piercing: true,
+            kind: 'wave',
+          });
+        }
+        cb.onShake(0.6);
+        break;
+      }
+      case 'quake_grab': {
+        sound.dash();
+        this.stateTimer = 0.65;
+        vfx.spawnAfterimage(this.position, this.yaw, 0xf59e0b);
+        const distToOpp = this.position.distanceTo(opponent.position);
+        if (distToOpp <= skill.range) {
+          // Snap right in front of the opponent for a true Marineford Quake Grab!
+          const toMe = this.position.clone().sub(opponent.position).setY(0);
+          if (toMe.lengthSq() < 0.01) toMe.set(0, 0, -1);
+          toMe.normalize();
+          this.position.copy(opponent.position).addScaledVector(toMe, 2.4);
+          this.clampToArena();
+          this.faceTarget(opponent);
+          this.velocity.set(0, 0, 0);
+
+          if (opponent.isBlocking) {
+            // Respect block / parry rules!
+            vfx.spawnQuakeCrack(opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 4.5);
+            opponent.receiveHit(this, dmg, forward.clone().multiplyScalar(18), true, vfx, cb);
+          } else {
+            // Lock opponent in front of Whitebeard's quake fist, then detonate!
+            opponent.state = 'hitstun';
+            opponent.stateTimer = 0.7;
+            opponent.velocity.set(0, 0, 0);
+            vfx.spawnQuakeCrack(opponent.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 4.2);
+            cb.onToast('AGARRÃO SÍSMICO!', '#bae6fd');
+            cb.onHitstop(0.06);
+            this.pendingGrabTimer = 0.4;
+            this.pendingGrabTarget = opponent;
+          }
+        } else {
+          // Forward lunge if out of range
+          this.velocity.x = forward.x * 34;
+          this.velocity.z = forward.z * 34;
+        }
+        break;
+      }
+      case 'bisento_quake_combo': {
+        sound.punch(true);
+        this.stateTimer = 0.6;
+        // Stage 1: Lunge + Bisento golden quake cleave
+        this.velocity.x = forward.x * 24;
+        this.velocity.z = forward.z * 24;
+        vfx.spawnSlashArc(spawnPos, this.yaw, 0xfbbf24, 5.8);
+        vfx.spawnSlashArc(spawnPos, this.yaw + 0.35, 0xbae6fd, 5.2);
+        vfx.spawnQuakeCrack(spawnPos, 4.4);
+        cb.onShake(0.6);
+        if (this.position.distanceTo(opponent.position) <= skill.range) {
+          const dir = opponent.position.clone().sub(this.position).normalize();
+          dir.y = 0.45;
+          opponent.receiveHit(this, Math.round(55 * this.damageMult), dir.multiplyScalar(10), false, vfx, cb);
+        }
+        // Stage 2: Delayed Quake slam detonation!
+        this.pendingBisentoQuakeTimer = 0.28;
+        this.pendingBisentoQuakeTarget = opponent;
         break;
       }
       case 'drill_rush': {
@@ -623,6 +781,8 @@ export class Fighter {
     this.stateTimer = 0.85;
     this.invulnTimer = 1.0;
     this.guard = this.maxGuard;
+    // Reset all skill cooldowns so the new Awakening kit is immediately ready!
+    this.skillCooldowns = [0, 0, 0, 0];
 
     vfx.spawnShockwave(this.position, this.config.awakening.colorHex, 14, 0.8);
     vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), this.config.awakening.colorHex, 20);
@@ -663,6 +823,7 @@ export class Fighter {
     } else if (this.config.id === 'whitebeard') {
       vfx.spawnQuakeCrack(this.position.clone().add(new THREE.Vector3(0, 3, 0)), 6);
       vfx.spawnShockwave(this.position, 0x38bdf8, 16, 0.9);
+      vfx.spawnTwinTsunamis(opponent.position, ARENA_RADIUS);
     } else {
       this.velocity.y = 14;
       this.onGround = false;
@@ -734,8 +895,9 @@ export class Fighter {
         return;
       }
 
-      // Standard Hold Block (blocks Skills and Ultimates too!)
-      const guardDamage = rawDamage >= 250 ? 55 : isHeavy ? 28 : 12;
+      // Standard Hold Block (uses attacker's Frame Data guard pressure!)
+      const attFd = attacker.config.frameData;
+      const guardDamage = rawDamage >= 250 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight;
       this.guard -= guardDamage;
       const chip = Math.round(rawDamage * (rawDamage >= 250 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
@@ -756,37 +918,90 @@ export class Fighter {
       return;
     }
 
-    // Direct Hit!
-    this.hp = Math.max(0, this.hp - rawDamage);
-    this.isBlocking = false;
-    this.velocity.copy(impulse);
-    if (impulse.y > 2) this.onGround = false;
+    // Brawler Super Armor (e.g. Barba Branca): powers through light M1 pokes during heavy swing!
+    // Countered cleanly by Finishers (isHeavy), Skills (>= 70 dmg), Ultimates, Parry, or Whiff Punish.
+    if (
+      this.config.frameData.hasBrawlerArmor &&
+      (this.state === 'attack' || this.state === 'skill') &&
+      !isHeavy &&
+      rawDamage < 70 &&
+      !unblockable
+    ) {
+      const armoredDmg = Math.max(8, Math.round(rawDamage * 0.65));
+      this.hp = Math.max(0, this.hp - armoredDmg);
+      vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 0xfbbf24, 10);
+      sound.block();
+      cb.onHit(attacker, this, armoredDmg, false, false, false);
+      return;
+    }
 
-    this.state = isHeavy ? 'knockdown' : 'hitstun';
-    this.stateTimer = isHeavy ? 0.78 : 0.38;
+    // Direct Hit with Sparking! Zero Combo Damage Scaling & Anti-Infinite Protection!
+    this.hitsTakenInCombo++;
+    this.comboRecoveryResetTimer = 1.35;
+
+    // Damage scales down after the 4th consecutive hit (down to 35% floor)
+    const isUltHit = rawDamage >= 250;
+    const scaleMult = isUltHit ? 1.0 : Math.max(0.35, 1 - Math.max(0, this.hitsTakenInCombo - 4) * 0.12);
+    const finalDamage = Math.max(8, Math.round(rawDamage * scaleMult));
+
+    this.hp = Math.max(0, this.hp - finalDamage);
+    this.isBlocking = false;
+    // Interrupt pending skill startup if hit cleanly!
+    this.pendingSkillSlot = -1;
+    this.pendingSkillTimer = 0;
+
+    // ANTI-INFINITE: At 9 consecutive hits (except Ultimate finishers), auto-blowback + recovery invulnerability!
+    const triggeredRecovery = !isUltHit && this.hitsTakenInCombo >= 9;
+    if (triggeredRecovery) {
+      this.hitsTakenInCombo = 0;
+      this.invulnTimer = 0.95;
+      this.groundBouncePending = false;
+      const away = this.position.clone().sub(attacker.position).setY(0);
+      if (away.lengthSq() < 0.01) away.set(0, 0, 1);
+      away.normalize();
+      this.velocity.set(away.x * 26, 9, away.z * 26);
+      this.onGround = false;
+      this.state = 'knockdown';
+      this.stateTimer = 0.58;
+      vfx.spawnShockwave(this.position, 0xe0f2fe, 9, 0.45);
+      cb.onToast('RECUPERAÇÃO!', '#e0f2fe');
+    } else {
+      this.velocity.copy(impulse);
+      if (impulse.y > 2) this.onGround = false;
+      this.state = isHeavy ? 'knockdown' : 'hitstun';
+      // Hitstun scales with attacker's Frame Data weight so slow Heavy Brawlers still true-combo cleanly!
+      this.stateTimer = isHeavy ? 0.72 : attacker.config.frameData.hitstunLight;
+    }
 
     if (!attacker.awakened) {
-      attacker.stormGauge = Math.min(100, attacker.stormGauge + (isHeavy ? 11 : 6));
+      attacker.stormGauge = Math.min(100, attacker.stormGauge + (isHeavy ? 9 : 5));
     }
     if (!this.awakened) {
-      this.stormGauge = Math.min(100, this.stormGauge + (isHeavy ? 14 : 8));
+      // Defender builds Storm faster so Z-Vanish / Comeback is always available!
+      this.stormGauge = Math.min(100, this.stormGauge + (isHeavy ? 14 : 9));
     }
 
+    const isHeavyBrawlerHit = !!attacker.config.frameData.hasBrawlerArmor;
     vfx.spawnHitSparks(
       this.position.clone().add(new THREE.Vector3(0, 1.6, 0)),
       attacker.config.accentHex,
-      isHeavy ? 16 : 9
+      isHeavy || isHeavyBrawlerHit ? 16 : 8
     );
     if (isHeavy) {
-      vfx.spawnShockwave(this.position, attacker.config.secondaryHex, 5.5, 0.38);
-      cb.onShake(0.45);
+      vfx.spawnShockwave(this.position, attacker.config.secondaryHex, isHeavyBrawlerHit ? 7.5 : 5.2, 0.42);
+      cb.onShake(isHeavyBrawlerHit ? 0.62 : 0.38);
+      cb.onHitstop(isHeavyBrawlerHit ? 0.1 : 0.06);
+    } else if (isHeavyBrawlerHit) {
+      // Even Barba Branca's light swings feel thunderous and heavy!
+      vfx.spawnShockwave(this.position, 0xbae6fd, 4.4, 0.3);
+      cb.onShake(0.28);
       cb.onHitstop(0.065);
     } else {
-      cb.onShake(0.16);
+      cb.onShake(0.12);
       cb.onHitstop(0.025);
     }
     sound.punch(isHeavy);
-    cb.onHit(attacker, this, rawDamage, isHeavy, false, false);
+    cb.onHit(attacker, this, finalDamage, isHeavy, false, false);
   }
 
   public clampToArena() {
@@ -799,14 +1014,21 @@ export class Fighter {
     }
   }
 
-  public update(dt: number, vfx: VfxManager, cb: CombatCallbacks) {
+  public update(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter) {
     this.elapsed += dt;
 
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.vanishCooldown > 0) this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.airSuspendTimer > 0) this.airSuspendTimer = Math.max(0, this.airSuspendTimer - dt);
+    if (this.comboRecoveryResetTimer > 0) {
+      this.comboRecoveryResetTimer -= dt;
+      if (this.comboRecoveryResetTimer <= 0 && this.state !== 'hitstun' && this.state !== 'knockdown') {
+        this.hitsTakenInCombo = 0;
+      }
+    }
     for (let i = 0; i < 4; i++) {
       if (this.skillCooldowns[i] > 0) {
         this.skillCooldowns[i] = Math.max(0, this.skillCooldowns[i] - dt);
@@ -838,6 +1060,16 @@ export class Fighter {
       }
     }
 
+    // Real Frame Data for Skills: fire Active effect when Skill Startup completes!
+    if (this.pendingSkillSlot >= 0 && this.state === 'skill') {
+      this.pendingSkillTimer -= dt;
+      if (this.pendingSkillTimer <= 0 && opponent) {
+        const slotToFire = this.pendingSkillSlot;
+        this.pendingSkillSlot = -1;
+        this.executeSkillEffect(slotToFire, opponent, vfx, cb);
+      }
+    }
+
     if (this.pendingUltTimer > 0) {
       this.pendingUltTimer -= dt;
       if (this.pendingUltTimer <= 0) {
@@ -845,9 +1077,85 @@ export class Fighter {
       }
     }
 
+    // Barba Branca Awakening: Point-blank Quake Grab detonation!
+    if (this.pendingGrabTimer > 0) {
+      this.pendingGrabTimer -= dt;
+      if (this.pendingGrabTimer <= 0 && this.pendingGrabTarget) {
+        const target = this.pendingGrabTarget;
+        this.pendingGrabTarget = null;
+        sound.quake();
+        const hitPos = target.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+        vfx.spawnQuakeCrack(hitPos, 7.2);
+        vfx.spawnShockwave(target.position, 0xe0f2fe, 14, 0.65);
+        vfx.spawnHitSparks(hitPos, 0xbae6fd, 26);
+        cb.onShake(1.1);
+        cb.onHitstop(0.12);
+        const dir = target.position.clone().sub(this.position).normalize();
+        dir.y = 0.45;
+        target.receiveHit(this, Math.round(128 * this.damageMult), dir.multiplyScalar(30), true, vfx, cb);
+      }
+    }
+
+    // Barba Branca Awakening: Stage 2 of Bisento + Quake combo!
+    if (this.pendingBisentoQuakeTimer > 0) {
+      this.pendingBisentoQuakeTimer -= dt;
+      if (this.pendingBisentoQuakeTimer <= 0 && this.pendingBisentoQuakeTarget) {
+        const target = this.pendingBisentoQuakeTarget;
+        this.pendingBisentoQuakeTarget = null;
+        sound.quake();
+        const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+        const slamPos = this.position.clone().addScaledVector(forward, 4.5);
+        vfx.spawnEarthquakeRocks(slamPos);
+        vfx.spawnQuakeCrack(slamPos.clone().add(new THREE.Vector3(0, 1.8, 0)), 6.2);
+        vfx.spawnShockwave(slamPos, 0xfbbf24, 15, 0.65);
+        cb.onShake(0.95);
+        cb.onHitstop(0.09);
+        if (slamPos.distanceTo(target.position) <= 11.5) {
+          const dir = target.position.clone().sub(this.position).normalize();
+          dir.y = 0.6;
+          target.receiveHit(this, Math.round(85 * this.damageMult), dir.multiplyScalar(28), true, vfx, cb);
+        }
+      }
+    }
+
+    // Barba Branca: Giro contínuo da Bisento causando dano periódico
+    if (this.bisentoSpinTimer > 0) {
+      this.bisentoSpinTimer -= dt;
+      this.bisentoTickTimer -= dt;
+      this.rig.body.rotation.y += dt * 11; // Giro estiloso e contínuo
+      if (this.bisentoTickTimer <= 0) {
+        this.bisentoTickTimer = 0.34;
+        vfx.spawnSlashArc(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), this.elapsed * 8, 0xfbbf24, 4.8);
+        sound.punch(false);
+        if (opponent && this.position.distanceTo(opponent.position) <= 8.5) {
+          const isFinalTick = this.bisentoSpinTimer <= 0.36;
+          const tickDmg = Math.round(20 * this.damageMult);
+          const dir = opponent.position.clone().sub(this.position).normalize();
+          dir.y = isFinalTick ? 0.35 : 0.12;
+          opponent.receiveHit(this, tickDmg, dir.multiplyScalar(isFinalTick ? 22 : 5), isFinalTick, vfx, cb);
+        }
+      }
+      if (this.bisentoSpinTimer <= 0) {
+        this.rig.body.rotation.y = 0;
+      }
+    }
+
+    // Real Frame Data: advance attack timer & trigger Active hitbox when Startup completes!
+    if (this.state === 'attack') {
+      this.attackElapsed += dt;
+      if (!this.attackHitDone && this.attackElapsed >= this.attackStartup && opponent) {
+        this.triggerActiveMeleeSwing(opponent, vfx, cb);
+      }
+    }
+
     if (this.stateTimer > 0) {
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
+        // Wakeup invulnerability after knockdown so you cannot be infinitely OTG-trapped!
+        if (this.state === 'knockdown') {
+          this.invulnTimer = Math.max(this.invulnTimer, 0.65);
+          this.hitsTakenInCombo = 0;
+        }
         if (this.state !== 'block') {
           this.state = this.onGround ? 'idle' : 'jump';
         }
@@ -928,11 +1236,29 @@ export class Fighter {
       rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.85, lerp);
     } else if (this.state === 'attack') {
       const dir = this.comboStep % 2 === 0 ? -1 : 1;
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * 0.6, lerp);
-      const tilt = this.comboRoute === 'up' ? -0.22 : this.comboRoute === 'down' ? 0.45 : 0.25;
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, tilt, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, this.comboRoute === 'up' ? -2.3 : -1.65, lerp * 1.4);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.8, lerp);
+      const inStartup = this.attackElapsed < this.attackStartup;
+      const isHeavyBrawler = !!this.config.frameData.hasBrawlerArmor;
+      if (inStartup) {
+        // Progressive wind-up from 0 -> 1 over Startup frames so slow heavy attacks look genuinely heavy!
+        const windProgress = Math.min(1, this.attackElapsed / Math.max(0.05, this.attackStartup));
+        const windupAmt = isHeavyBrawler ? 1.45 : 0.75;
+        body.rotation.y = -dir * windupAmt * windProgress;
+        body.rotation.x = -0.28 * windProgress;
+        rightArm.rotation.x = THREE.MathUtils.lerp(-0.25, isHeavyBrawler ? -2.95 : -2.4, windProgress);
+        leftArm.rotation.x = THREE.MathUtils.lerp(-0.25, -0.5, windProgress);
+      } else {
+        // Explosive snap forward into heavy follow-through!
+        const followLerp = isHeavyBrawler ? Math.min(1, dt * 13) : lerp * 1.6;
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * (isHeavyBrawler ? 1.05 : 0.72), followLerp);
+        const tilt = this.comboRoute === 'up' ? -0.22 : this.comboRoute === 'down' ? 0.58 : 0.35;
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, tilt, followLerp);
+        rightArm.rotation.x = THREE.MathUtils.lerp(
+          rightArm.rotation.x,
+          this.comboRoute === 'up' ? -2.3 : this.comboRoute === 'down' ? -0.45 : -1.35,
+          followLerp * 1.2
+        );
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.85, followLerp);
+      }
     } else if (this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening') {
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.1, lerp);
       leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.5, lerp);

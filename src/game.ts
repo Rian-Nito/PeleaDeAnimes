@@ -1,11 +1,22 @@
 import * as THREE from 'three';
-import { MatchConfig } from './types';
+import { MatchConfig, MatchMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
+import { FighterSnapshot, GuestAction, NetManager, NetMessage } from './net';
+
+const HP_PER_BAR = 800;
+const HP_BAR_GRADIENTS = [
+  'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
+  'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
+  'linear-gradient(90deg, #16a34a, #4ade80)', // Barra 3: Verde
+  'linear-gradient(90deg, #0284c7, #38bdf8)', // Barra 4: Azul Ciano
+  'linear-gradient(90deg, #7e22ce, #c084fc)', // Barra 5+: Roxo
+];
+const HP_PIP_COLORS = ['#ef4444', '#facc15', '#4ade80', '#38bdf8', '#c084fc'];
 
 export class BattleGame {
   private canvas: HTMLCanvasElement;
@@ -17,6 +28,11 @@ export class BattleGame {
   private p1: Fighter | null = null;
   private p2: Fighter | null = null;
   private ai: FighterAI | null = null;
+  private net: NetManager | null = null;
+  private matchMode: MatchMode = 'ai';
+  private netSyncAccum = 0;
+  private remoteMoveVec = new THREE.Vector3();
+  private remoteBlocking = false;
 
   private keys = new Set<string>();
   private lockedOn = true;
@@ -24,7 +40,7 @@ export class BattleGame {
 
   private running = false;
   private matchEnded = false;
-  private matchTime = 99;
+  private matchTime = 180;
   private hitstopTimer = 0;
   private shakeIntensity = 0;
 
@@ -35,8 +51,10 @@ export class BattleGame {
   private comboDamage = 0;
   private comboTimer = 0;
 
-  private p1HpTrail = 100;
-  private p2HpTrail = 100;
+  private p1HpTrail = 2400;
+  private p2HpTrail = 3000;
+  private p1LastBarCount = -1;
+  private p2LastBarCount = -1;
   private toastTimer = 0;
 
   private lastTime = performance.now();
@@ -48,11 +66,13 @@ export class BattleGame {
   constructor(
     canvas: HTMLCanvasElement,
     onMatchEnd: (winnerName: string, subtitle: string) => void,
-    onBackToMenu: () => void
+    onBackToMenu: () => void,
+    net?: NetManager
   ) {
     this.canvas = canvas;
     this.onMatchEndCallback = onMatchEnd;
     this.onBackToMenuCallback = onBackToMenu;
+    this.net = net ?? null;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -71,6 +91,111 @@ export class BattleGame {
 
     this.bindEvents();
     this.loop();
+  }
+
+  private sendGuestAction(action: GuestAction) {
+    if (this.matchMode !== 'online_guest' || !this.net) return;
+    const mv = this.getMoveVector();
+    const blocking = this.keys.has('KeyF');
+    this.net.send({
+      type: 'guest_input',
+      moveX: mv.x,
+      moveZ: mv.z,
+      blocking,
+      action,
+    });
+  }
+
+  public handleNetMessage(msg: NetMessage) {
+    if (!this.running || !this.p1 || !this.p2) return;
+
+    if (this.matchMode === 'online_host' && msg.type === 'guest_input') {
+      this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
+      this.remoteBlocking = msg.blocking;
+      if (msg.action && !this.matchEnded) {
+        const cb = this.callbacks();
+        const a = msg.action;
+        if (a.kind === 'jump') this.p2.jump();
+        else if (a.kind === 'dash') this.p2.dash(new THREE.Vector3(a.dirX, 0, a.dirZ), this.p1, this.vfx, cb, a.lateral);
+        else if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
+        else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
+        else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
+        else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
+      }
+      return;
+    }
+
+    if (this.matchMode === 'online_guest') {
+      if (msg.type === 'state_sync') {
+        this.matchTime = msg.matchTime;
+        this.applySnapshot(this.p1, msg.p1);
+        this.applySnapshot(this.p2, msg.p2);
+      } else if (msg.type === 'event_cinematic') {
+        const f = msg.slot === 0 ? this.p1 : this.p2;
+        this.triggerCinematic(f, msg.mode);
+        if (msg.mode === 'awakening') sound.awaken();
+        else sound.ultimate();
+      } else if (msg.type === 'event_toast') {
+        this.showToast(msg.text, msg.color);
+      } else if (msg.type === 'event_fx') {
+        const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
+        if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color, msg.scale ?? 6, 0.4);
+        else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color, 14);
+        else if (msg.fx === 'quake') this.vfx.spawnQuakeCrack(pos, msg.scale ?? 5);
+        else if (msg.fx === 'purple') this.vfx.spawnHollowPurpleExplosion(pos);
+      } else if (msg.type === 'event_ko') {
+        this.matchEnded = true;
+        sound.ko();
+        this.onMatchEndCallback(msg.winner, msg.subtitle);
+      }
+    }
+  }
+
+  private captureSnapshot(f: Fighter): FighterSnapshot {
+    return {
+      x: f.position.x,
+      y: f.position.y,
+      z: f.position.z,
+      vx: f.velocity.x,
+      vy: f.velocity.y,
+      vz: f.velocity.z,
+      yaw: f.yaw,
+      hp: f.hp,
+      guard: f.guard,
+      stormGauge: f.stormGauge,
+      state: f.state,
+      awakened: f.awakened,
+      awakeningTimer: f.awakeningTimer,
+      isBlocking: f.isBlocking,
+      comboStep: f.comboStep,
+      skillCooldowns: [
+        f.skillCooldowns[0],
+        f.skillCooldowns[1],
+        f.skillCooldowns[2],
+        f.skillCooldowns[3],
+      ],
+    };
+  }
+
+  private applySnapshot(f: Fighter, s: FighterSnapshot) {
+    f.position.lerp(new THREE.Vector3(s.x, s.y, s.z), 0.55);
+    f.velocity.set(s.vx, s.vy, s.vz);
+    f.yaw = s.yaw;
+    f.hp = s.hp;
+    f.guard = s.guard;
+    f.stormGauge = s.stormGauge;
+    f.state = s.state;
+    if (f.awakened !== s.awakened) {
+      f.awakened = s.awakened;
+      f.rig.setAwakened(s.awakened);
+    }
+    f.awakeningTimer = s.awakeningTimer;
+    f.isBlocking = s.isBlocking;
+    f.wantBlock = s.isBlocking;
+    f.comboStep = s.comboStep;
+    f.skillCooldowns = [...s.skillCooldowns];
+    f.rig.root.position.copy(f.position);
+    f.rig.root.rotation.y = f.yaw;
   }
 
   private bindEvents() {
@@ -95,35 +220,48 @@ export class BattleGame {
         this.onBackToMenuCallback();
       } else if (code === 'Space') {
         e.preventDefault();
-        this.p1.jump();
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
+        else this.p1.jump();
       } else if (code === 'ShiftLeft' || code === 'KeyQ') {
         const lateral =
           (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
           (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
         const forwardHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-        this.p1.dash(this.getMoveVector(), this.p2, this.vfx, this.callbacks(), forwardHeld ? 0 : lateral);
+        const mv = this.getMoveVector();
+        if (this.matchMode === 'online_guest') {
+          this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardHeld ? 0 : lateral });
+        } else {
+          this.p1.dash(mv, this.p2, this.vfx, this.callbacks(), forwardHeld ? 0 : lateral);
+        }
       } else if (code === 'KeyJ') {
-        this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
+        else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
       } else if (code === 'KeyF') {
-        this.p1.setBlocking(true);
+        if (this.matchMode !== 'online_guest') this.p1.setBlocking(true);
       } else if (code === 'Digit1') {
-        this.p1.useSkill(0, this.p2, this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
+        else this.p1.useSkill(0, this.p2, this.vfx, this.callbacks());
       } else if (code === 'Digit2') {
-        this.p1.useSkill(1, this.p2, this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 1 });
+        else this.p1.useSkill(1, this.p2, this.vfx, this.callbacks());
       } else if (code === 'Digit3') {
-        this.p1.useSkill(2, this.p2, this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 2 });
+        else this.p1.useSkill(2, this.p2, this.vfx, this.callbacks());
       } else if (code === 'Digit4') {
-        this.p1.useSkill(3, this.p2, this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 3 });
+        else this.p1.useSkill(3, this.p2, this.vfx, this.callbacks());
       } else if (code === 'KeyG') {
-        this.p1.activateAwakening(this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
+        else this.p1.activateAwakening(this.vfx, this.callbacks());
       } else if (code === 'KeyR') {
-        this.p1.activateUltimate(this.p2, this.vfx, this.callbacks());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
+        else this.p1.activateUltimate(this.p2, this.vfx, this.callbacks());
       }
     });
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (e.code === 'KeyF' && this.p1) {
+      if (e.code === 'KeyF' && this.p1 && this.matchMode !== 'online_guest') {
         this.p1.setBlocking(false);
       }
     });
@@ -131,15 +269,18 @@ export class BattleGame {
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
       if (e.button === 0) {
-        this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
+        else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
       } else if (e.button === 2) {
-        this.p1.setBlocking(true);
+        if (this.matchMode === 'online_guest') this.keys.add('KeyF');
+        else this.p1.setBlocking(true);
       }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 2 && this.p1) {
-        this.p1.setBlocking(false);
+        if (this.matchMode === 'online_guest') this.keys.delete('KeyF');
+        else this.p1.setBlocking(false);
       }
     });
 
@@ -148,11 +289,22 @@ export class BattleGame {
 
   private callbacks(): CombatCallbacks {
     return {
-      onHit: (attacker, defender, damage, _isHeavy, blocked, parried) => {
+      onHit: (attacker, defender, damage, isHeavy, blocked, parried) => {
         if (attacker === this.p1 && !parried && damage > 0) {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
+        }
+        if (this.matchMode === 'online_host' && this.net && damage > 0) {
+          this.net.send({
+            type: 'event_fx',
+            fx: isHeavy ? 'shockwave' : 'sparks',
+            x: defender.position.x,
+            y: defender.position.y + 1.5,
+            z: defender.position.z,
+            color: attacker.config.accentHex,
+            scale: isHeavy ? 6 : 3,
+          });
         }
         if (defender.hp <= 0 && !this.matchEnded) {
           this.finishMatch(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
@@ -160,6 +312,9 @@ export class BattleGame {
       },
       onCinematic: (fighter, mode) => {
         this.triggerCinematic(fighter, mode);
+        if (this.matchMode === 'online_host' && this.net) {
+          this.net.send({ type: 'event_cinematic', slot: fighter.slotIndex as 0 | 1, mode });
+        }
       },
       onShake: (amount) => {
         this.shakeIntensity = Math.max(this.shakeIntensity, amount);
@@ -169,6 +324,9 @@ export class BattleGame {
       },
       onToast: (text, color = '#38bdf8') => {
         this.showToast(text, color);
+        if (this.matchMode === 'online_host' && this.net) {
+          this.net.send({ type: 'event_toast', text, color });
+        }
       },
     };
   }
@@ -215,16 +373,22 @@ export class BattleGame {
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
 
-    this.ai = new FighterAI(config.difficulty);
-    this.matchTime = 99;
+    this.matchMode = config.mode ?? 'ai';
+    this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
+    this.remoteMoveVec.set(0, 0, 0);
+    this.remoteBlocking = false;
+    this.netSyncAccum = 0;
+    this.matchTime = 180;
     this.matchEnded = false;
     this.running = true;
     this.lockedOn = true;
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
-    this.p1HpTrail = 100;
-    this.p2HpTrail = 100;
+    this.p1HpTrail = c1.maxHp;
+    this.p2HpTrail = c2.maxHp;
+    this.p1LastBarCount = -1;
+    this.p2LastBarCount = -1;
     this.cinematicTimer = 0;
 
     // Populate HUD labels
@@ -304,7 +468,17 @@ export class BattleGame {
     sound.ko();
     this.hitstopTimer = 0.25;
     this.shakeIntensity = 1.0;
-    const label = winner === this.p1 ? `${winner.config.name} (VOCÊ) VENCE!` : `${winner.config.name} (IA) VENCE!`;
+    const label =
+      this.matchMode === 'ai'
+        ? winner === this.p1
+          ? `${winner.config.name} (VOCÊ) VENCE!`
+          : `${winner.config.name} (IA) VENCE!`
+        : winner === this.p1
+          ? `${winner.config.name} (P1 HOST) VENCE!`
+          : `${winner.config.name} (P2) VENCE!`;
+    if (this.matchMode === 'online_host' && this.net) {
+      this.net.send({ type: 'event_ko', winner: label, subtitle });
+    }
     setTimeout(() => {
       this.onMatchEndCallback(label, subtitle);
     }, 900);
@@ -395,7 +569,7 @@ export class BattleGame {
             const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
             const blastDist = fusionPos.distanceTo(targetCenter);
             if (blastDist <= 14.5) {
-              const dmg = Math.round(215 * attacker.damageMult);
+              const dmg = Math.round(185 * attacker.damageMult);
               const blastDir = targetCenter.clone().sub(fusionPos).normalize();
               blastDir.y = 0.55;
               target.receiveHit(attacker, dmg, blastDir.multiplyScalar(34), true, this.vfx, cb);
@@ -452,36 +626,38 @@ export class BattleGame {
       return;
     }
 
-    // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera
+    // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera (adapts to P2 when Online Guest!)
+    const myFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+    const oppFighter = this.matchMode === 'online_guest' ? this.p1 : this.p2;
     let desiredPos: THREE.Vector3;
     let lookTarget: THREE.Vector3;
 
     if (this.lockedOn) {
-      const p1ToP2 = this.p2.position.clone().sub(this.p1.position);
-      const dist = Math.max(4, p1ToP2.length());
-      const dir = p1ToP2.clone().setY(0).normalize();
+      const meToOpp = oppFighter.position.clone().sub(myFighter.position);
+      const dist = Math.max(4, meToOpp.length());
+      const dir = meToOpp.clone().setY(0).normalize();
       if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
 
       const right = new THREE.Vector3(-dir.z, 0, dir.x);
       const camBack = 9.5 + Math.min(5.0, dist * 0.15);
-      const avgY = (this.p1.position.y + this.p2.position.y) * 0.5;
-      desiredPos = this.p1.position
+      const avgY = (myFighter.position.y + oppFighter.position.y) * 0.5;
+      desiredPos = myFighter.position
         .clone()
         .addScaledVector(dir, -camBack)
         .addScaledVector(right, 2.4)
         .add(new THREE.Vector3(0, 5.0 + avgY * 0.45, 0));
 
-      lookTarget = this.p1.position
+      lookTarget = myFighter.position
         .clone()
-        .lerp(this.p2.position, 0.62)
+        .lerp(oppFighter.position, 0.62)
         .add(new THREE.Vector3(0, 1.9, 0));
     } else {
       const back = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
-      desiredPos = this.p1.position
+      desiredPos = myFighter.position
         .clone()
         .addScaledVector(back, 11)
         .add(new THREE.Vector3(0, 6, 0));
-      lookTarget = this.p1.position.clone().add(new THREE.Vector3(0, 2, 0));
+      lookTarget = myFighter.position.clone().add(new THREE.Vector3(0, 2, 0));
     }
 
     this.camera.position.lerp(desiredPos, Math.min(1, dt * 8.5));
@@ -496,13 +672,70 @@ export class BattleGame {
     this.camera.lookAt(lookTarget);
   }
 
+  private updateMultiBarHp(
+    prefix: 'p1' | 'p2',
+    hp: number,
+    maxHp: number,
+    trailHp: number,
+    lastBarCount: number
+  ): number {
+    const remainingBars = hp <= 0 ? 0 : Math.ceil(hp / HP_PER_BAR);
+    const activeIdx = Math.max(0, remainingBars - 1);
+    const barMin = activeIdx * HP_PER_BAR;
+
+    const fillPct = hp <= 0 ? 0 : Math.min(100, ((hp - barMin) / HP_PER_BAR) * 100);
+    const trailPct =
+      trailHp <= barMin
+        ? fillPct
+        : Math.min(100, ((trailHp - barMin) / HP_PER_BAR) * 100);
+
+    const fillEl = document.getElementById(`${prefix}-hp-fill`);
+    const underEl = document.getElementById(`${prefix}-hp-under`);
+    const trailEl = document.getElementById(`${prefix}-hp-trail`);
+    const textEl = document.getElementById(`${prefix}-hp-text`);
+
+    if (fillEl) {
+      fillEl.style.width = `${Math.max(0, fillPct)}%`;
+      fillEl.style.background = HP_BAR_GRADIENTS[Math.min(activeIdx, HP_BAR_GRADIENTS.length - 1)];
+    }
+    if (underEl) {
+      if (activeIdx > 0) {
+        underEl.style.width = '100%';
+        underEl.style.background = HP_BAR_GRADIENTS[Math.min(activeIdx - 1, HP_BAR_GRADIENTS.length - 1)];
+      } else {
+        underEl.style.width = '0%';
+      }
+    }
+    if (trailEl) {
+      trailEl.style.width = `${Math.max(fillPct, trailPct)}%`;
+    }
+    if (textEl) {
+      textEl.textContent = `${Math.ceil(hp)} / ${maxHp}  •  x${remainingBars}`;
+    }
+
+    // Only rebuild stock pips DOM when bar count changes
+    if (remainingBars !== lastBarCount) {
+      const pipsEl = document.getElementById(`${prefix}-hp-pips`);
+      if (pipsEl) {
+        pipsEl.innerHTML = '';
+        for (let b = 0; b < remainingBars; b++) {
+          const pip = document.createElement('span');
+          pip.className = 'hp-pip';
+          const color = HP_PIP_COLORS[Math.min(b, HP_PIP_COLORS.length - 1)];
+          pip.style.background = color;
+          pip.style.color = color;
+          pipsEl.appendChild(pip);
+        }
+      }
+    }
+    return remainingBars;
+  }
+
   private updateHud(dt: number) {
     if (!this.p1 || !this.p2) return;
 
-    const p1Pct = (this.p1.hp / this.p1.maxHp) * 100;
-    const p2Pct = (this.p2.hp / this.p2.maxHp) * 100;
-    this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, p1Pct, Math.min(1, dt * 4));
-    this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, p2Pct, Math.min(1, dt * 4));
+    this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, this.p1.hp, Math.min(1, dt * 4.5));
+    this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, this.p2.hp, Math.min(1, dt * 4.5));
 
     const setWidth = (id: string, pct: number) => {
       const el = document.getElementById(id);
@@ -513,9 +746,7 @@ export class BattleGame {
       if (el) el.textContent = txt;
     };
 
-    setWidth('p1-hp-fill', p1Pct);
-    setWidth('p1-hp-trail', this.p1HpTrail);
-    setText('p1-hp-text', `${Math.ceil(this.p1.hp)} / ${this.p1.maxHp}`);
+    this.p1LastBarCount = this.updateMultiBarHp('p1', this.p1.hp, this.p1.maxHp, this.p1HpTrail, this.p1LastBarCount);
     setWidth('p1-guard-fill', (this.p1.guard / this.p1.maxGuard) * 100);
     setWidth('p1-storm-fill', this.p1.awakened ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
     setText(
@@ -527,9 +758,7 @@ export class BattleGame {
           : `STORM ${Math.floor(this.p1.stormGauge)}%`
     );
 
-    setWidth('p2-hp-fill', p2Pct);
-    setWidth('p2-hp-trail', this.p2HpTrail);
-    setText('p2-hp-text', `${Math.ceil(this.p2.hp)} / ${this.p2.maxHp}`);
+    this.p2LastBarCount = this.updateMultiBarHp('p2', this.p2.hp, this.p2.maxHp, this.p2HpTrail, this.p2LastBarCount);
     setWidth('p2-guard-fill', (this.p2.guard / this.p2.maxGuard) * 100);
     setWidth('p2-storm-fill', this.p2.awakened ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
     setText(
@@ -542,9 +771,12 @@ export class BattleGame {
 
     setText('match-timer', String(Math.ceil(this.matchTime)));
 
-    // Skill cooldowns
+    // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
+    const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+    document.querySelector('.hotbar-container')?.classList.toggle('awakened-active', localFighter.awakened);
     for (let i = 0; i < 4; i++) {
-      const cd = this.p1.skillCooldowns[i];
+      setText(`skill-name-${i}`, localFighter.activeSkills[i].name);
+      const cd = localFighter.skillCooldowns[i];
       const cdEl = document.getElementById(`skill-cd-${i}`);
       if (cdEl) {
         cdEl.textContent = cd > 0 ? cd.toFixed(1) : '';
@@ -552,10 +784,11 @@ export class BattleGame {
       }
     }
 
-    const awakenReady = !this.p1.awakened && this.p1.stormGauge >= 100;
-    const ultReady = this.p1.awakened || this.p1.stormGauge >= 100;
+    const awakenReady = !localFighter.awakened && localFighter.stormGauge >= 100;
+    const ultReady = localFighter.awakened || localFighter.stormGauge >= 100;
     document.getElementById('slot-awaken')?.classList.toggle('ready', awakenReady);
     document.getElementById('slot-ult')?.classList.toggle('ready', ultReady);
+    setText('ult-slot-name', localFighter.config.ultimate.shortName);
 
     // Combo counter
     const comboEl = document.getElementById('combo-display');
@@ -605,21 +838,58 @@ export class BattleGame {
     }
 
     if (this.running && this.p1 && this.p2 && !this.matchEnded) {
-      this.matchTime = Math.max(0, this.matchTime - dt);
-      if (this.matchTime <= 0) {
-        const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
-        const loser = winner === this.p1 ? this.p2 : this.p1;
-        this.finishMatch(winner, loser, 'Tempo esgotado!');
+      if (this.matchMode === 'online_guest') {
+        // Guest streams movement & block to Host at ~30Hz and renders synced state
+        this.netSyncAccum += dt;
+        if (this.netSyncAccum >= 0.033 && this.net) {
+          this.netSyncAccum = 0;
+          const mv = this.getMoveVector();
+          this.net.send({
+            type: 'guest_input',
+            moveX: mv.x,
+            moveZ: mv.z,
+            blocking: this.keys.has('KeyF'),
+          });
+        }
+        this.p1.rig.updateVisuals(dt, performance.now() * 0.001, this.p1.awakened);
+        this.p2.rig.updateVisuals(dt, performance.now() * 0.001, this.p2.awakened);
+        this.updateHud(dt);
+      } else {
+        this.matchTime = Math.max(0, this.matchTime - dt);
+        if (this.matchTime <= 0) {
+          const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
+          const loser = winner === this.p1 ? this.p2 : this.p1;
+          this.finishMatch(winner, loser, 'Tempo esgotado!');
+        }
+
+        const cb = this.callbacks();
+        this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
+        if (this.matchMode === 'ai') {
+          this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
+        } else if (this.matchMode === 'online_host') {
+          this.p2.setBlocking(this.remoteBlocking);
+          this.p2.move(this.remoteMoveVec.clone(), dt, this.p1, true);
+        }
+
+        this.p1.update(dt, this.vfx, cb, this.p2);
+        this.p2.update(dt, this.vfx, cb, this.p1);
+        this.resolveProjectiles(dt);
+        this.updateHud(dt);
+
+        // Host broadcasts authoritative state snapshot at ~30Hz
+        if (this.matchMode === 'online_host' && this.net) {
+          this.netSyncAccum += dt;
+          if (this.netSyncAccum >= 0.033) {
+            this.netSyncAccum = 0;
+            this.net.send({
+              type: 'state_sync',
+              matchTime: this.matchTime,
+              p1: this.captureSnapshot(this.p1),
+              p2: this.captureSnapshot(this.p2),
+            });
+          }
+        }
       }
-
-      const cb = this.callbacks();
-      this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
-      this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
-
-      this.p1.update(dt, this.vfx, cb);
-      this.p2.update(dt, this.vfx, cb);
-      this.resolveProjectiles(dt);
-      this.updateHud(dt);
     }
 
     this.vfx.update(dt);

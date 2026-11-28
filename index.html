@@ -21,6 +21,26 @@
           <div class="title-block">
             <div class="subtitle-tag">CROSSOVER 3D ARENA FIGHTER • STORM EDITION</div>
             <h1 class="game-title">ANIME <span>BATTLEGROUNDS</span></h1>
+            <div class="mode-tabs">
+              <button class="mode-tab active" data-mode="ai">VS IA</button>
+              <button class="mode-tab" data-mode="online">ONLINE P2P (SALA)</button>
+            </div>
+          </div>
+
+          <!-- ONLINE ROOM BAR (hidden in VS IA mode) -->
+          <div id="online-panel" class="online-panel hidden">
+            <div class="online-actions">
+              <button id="btn-create-room" class="online-btn primary">CRIAR SALA</button>
+              <div class="room-code-display hidden" id="room-code-box">
+                <span>CÓDIGO:</span>
+                <strong id="room-code-value">-----</strong>
+                <button id="btn-copy-code" class="copy-btn">COPIAR</button>
+              </div>
+              <span class="online-sep">OU</span>
+              <input id="input-room-code" class="room-input" type="text" maxlength="6" placeholder="CÓDIGO DA SALA" />
+              <button id="btn-join-room" class="online-btn">ENTRAR</button>
+            </div>
+            <div id="online-status" class="online-status">Crie uma sala ou digite o código do seu amigo para lutar online!</div>
           </div>
 
           <div class="select-grid">
@@ -77,10 +97,12 @@
               <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
             </div>
             <div class="hp-bar-outer">
+              <div class="hp-bar-under" id="p1-hp-under"></div>
               <div class="hp-bar-damage" id="p1-hp-trail"></div>
               <div class="hp-bar-fill" id="p1-hp-fill"></div>
-              <span class="hp-text" id="p1-hp-text">1000 / 1000</span>
+              <span class="hp-text" id="p1-hp-text">2400 / 2400</span>
             </div>
+            <div class="hp-pips-row" id="p1-hp-pips"></div>
             <div class="sub-bars">
               <div class="guard-bar-outer" title="Guarda">
                 <div class="guard-bar-fill" id="p1-guard-fill"></div>
@@ -94,7 +116,7 @@
 
           <!-- Center Timer & Lock-on indicator -->
           <div class="center-hud">
-            <div class="timer-box" id="match-timer">99</div>
+            <div class="timer-box" id="match-timer">180</div>
             <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
             <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
           </div>
@@ -110,10 +132,12 @@
               <div class="portrait" id="p2-portrait"></div>
             </div>
             <div class="hp-bar-outer">
+              <div class="hp-bar-under" id="p2-hp-under"></div>
               <div class="hp-bar-damage" id="p2-hp-trail"></div>
-              <div class="hp-bar-fill enemy" id="p2-hp-fill"></div>
-              <span class="hp-text" id="p2-hp-text">1000 / 1000</span>
+              <div class="hp-bar-fill" id="p2-hp-fill"></div>
+              <span class="hp-text" id="p2-hp-text">3000 / 3000</span>
             </div>
+            <div class="hp-pips-row right" id="p2-hp-pips"></div>
             <div class="sub-bars">
               <div class="storm-bar-outer">
                 <div class="storm-bar-fill" id="p2-storm-fill"></div>

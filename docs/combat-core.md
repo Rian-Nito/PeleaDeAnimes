@@ -15,18 +15,31 @@ Definidos em `src/types.ts` (`ActionState`) e controlados em `src/fighter.ts`:
 
 ### Janelas de Cancelamento (`canComboCancel()`)
 - Durante `attack` (`stateTimer < 0.34s`) ou fim de `skill` (`stateTimer < 0.28s`):
-  - **Dash Cancel (`Shift` / `Q`):** cancela imediatamente em Dragon Dash / Perseguição e reseta `comboStep = 0`.
-  - **Skill Cancel (`1`–`4`):** cancela direto em habilidade (e skills também resetam `comboStep = 0` para estender combos com M1!).
+  - **Dash Cancel (`Shift` / `Q`):** custa `10%` de barra Storm (gestão de recurso estilo Ki do *Sparking! Zero*), cancela imediatamente em Dragon Dash / Perseguição e reseta `comboStep = 0`.
+  - **Skill Cancel (`1`–`4`):** cancela direto em habilidade (com trava global de `0.9s` entre skills para evitar spam caótico; skills resetam `comboStep = 0` para estender combos com M1!).
   - **Jump Cancel (`Espaço`):** salta para seguir no ar.
   - **Awakening / Ultimate Cancel (`G` / `R`):** cancela para transformação ou Ultimate.
 
 ---
 
-## 3. Sistema de Combos (3 Rotas Direcionais)
-Combo M1 de 4 hits (`comboResetTimer = 1.15s`):
+## 3. Sistema de Combos, Frame Data por Arquétipo & Proteção Anti-Infinito
+Todo lutador possui `frameData` própria em `src/fighters/configs.ts` (**Startup → Active → Recovery**):
+
+| Lutador | Arquétipo | Startup (Leve / Finisher) | Total (Leve / Finisher) | Dano M1 (L / F) | Dano na Guarda (L / F) | Alcance | Especial |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Simon** | Rushdown | `0.09s / 0.18s` | `0.28s / 0.48s` | `34 / 58` | `10 / 22` | `3.6` | Mais rápido nas trocas de perto (~0.20s/hit) |
+| **Gojo** | Técnico | `0.14s / 0.24s` | `0.36s / 0.56s` | `38 / 65` | `12 / 26` | `3.8` | Equilibrado + setups espaciais (~0.27s/hit) |
+| **Barba Branca** | Heavy Brawler | **`0.34s / 0.50s`** | **`0.72s / 1.00s`** | **`74 / 125`** | **`28 / 48`** | **`5.0`** | **3x mais lento e pesado** (~0.60s/hit), *wind-up* visível + **Super Armor** contra M1 leves + hitstop/hitstun pesados |
+
+- **Skills com Frame Data (`startup` + `recovery`):** toda skill em `src/fighters/configs.ts` tem tempo de carga visual antes de disparar (ex.: Barba Branca `0.28s–0.48s`, Gojo `0.10s–0.48s`, Simon `0.14s–0.36s`) e pode ser interrompida durante o startup por golpes pesados/skills.
+
+Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
 - **Neutro (`Clique Esq.` / `J`):** 4º golpe faz **Smash Knockback** horizontal.
 - **Para Cima (`W` + `Clique Esq.`):** 4º golpe faz **Lançamento Aéreo** (`y = +22`), permitindo **Perseguição Aérea** com `Shift`/`Q` e combo completo no ar com gravidade suavizada (`0.12x` durante `airSuspendTimer`).
 - **Para Baixo (`S` + `Clique Esq.`):** 4º golpe faz **Downslam** (`y = -26`) com **Ground Bounce** (`y = +11.5` ao tocar o chão).
+- **Combo Damage Scaling:** após o 4º golpe consecutivo, cada hit adicional sofre redução de `-12%` de dano (até o piso de `35%`).
+- **Limite Anti-Infinito (`RECUPERAÇÃO!`):** ao atingir **9 hits consecutivos** (exceto Ultimate), o defensor é arremessado para o neutro com **`0.95s` de invulnerabilidade**.
+- **Wakeup Invulnerability:** ao sair de `knockdown`, o lutador ganha **`0.65s` de invulnerabilidade** para nunca ficar preso no chão.
 
 ---
 
@@ -41,12 +54,15 @@ Combo M1 de 4 hits (`comboResetTimer = 1.15s`):
   - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+20%` de barra Storm.
 - **Z-Vanish (Teleporte de Esquiva):**
   - Pressionar `Shift` / `Q` durante `hitstun` ou `knockdown`.
-  - Custo: `22%` de barra Storm • Cooldown: `2.6s` • Invulnerabilidade: `0.42s`.
-  - Teleporta instantaneamente atrás do oponente.
+  - Custo: `18%` de barra Storm • Cooldown: `2.2s` • Invulnerabilidade: `0.48s`.
+  - Teleporta instantaneamente atrás do oponente e reseta o contador de combo recebido.
 
 ---
 
-## 5. Barra Storm, Awakening & Ultimate
-- **Storm Gauge (`0%` a `100%`):** começa em `40%`; enche ao bater (`+6%` leve / `+11%` pesado), ao apanhar (`+8%` / `+14%`, mecânica de comeback) e no Parry (`+20%`).
-- **Awakening (`G` com `100%` Storm):** dura `16s`, muda o visual 3D do personagem, dá buffs de velocidade, dano e redução de cooldown, e restaura a guarda.
+## 5. Barra de Vida Multi-Camadas (Sparking! Zero), Storm, Awakening & Ultimate
+- **Barras de Vida Empilhadas (`800 HP / barra`, timer `180s`):**
+  - Camadas de cor de cima para baixo: **Azul Ciano → Verde → Amarelo → Vermelho-Laranja**, mostrando a camada inferior por baixo conforme a barra atual esvazia + marcadores (pips) coloridos embaixo do HP.
+  - Referência de barras: Gojo `2400 HP` (3 barras), Simon `2560 HP` (3.2 barras), Barba Branca `3000 HP` (3.75 barras).
+- **Storm Gauge (`0%` a `100%`):** começa em `40%`; enche ao bater (`+5%` leve / `+9%` pesado), ao apanhar (`+9%` / `+14%`, mecânica de comeback) e no Parry (`+20%`).
+- **Awakening (`G` com `100%` Storm):** dura `15–16s`, muda o visual 3D do personagem, **troca as 4 habilidades para o kit desperto (`awakenedSkills`)**, zera imediatamente todos os cooldowns, dá buffs de velocidade, dano e redução de cooldown, e restaura a guarda.
 - **Ultimate (`R` com `100%` Storm ou durante Awakening):** cut-in cinematográfico em slow-motion + ataque assinatura de alto impacto (bloqueável e parriável).

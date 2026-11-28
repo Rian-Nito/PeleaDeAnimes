@@ -2,16 +2,26 @@ import './style.css';
 import { Difficulty, FighterId } from './types';
 import { FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
+import { NetManager } from './net';
 import { sound } from './audio';
 
 let selectedP1: FighterId = 'gojo';
 let selectedP2: FighterId = 'whitebeard';
 let selectedDiff: Difficulty = 'normal';
+let uiMode: 'ai' | 'online' = 'ai';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const menuOverlay = document.getElementById('menu-overlay')!;
 const hudEl = document.getElementById('hud')!;
 const koOverlay = document.getElementById('ko-overlay')!;
+const onlinePanel = document.getElementById('online-panel')!;
+const onlineStatus = document.getElementById('online-status')!;
+const roomCodeBox = document.getElementById('room-code-box')!;
+const roomCodeValue = document.getElementById('room-code-value')!;
+const inputRoomCode = document.getElementById('input-room-code') as HTMLInputElement;
+const fightBtn = document.getElementById('btn-fight') as HTMLButtonElement;
+
+const net = new NetManager();
 
 function showMenu() {
   menuOverlay.classList.remove('hidden');
@@ -35,7 +45,68 @@ function showKO(winner: string, subtitle: string) {
   koOverlay.classList.remove('hidden');
 }
 
-const game = new BattleGame(canvas, showKO, showMenu);
+const game = new BattleGame(canvas, showKO, showMenu, net);
+
+net.onStatus = (text, isReady) => {
+  onlineStatus.textContent = text;
+  onlineStatus.style.color = isReady ? '#4ade80' : '#38bdf8';
+  if (net.role === 'host' && net.roomCode) {
+    roomCodeBox.classList.remove('hidden');
+    roomCodeValue.textContent = net.roomCode;
+  }
+  updateFightButtonState();
+};
+
+net.onMessage = (msg) => {
+  if (msg.type === 'lobby_select') {
+    if (net.role === 'host') selectedP2 = msg.fighter;
+    else if (net.role === 'guest') selectedP1 = msg.fighter;
+    renderAllCards();
+    return;
+  }
+  if (msg.type === 'start_match' && net.role === 'guest') {
+    selectedP1 = msg.p1;
+    selectedP2 = msg.p2;
+    sound.awaken();
+    showHud();
+    game.startMatch({
+      p1: selectedP1,
+      p2: selectedP2,
+      difficulty: selectedDiff,
+      mode: 'online_guest',
+    });
+    return;
+  }
+  game.handleNetMessage(msg);
+};
+
+net.onDisconnect = () => {
+  game.stopMatch();
+  showMenu();
+  updateFightButtonState();
+};
+
+function updateFightButtonState() {
+  if (uiMode === 'ai') {
+    fightBtn.disabled = false;
+    fightBtn.textContent = 'LUTA!';
+    fightBtn.style.opacity = '1';
+    return;
+  }
+  if (net.role === 'host' && net.connected) {
+    fightBtn.disabled = false;
+    fightBtn.textContent = 'INICIAR LUTA ONLINE!';
+    fightBtn.style.opacity = '1';
+  } else if (net.role === 'guest' && net.connected) {
+    fightBtn.disabled = true;
+    fightBtn.textContent = 'AGUARDANDO HOST...';
+    fightBtn.style.opacity = '0.65';
+  } else {
+    fightBtn.disabled = true;
+    fightBtn.textContent = 'CONECTE UMA SALA';
+    fightBtn.style.opacity = '0.5';
+  }
+}
 
 function renderCards(containerId: string, current: FighterId, onSelect: (id: FighterId) => void) {
   const container = document.getElementById(containerId)!;
@@ -48,7 +119,7 @@ function renderCards(containerId: string, current: FighterId, onSelect: (id: Fig
     card.innerHTML = `
       <div class="card-top">
         <span class="card-anime">${f.anime}</span>
-        <span class="card-hp">${f.maxHp} HP</span>
+        <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 800).toFixed(1).replace('.0', '')} BARRAS</span>
       </div>
       <div class="card-name">${f.name}</div>
       <div class="card-desc">${f.tagline}</div>
@@ -64,11 +135,57 @@ function renderCards(containerId: string, current: FighterId, onSelect: (id: Fig
 }
 
 function renderAllCards() {
-  renderCards('p1-cards', selectedP1, (id) => (selectedP1 = id));
-  renderCards('p2-cards', selectedP2, (id) => (selectedP2 = id));
+  renderCards('p1-cards', selectedP1, (id) => {
+    if (uiMode === 'online' && net.role === 'guest') return; // Guest picks P2
+    selectedP1 = id;
+    if (uiMode === 'online' && net.role === 'host') {
+      net.send({ type: 'lobby_select', fighter: id });
+    }
+  });
+  renderCards('p2-cards', selectedP2, (id) => {
+    if (uiMode === 'online' && net.role === 'host') return; // Host picks P1
+    selectedP2 = id;
+    if (uiMode === 'online' && net.role === 'guest') {
+      net.send({ type: 'lobby_select', fighter: id });
+    }
+  });
 }
 
 renderAllCards();
+updateFightButtonState();
+
+// Mode Tabs (VS IA vs ONLINE P2P)
+document.querySelectorAll<HTMLButtonElement>('.mode-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    sound.select();
+    uiMode = tab.dataset.mode as 'ai' | 'online';
+    document.querySelectorAll('.mode-tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    onlinePanel.classList.toggle('hidden', uiMode !== 'online');
+    if (uiMode === 'ai') {
+      net.disconnect();
+      roomCodeBox.classList.add('hidden');
+    }
+    updateFightButtonState();
+  });
+});
+
+document.getElementById('btn-create-room')?.addEventListener('click', () => {
+  sound.select();
+  net.createRoom();
+});
+
+document.getElementById('btn-join-room')?.addEventListener('click', () => {
+  sound.select();
+  net.joinRoom(inputRoomCode.value);
+});
+
+document.getElementById('btn-copy-code')?.addEventListener('click', () => {
+  if (net.roomCode) {
+    navigator.clipboard?.writeText(net.roomCode).catch(() => {});
+    onlineStatus.textContent = `Código ${net.roomCode} copiado! Mande pro seu amigo.`;
+  }
+});
 
 document.querySelectorAll<HTMLButtonElement>('.diff-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -80,16 +197,31 @@ document.querySelectorAll<HTMLButtonElement>('.diff-btn').forEach((btn) => {
 });
 
 function launchMatch() {
+  if (uiMode === 'online') {
+    if (net.role !== 'host' || !net.connected) return;
+    net.send({ type: 'start_match', p1: selectedP1, p2: selectedP2 });
+    sound.awaken();
+    showHud();
+    game.startMatch({
+      p1: selectedP1,
+      p2: selectedP2,
+      difficulty: selectedDiff,
+      mode: 'online_host',
+    });
+    return;
+  }
+
   sound.awaken();
   showHud();
   game.startMatch({
     p1: selectedP1,
     p2: selectedP2,
     difficulty: selectedDiff,
+    mode: 'ai',
   });
 }
 
-document.getElementById('btn-fight')?.addEventListener('click', launchMatch);
+fightBtn.addEventListener('click', launchMatch);
 document.getElementById('btn-rematch')?.addEventListener('click', launchMatch);
 document.getElementById('btn-charselect')?.addEventListener('click', () => {
   sound.select();

@@ -10,6 +10,20 @@ export interface SkillDef {
   range: number;
   description: string;
   color: number;
+  startup: number;
+  recovery: number;
+}
+
+export interface FrameData {
+  lightStartup: number;
+  lightTotal: number;
+  heavyStartup: number;
+  heavyTotal: number;
+  hitstunLight: number;
+  guardDamageLight: number;
+  guardDamageHeavy: number;
+  meleeRange: number;
+  hasBrawlerArmor?: boolean;
 }
 
 export interface FighterConfig {
@@ -26,7 +40,9 @@ export interface FighterConfig {
   moveSpeed: number;
   scale: number;
   attackDamage: number;
+  frameData: FrameData;
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];
+  awakenedSkills?: [SkillDef, SkillDef, SkillDef, SkillDef];
   awakening: {
     name: string;
     quote: string;
@@ -59,8 +75,11 @@ export type ActionState =
   | 'awakening'
   | 'ultimate';
 
+export type MatchMode = 'ai' | 'online_host' | 'online_guest';
+
 export interface MatchConfig {
   p1: FighterId;
   p2: FighterId;
   difficulty: Difficulty;
+  mode?: MatchMode;
 }
