@@ -14,7 +14,7 @@ class SoundEngine {
     return this.ctx;
   }
 
-  private playTone(
+  public playTone(
     freqStart: number,
     freqEnd: number,
     duration: number,
@@ -37,7 +37,7 @@ class SoundEngine {
     osc.stop(now + duration);
   }
 
-  private playNoise(duration: number, volume = 0.14, filterFreq = 900) {
+  public playNoise(duration: number, volume = 0.14, filterFreq = 900) {
     const ctx = this.ensure();
     if (!ctx) return;
     const bufferSize = Math.floor(ctx.sampleRate * duration);
@@ -96,21 +96,6 @@ class SoundEngine {
   public dash() {
     this.playNoise(0.13, 0.12, 2400);
     this.playTone(360, 120, 0.11, 'sine', 0.09);
-  }
-
-  public energyBeam() {
-    this.playTone(180, 620, 0.45, 'sawtooth', 0.14);
-    this.playNoise(0.45, 0.16, 1500);
-  }
-
-  public quake() {
-    this.playTone(95, 28, 0.55, 'sawtooth', 0.28);
-    this.playNoise(0.5, 0.25, 520);
-  }
-
-  public drill() {
-    this.playTone(260, 540, 0.35, 'sawtooth', 0.15);
-    this.playTone(130, 270, 0.35, 'square', 0.1);
   }
 
   public awaken() {

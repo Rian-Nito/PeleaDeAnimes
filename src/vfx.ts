@@ -21,8 +21,8 @@ export interface Projectile {
   color: number;
   piercing: boolean;
   hitOnce: boolean;
-  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake';
-  tag?: 'gojo_blue' | 'gojo_red';
+  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'laser';
+  tag?: string;
   controlTime?: number;
   tickCooldown?: number;
 }
@@ -52,6 +52,147 @@ export class VfxManager {
       this.domainDome = null;
       this.domainTimer = 0;
     }
+  }
+
+  public spawnPurpleErasureTrail(startPos: THREE.Vector3, direction: THREE.Vector3, length = 75, radius = 0.82) {
+    const group = new THREE.Group();
+    const dir = direction.clone().normalize();
+    const midPoint = startPos.clone().addScaledVector(dir, length * 0.5);
+
+    // Cilindro do rastro da massa imaginária
+    const cylinderGeo = new THREE.CylinderGeometry(radius, radius, length, 16, 1, true);
+    const cylinderMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cylinder = new THREE.Mesh(cylinderGeo, cylinderMat);
+    // Orientar o cilindro ao longo da direção do disparo
+    cylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    cylinder.position.copy(midPoint);
+    group.add(cylinder);
+
+    // Núcleo branco puro de aniquilação/apagamento da matéria
+    const coreGeo = new THREE.CylinderGeometry(radius * 0.45, radius * 0.45, length, 12, 1, true);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.quaternion.copy(cylinder.quaternion);
+    core.position.copy(midPoint);
+    group.add(core);
+
+    // Anéis de vácuo e distorção espacial ao longo do túnel de destruição
+    const rings: THREE.Mesh[] = [];
+    const ringCount = 9;
+    const ringGeo = new THREE.TorusGeometry(radius * 1.5, radius * 0.18, 8, 20);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xd8b4fe,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    for (let i = 0; i < ringCount; i++) {
+      const ring = new THREE.Mesh(ringGeo, ringMat.clone());
+      const ringPos = startPos.clone().addScaledVector(dir, (i / (ringCount - 1)) * length);
+      ring.position.copy(ringPos);
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      group.add(ring);
+      rings.push(ring);
+    }
+
+    this.scene.add(group);
+
+    // Efeito de dissipação do rastro no ar (deixa o túnel de destruição visível enquanto o vácuo se fecha)
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.85,
+      update: (dt, t) => {
+        const fade = Math.max(0, 1 - t);
+        cylinderMat.opacity = fade * 0.95;
+        coreMat.opacity = fade * 0.95;
+
+        // O túnel se expande ligeiramente enquanto colapsa o ar
+        const expand = 1 + t * 0.55;
+        cylinder.scale.set(expand, 1, expand);
+        core.scale.set(expand * 0.8, 1, expand * 0.8);
+
+        rings.forEach((r, idx) => {
+          r.scale.setScalar(1 + t * 1.4);
+          r.rotation.z += dt * (idx % 2 === 0 ? 8 : -8);
+          (r.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
+        });
+      },
+    });
+
+    // Fendas de fratura espacial em múltiplos pontos do trajeto
+    for (let j = 0; j < 5; j++) {
+      const crackPos = startPos.clone().addScaledVector(dir, 8 + j * 14);
+      this.spawnShockwave(crackPos, 0xa855f7, 5 + j * 0.5, 0.4);
+      this.spawnHitSparks(crackPos, 0xd8b4fe, 12);
+    }
+  }
+
+  public spawnBlackFlashRays(pos: THREE.Vector3) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    const rayCount = 16;
+    const meshes: THREE.Mesh[] = [];
+
+    for (let i = 0; i < rayCount; i++) {
+      // Cria segmentos de relâmpago pontiagudos em zigue-zague
+      const length = 2.4 + Math.random() * 3.5;
+      const thickness = 0.08 + Math.random() * 0.12;
+      const geo = new THREE.CylinderGeometry(thickness * 0.2, thickness, length, 5);
+      const isBlack = i % 2 === 0;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isBlack ? 0x05050a : 0xef4444,
+        transparent: true,
+        opacity: 0.95,
+        blending: isBlack ? THREE.NormalBlending : THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+
+      // Direção radial estocástica do raio
+      const theta = (i / rayCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const phi = (Math.random() - 0.5) * Math.PI * 0.8;
+      const dir = new THREE.Vector3(
+        Math.cos(theta) * Math.cos(phi),
+        Math.sin(phi),
+        Math.sin(theta) * Math.cos(phi)
+      ).normalize();
+
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      mesh.position.addScaledVector(dir, length * 0.5);
+      group.add(mesh);
+      meshes.push(mesh);
+    }
+
+    this.scene.add(group);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.45,
+      update: (_dt, t) => {
+        const s = 1 + t * 1.6;
+        group.scale.set(s, s, s);
+        meshes.forEach((m) => {
+          (m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t * 1.15);
+        });
+      },
+    });
   }
 
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
@@ -455,7 +596,36 @@ export class VfxManager {
     controlTime?: number;
   }) {
     let mesh: THREE.Object3D;
-    if (opts.kind === 'drill') {
+    if (opts.kind === 'laser') {
+      const g = new THREE.Group();
+      // Núcleo branco fino e longo
+      const coreGeo = new THREE.CylinderGeometry(opts.radius * 0.45, opts.radius * 0.45, opts.radius * 12, 12);
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.rotation.x = Math.PI / 2;
+
+      // Feixe de energia roxo/halo externo fino
+      const outerGeo = new THREE.CylinderGeometry(opts.radius, opts.radius, opts.radius * 12.5, 14);
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: opts.color,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+      });
+      const outer = new THREE.Mesh(outerGeo, outerMat);
+      outer.rotation.x = Math.PI / 2;
+
+      // Anel de pulso frontal
+      const tipRing = new THREE.Mesh(
+        new THREE.TorusGeometry(opts.radius * 1.5, opts.radius * 0.25, 8, 16),
+        new THREE.MeshBasicMaterial({ color: opts.color, blending: THREE.AdditiveBlending })
+      );
+      tipRing.position.z = opts.radius * 5.8;
+
+      g.add(core, outer, tipRing);
+      g.lookAt(opts.position.clone().add(opts.velocity));
+      mesh = g;
+    } else if (opts.kind === 'drill') {
       const g = new THREE.Group();
       const cone = new THREE.Mesh(
         new THREE.ConeGeometry(opts.radius * 0.7, opts.radius * 2.4, 8),
@@ -550,6 +720,13 @@ export class VfxManager {
     this.projectiles.splice(index, 1);
   }
 
+  public removeProjectileInstance(proj: Projectile) {
+    const index = this.projectiles.indexOf(proj);
+    if (index !== -1) {
+      this.removeProjectile(index);
+    }
+  }
+
   public update(dt: number) {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
@@ -569,19 +746,17 @@ export class VfxManager {
         p.tickCooldown = Math.max(0, p.tickCooldown - dt);
       }
 
-      // Gojo Blue: locks stationary in mid-air after controlTime (1.5s) for 4s!
-      if (p.tag === 'gojo_blue' && p.controlTime !== undefined && p.age >= p.controlTime) {
-        p.velocity.set(0, 0, 0);
+      // Gojo Blue: pulse animation when active
+      if (p.tag === 'gojo_blue') {
         const pulse = 1.05 + Math.sin(p.age * 14) * 0.14;
         p.mesh.scale.setScalar(pulse);
-      } else {
-        p.position.addScaledVector(p.velocity, dt);
       }
+      p.position.addScaledVector(p.velocity, dt);
 
       p.mesh.position.copy(p.position);
       if (p.kind === 'drill') {
         p.mesh.rotation.z += dt * 18;
-      } else {
+      } else if (p.kind !== 'laser') {
         p.mesh.rotation.y += dt * 6;
       }
       if (p.age >= p.maxAge) {

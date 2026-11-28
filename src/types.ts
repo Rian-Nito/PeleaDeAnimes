@@ -1,6 +1,6 @@
 export type FighterId = 'gojo' | 'whitebeard' | 'simon';
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'training' | 'easy' | 'normal' | 'hard';
 
 export interface SkillDef {
   id: string;
@@ -26,6 +26,7 @@ export interface FighterConfig {
   moveSpeed: number;
   scale: number;
   attackDamage: number;
+  attackRange: number;
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];
   awakening: {
     name: string;
@@ -35,6 +36,7 @@ export interface FighterConfig {
     damageMult: number;
     cooldownMult: number;
     colorHex: number;
+    skills?: [SkillDef, SkillDef, SkillDef, SkillDef];
   };
   ultimate: {
     name: string;

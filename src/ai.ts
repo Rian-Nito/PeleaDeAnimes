@@ -20,6 +20,12 @@ export class FighterAI {
     vfx: VfxManager,
     cb: CombatCallbacks
   ) {
+    if (this.difficulty === 'training') {
+      // No modo treino o oponente é passivo, não revida nem se mexe
+      self.setBlocking(false);
+      return;
+    }
+
     if (self.hp <= 0 || target.hp <= 0) return;
 
     const toTarget = new THREE.Vector3(
@@ -96,7 +102,7 @@ export class FighterAI {
         return;
       }
 
-      if (dist < (self.config.id === 'whitebeard' ? 4.4 : 3.6) && Math.random() < aggression) {
+      if (dist < Math.max(3.4, self.config.attackRange - 0.2) && Math.random() < aggression) {
         const routes: ComboRoute[] = ['neutral', 'up', 'down'];
         const chosenRoute = routes[Math.floor(Math.random() * routes.length)];
         self.attackM1(target, vfx, cb, chosenRoute);
