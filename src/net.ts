@@ -20,6 +20,9 @@ export interface FighterSnapshot {
   awakeningTimer: number;
   isBlocking: boolean;
   comboStep: number;
+  comboRoute: ComboRoute;
+  attackElapsed: number;
+  attackStartup: number;
   skillCooldowns: [number, number, number, number];
 }
 
@@ -39,6 +42,35 @@ export interface ProjectileSnapshot {
   color: number;
 }
 
+export type FxEventPayload = {
+  fx:
+    | 'shockwave'
+    | 'sparks'
+    | 'slash'
+    | 'quake'
+    | 'afterimage'
+    | 'rocks'
+    | 'tsunamis'
+    | 'pillars'
+    | 'haki'
+    | 'stun'
+    | 'domain'
+    | 'drills'
+    | 'gigadrill'
+    | 'blackflash'
+    | 'laser'
+    | 'purple';
+  x: number;
+  y: number;
+  z: number;
+  color?: number;
+  scale?: number;
+  yaw?: number;
+  tx?: number;
+  ty?: number;
+  tz?: number;
+};
+
 export type NetMessage =
   | { type: 'lobby_select'; fighter: FighterId }
   | { type: 'start_match'; p1: FighterId; p2: FighterId }
@@ -53,7 +85,7 @@ export type NetMessage =
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate' }
   | { type: 'event_toast'; text: string; color: string }
   | { type: 'event_ko'; winner: string; subtitle: string }
-  | { type: 'event_fx'; fx: 'shockwave' | 'sparks' | 'quake' | 'purple'; x: number; y: number; z: number; color: number; scale?: number };
+  | ({ type: 'event_fx' } & FxEventPayload);
 
 const ROOM_PREFIX = 'ab3d-storm-';
 

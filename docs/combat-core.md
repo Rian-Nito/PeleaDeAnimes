@@ -53,7 +53,7 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
   - Bloquear dentro dos primeiros **0.28s** de um impacto (incluindo Skills e Ultimates!).
   - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+20%` de barra Storm.
 - **Movimentação Terrestre (Naruto Storm 4 / Demon Slayer):** pulo único (`jumpsRemaining = 1`), sem voo livre e sem Z-Vanish. Perseguição aérea só ativa quando o oponente é lançado ao ar; no **3º hit aéreo**, o combo finaliza automaticamente esmagando o oponente de volta pro chão!
-- **Zoom de Finisher no M1:** o 4º golpe do combo M1 ativa um zoom dinâmico rápido de câmera com micro slow-motion e efeito assinatura do lutador arremessando o oponente para longe.
+- **Zoom de Finisher, Impact Frame & FOV Kick:** o 4º golpe do combo M1, Parries e Ultimates ativam FOV Kick dinâmico (`58° → 72° → 58°`), speedlines sutis e micro slow-motion; golpes supremos e críticos (Kokusen, Vazio Roxo Ilimitado, Choque dos Tsunamis e Giga Drill Break) disparam **Impact Frame** (2–3 frames P&B invertido de alto contraste) e crateras temporárias no chão.
 
 ---
 

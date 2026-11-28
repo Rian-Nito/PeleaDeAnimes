@@ -4,6 +4,7 @@ import { buildFighterRig, FighterRig } from './fighters/models';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
+import { easeInOutCubic, easeOutBack } from './techArt';
 
 export type ComboRoute = 'neutral' | 'up' | 'down';
 
@@ -11,6 +12,8 @@ export interface CombatCallbacks {
   onHit: (attacker: Fighter, defender: Fighter, damage: number, isHeavy: boolean, blocked: boolean, parried: boolean) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate') => void;
   onFinisherZoom: (attacker: Fighter, defender: Fighter) => void;
+  onImpactFrame: (duration?: number) => void;
+  onFovKick: (amount: number) => void;
   onShake: (amount: number) => void;
   onHitstop: (duration: number) => void;
   onToast: (text: string, color?: string) => void;
@@ -426,6 +429,8 @@ export class Fighter {
       if (this.config.id === 'gojo' && this.awakened && isFinisher && !opponent.isBlocking) {
         const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
         vfx.spawnBlackFlashRays(hitPos);
+        cb.onImpactFrame(0.075);
+        cb.onFovKick(14);
         cb.onShake(0.95);
         cb.onHitstop(0.14);
         cb.onToast('KOKUSEN! (BLACK FLASH)', '#ef4444');
@@ -844,12 +849,81 @@ export class Fighter {
       }
       case 'drill_barrage': {
         sound.drill();
-        this.stateTimer = 0.52;
         vfx.spawnGroundDrills(opponent.position, 0x10b981, 7);
         vfx.spawnShockwave(opponent.position, 0x34d399, 9, 0.55);
         cb.onShake(0.6);
         if (this.position.distanceTo(opponent.position) <= skill.range) {
           opponent.receiveHit(this, dmg, new THREE.Vector3(0, 19, 0), true, vfx, cb);
+        }
+        break;
+      }
+
+      // === SIMON AWAKENING SKILLS (TENGEN TOPPA / ARC-GURREN) ===
+      case 'lagann_impact': {
+        sound.drill();
+        this.velocity.x = forward.x * 42;
+        this.velocity.z = forward.z * 42;
+        this.invulnTimer = 0.28;
+        vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
+        vfx.spawnShockwave(this.position, 0x34d399, 8.5, 0.45);
+        vfx.spawnCraterDecal(this.position, 6.0, 4.0);
+        cb.onFovKick(10);
+        vfx.spawnProjectile({
+          ownerId: this.slotIndex,
+          position: spawnPos,
+          velocity: toOpponent.multiplyScalar(36),
+          radius: 1.85,
+          damage: dmg,
+          knockback: 24,
+          maxAge: 0.85,
+          color: 0x10b981,
+          piercing: true,
+          kind: 'drill',
+        });
+        break;
+      }
+      case 'spiral_boomerang': {
+        sound.drill();
+        for (const side of [-1, 1]) {
+          const arcDir = toOpponent.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), side * 0.2);
+          vfx.spawnProjectile({
+            ownerId: this.slotIndex,
+            position: spawnPos,
+            velocity: arcDir.multiplyScalar(35),
+            radius: 1.5,
+            damage: Math.round(dmg * 0.62),
+            knockback: 16,
+            maxAge: 1.25,
+            color: 0xf43f5e,
+            kind: 'slash',
+          });
+        }
+        cb.onShake(0.45);
+        break;
+      }
+      case 'tengen_upper': {
+        sound.launch();
+        this.velocity.y = 20;
+        this.velocity.x = forward.x * 16;
+        this.velocity.z = forward.z * 16;
+        this.onGround = false;
+        vfx.spawnShockwave(this.position, 0x34d399, 9.5, 0.5);
+        vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x10b981, 24);
+        cb.onFovKick(10);
+        if (this.position.distanceTo(opponent.position) <= skill.range) {
+          opponent.receiveHit(this, dmg, new THREE.Vector3(forward.x * 8, 25, forward.z * 8), true, vfx, cb);
+        }
+        break;
+      }
+      case 'arc_gurren_barrage': {
+        sound.drill();
+        sound.quake();
+        vfx.spawnGroundDrills(opponent.position, 0x10b981, 9);
+        vfx.spawnShockwave(opponent.position, 0x34d399, 13, 0.65);
+        cb.onShake(0.85);
+        cb.onFovKick(12);
+        if (this.position.distanceTo(opponent.position) <= skill.range) {
+          opponent.receiveHit(this, dmg, new THREE.Vector3(0, 22, 0), true, vfx, cb);
         }
         break;
       }
@@ -940,6 +1014,8 @@ export class Fighter {
       vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x34d399, 34);
     }
 
+    cb.onImpactFrame(0.08);
+    cb.onFovKick(16);
     cb.onShake(1.4);
     cb.onHitstop(0.14);
     const pushDir = target.position.clone().sub(this.position).normalize();
@@ -973,6 +1049,7 @@ export class Fighter {
 
         vfx.spawnShockwave(this.position, 0xfacc15, 8.5, 0.42);
         vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.7, 0)), 0xfacc15, 20);
+        cb.onFovKick(11);
         cb.onHitstop(0.1);
         cb.onShake(0.35);
         cb.onToast('PARRY PERFEITO!', '#facc15');
@@ -1273,6 +1350,7 @@ export class Fighter {
         this.groundBouncePending = false;
         this.velocity.y = 11.5;
         this.onGround = false;
+        vfx.spawnCraterDecal(this.position, 5.5, 4.0);
         vfx.spawnShockwave(this.position, 0xf59e0b, 7, 0.4);
         sound.downslam();
         cb.onShake(0.45);
@@ -1307,9 +1385,12 @@ export class Fighter {
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 
-  /** Smooth 60fps animation & guard shield sync for Online Guest rendering (fixes T-pose!). */
+  /** Smooth 60fps animation & guard shield sync for Online Guest rendering (fixes T-pose & frozen attacks!). */
   public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
     this.elapsed += dt;
+    if (this.state === 'attack') {
+      this.attackElapsed += dt;
+    }
     this.position.lerp(targetPos, Math.min(1, dt * 18));
     // Shortest-angle yaw lerp
     let diff = targetYaw - this.yaw;
@@ -1380,7 +1461,9 @@ export class Fighter {
       const isKick = this.comboStep === 3 && !isHeavyBrawler;
 
       if (inStartup) {
-        const windProgress = Math.min(1, this.attackElapsed / Math.max(0.05, this.attackStartup));
+        // F. Keyframe Easing: Anticipation wind-up with easeInOutCubic
+        const rawP = Math.min(1, this.attackElapsed / Math.max(0.05, this.attackStartup));
+        const windProgress = easeInOutCubic(rawP);
         const windupAmt = isHeavyBrawler ? 1.45 : 0.78;
         body.rotation.y = -dir * windupAmt * windProgress;
         body.rotation.x = -0.26 * windProgress;
@@ -1390,6 +1473,9 @@ export class Fighter {
         leftForearm.rotation.x = THREE.MathUtils.lerp(-0.9, -1.2, windProgress);
         leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.35, lerp);
         leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, lerp);
+        if (this.config.id === 'whitebeard' && this.rig.weapon) {
+          this.rig.weapon.rotation.x = THREE.MathUtils.lerp(0.95, 0.45, windProgress);
+        }
       } else if (isKick) {
         // High martial-arts roundhouse kick on 3rd hit!
         body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, -0.85, lerp * 1.5);
@@ -1399,8 +1485,11 @@ export class Fighter {
         leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0.15, lerp);
         leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.25, lerp);
       } else {
-        const followLerp = isHeavyBrawler ? Math.min(1, dt * 13) : lerp * 1.6;
-        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * (isHeavyBrawler ? 1.1 : 0.78), followLerp);
+        // F. Keyframe Easing: Explosive active swing & overshoot follow-through via easeOutBack!
+        const activeP = Math.min(1, (this.attackElapsed - this.attackStartup) / Math.max(0.08, this.attackDuration - this.attackStartup));
+        const swingEased = easeOutBack(activeP);
+        const followLerp = isHeavyBrawler ? Math.min(1, dt * 14) : lerp * 1.6;
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * (isHeavyBrawler ? 1.1 : 0.78) * Math.min(1.15, swingEased), followLerp);
         const tilt = this.comboRoute === 'up' ? -0.22 : this.comboRoute === 'down' ? 0.56 : 0.34;
         body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, tilt, followLerp);
         rightArm.rotation.x = THREE.MathUtils.lerp(
@@ -1415,6 +1504,9 @@ export class Fighter {
         leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, followLerp);
         rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.45, followLerp);
         rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.35, followLerp);
+        if (this.config.id === 'whitebeard' && this.rig.weapon) {
+          this.rig.weapon.rotation.x = THREE.MathUtils.lerp(this.rig.weapon.rotation.x, 1.42, followLerp);
+        }
       }
     } else if (this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening') {
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.14, lerp);
@@ -1461,6 +1553,9 @@ export class Fighter {
       leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.25, lerp);
       rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 - bob, lerp);
       rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.05, lerp);
+      if (this.config.id === 'whitebeard' && this.rig.weapon) {
+        this.rig.weapon.rotation.x = THREE.MathUtils.lerp(this.rig.weapon.rotation.x, 0.95, lerp);
+      }
     }
   }
 }

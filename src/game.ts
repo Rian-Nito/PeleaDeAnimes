@@ -7,6 +7,7 @@ import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, NetManager, NetMessage } from './net';
+import { createAnimeComposer } from './techArt';
 
 const HP_PER_BAR = 800;
 const HP_BAR_GRADIENTS = [
@@ -23,6 +24,7 @@ export class BattleGame {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private postFx: ReturnType<typeof createAnimeComposer>;
   private vfx: VfxManager;
 
   private p1: Fighter | null = null;
@@ -53,6 +55,8 @@ export class BattleGame {
   private cinematicFocus: Fighter | null = null;
   private finisherZoomTimer = 0;
   private finisherZoomFocus: Fighter | null = null;
+  private impactFrameTimer = 0;
+  private fovKick = 0;
 
   private comboCount = 0;
   private comboDamage = 0;
@@ -94,7 +98,13 @@ export class BattleGame {
     this.camera.position.set(0, 12, 24);
 
     buildArena(this.scene);
+    this.postFx = createAnimeComposer(this.renderer, this.scene, this.camera);
     this.vfx = new VfxManager(this.scene);
+    this.vfx.onFxSpawn = (payload) => {
+      if (this.matchMode === 'online_host' && this.net) {
+        this.net.send({ type: 'event_fx', ...payload });
+      }
+    };
 
     this.bindEvents();
     this.loop();
@@ -147,9 +157,21 @@ export class BattleGame {
         this.showToast(msg.text, msg.color);
       } else if (msg.type === 'event_fx') {
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
-        if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color, msg.scale ?? 6, 0.4);
-        else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color, 14);
-        else if (msg.fx === 'quake') this.vfx.spawnQuakeCrack(pos, msg.scale ?? 5);
+        if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, 0.4);
+        else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
+        else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
+        else if (msg.fx === 'quake') this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
+        else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
+        else if (msg.fx === 'rocks') this.vfx.spawnEarthquakeRocks(pos);
+        else if (msg.fx === 'tsunamis') this.vfx.spawnTwinTsunamis(pos, msg.scale ?? 32);
+        else if (msg.fx === 'pillars') this.vfx.spawnCataclysmPillars(pos);
+        else if (msg.fx === 'haki') this.vfx.spawnConquerorHaki(pos, msg.scale ?? 15);
+        else if (msg.fx === 'stun') this.vfx.spawnStunHalo(pos, msg.scale ?? 1.2);
+        else if (msg.fx === 'domain') this.vfx.spawnUnlimitedVoid(pos, msg.scale ?? 4.5);
+        else if (msg.fx === 'drills') this.vfx.spawnGroundDrills(pos, msg.color ?? 0x10b981, msg.scale ?? 7);
+        else if (msg.fx === 'gigadrill') this.vfx.spawnGigaDrill(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 1.5, msg.tz ?? 0));
+        else if (msg.fx === 'blackflash') this.vfx.spawnBlackFlashRays(pos);
+        else if (msg.fx === 'laser') this.vfx.spawnPurpleErasureTrail(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 0, msg.tz ?? 1), msg.scale ?? 55);
         else if (msg.fx === 'purple') this.vfx.spawnHollowPurpleExplosion(pos);
       } else if (msg.type === 'event_ko') {
         this.matchEnded = true;
@@ -176,6 +198,9 @@ export class BattleGame {
       awakeningTimer: f.awakeningTimer,
       isBlocking: f.isBlocking,
       comboStep: f.comboStep,
+      comboRoute: f.comboRoute,
+      attackElapsed: f.attackElapsed,
+      attackStartup: f.attackStartup,
       skillCooldowns: [
         f.skillCooldowns[0],
         f.skillCooldowns[1],
@@ -229,6 +254,9 @@ export class BattleGame {
     f.isBlocking = s.isBlocking;
     f.wantBlock = s.isBlocking;
     f.comboStep = s.comboStep;
+    f.comboRoute = s.comboRoute;
+    f.attackElapsed = s.attackElapsed;
+    f.attackStartup = s.attackStartup;
     f.skillCooldowns = [...s.skillCooldowns];
   }
 
@@ -237,6 +265,7 @@ export class BattleGame {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.postFx.resize(window.innerWidth, window.innerHeight);
     });
 
     window.addEventListener('keydown', (e) => {
@@ -323,22 +352,11 @@ export class BattleGame {
 
   private callbacks(): CombatCallbacks {
     return {
-      onHit: (attacker, defender, damage, isHeavy, blocked, parried) => {
+      onHit: (attacker, defender, damage, _isHeavy, blocked, parried) => {
         if (attacker === this.p1 && !parried && damage > 0) {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
-        }
-        if (this.matchMode === 'online_host' && this.net && damage > 0) {
-          this.net.send({
-            type: 'event_fx',
-            fx: isHeavy ? 'shockwave' : 'sparks',
-            x: defender.position.x,
-            y: defender.position.y + 1.5,
-            z: defender.position.z,
-            color: attacker.config.accentHex,
-            scale: isHeavy ? 6 : 3,
-          });
         }
         if (defender.hp <= 0 && !this.matchEnded) {
           if (this.matchMode === 'training') {
@@ -357,6 +375,14 @@ export class BattleGame {
       onFinisherZoom: (attacker, _defender) => {
         this.finisherZoomTimer = 0.42;
         this.finisherZoomFocus = attacker;
+        this.fovKick = Math.max(this.fovKick, 12);
+      },
+      onImpactFrame: (duration = 0.07) => {
+        this.impactFrameTimer = Math.max(this.impactFrameTimer, duration);
+        document.getElementById('impact-frame')?.classList.remove('hidden');
+      },
+      onFovKick: (amount) => {
+        this.fovKick = Math.max(this.fovKick, amount);
       },
       onShake: (amount) => {
         this.shakeIntensity = Math.max(this.shakeIntensity, amount);
@@ -414,6 +440,11 @@ export class BattleGame {
     this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8));
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
+    this.guestP1TargetPos.copy(this.p1.position);
+    this.guestP2TargetPos.copy(this.p2.position);
+    this.guestP1TargetYaw = this.p1.yaw;
+    this.guestP2TargetYaw = this.p2.yaw;
+    this.guestProjMeshes.forEach((m) => (m.visible = false));
 
     this.matchMode = config.mode ?? 'ai';
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
@@ -604,6 +635,8 @@ export class BattleGame {
             this.vfx.spawnHollowPurpleExplosion(fusionPos);
             sound.ultimate();
             sound.quake();
+            cb.onImpactFrame(0.08);
+            cb.onFovKick(16);
             cb.onShake(1.3);
             cb.onHitstop(0.12);
             cb.onToast('VAZIO ROXO ILIMITADO! (FUSÃO)', '#a855f7');
@@ -725,6 +758,22 @@ export class BattleGame {
       this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity * 1.4;
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 3.5);
     }
+
+    // Dynamic Anime FOV Kick (58 -> 74 -> 58 smooth decay!)
+    const targetFov = 58 + this.fovKick;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
+      this.camera.updateProjectionMatrix();
+    }
+    this.fovKick = Math.max(0, this.fovKick - dt * 28);
+
+    // Toggle radial anime speedlines during Dash, Finisher Zoom, or Ultimate!
+    const localF = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+    const showSpeedlines =
+      this.cinematicTimer > 0 ||
+      this.finisherZoomTimer > 0 ||
+      (localF && (localF.state === 'dash' || localF.state === 'ultimate'));
+    document.getElementById('speedlines-overlay')?.classList.toggle('hidden', !showSpeedlines);
 
     this.camera.lookAt(lookTarget);
   }
@@ -878,6 +927,14 @@ export class BattleGame {
     let dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    // Impact Frame (2-3 frames B&W high-contrast anime flash!)
+    if (this.impactFrameTimer > 0) {
+      this.impactFrameTimer -= dt;
+      if (this.impactFrameTimer <= 0) {
+        document.getElementById('impact-frame')?.classList.add('hidden');
+      }
+    }
+
     if (this.cinematicTimer > 0) {
       this.cinematicTimer -= dt;
       if (this.cinematicTimer <= 0) {
@@ -895,7 +952,7 @@ export class BattleGame {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.updateCamera(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.postFx.composer.render();
       return;
     }
 
@@ -976,7 +1033,7 @@ export class BattleGame {
 
     this.vfx.update(dt);
     this.updateCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.postFx.composer.render();
   };
 
   public dispose() {

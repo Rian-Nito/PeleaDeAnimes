@@ -4,6 +4,25 @@ import { FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
 import { sound } from './audio';
+import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
+
+// 4-angle model preview OR VFX Bloom preview route
+const params = new URLSearchParams(window.location.search);
+const previewModel = params.get('model') as FighterId | null;
+const previewVfx = params.get('vfx') as PreviewVfx | null;
+if (previewVfx) {
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+  runVfxPreview(canvas, previewVfx);
+} else if (previewModel && (previewModel === 'gojo' || previewModel === 'whitebeard' || previewModel === 'simon')) {
+  const pose = (params.get('pose') as PreviewPose) || 'idle';
+  const awakened = params.get('awaken') === '1';
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+  runModelPreview(canvas, previewModel, pose, awakened);
+} else {
+  initFullGame();
+}
+
+function initFullGame() {
 
 let selectedP1: FighterId = 'gojo';
 let selectedP2: FighterId = 'whitebeard';
@@ -233,3 +252,4 @@ document.getElementById('btn-menu-small')?.addEventListener('click', () => {
   game.stopMatch();
   showMenu();
 });
+}

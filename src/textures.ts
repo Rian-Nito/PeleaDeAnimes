@@ -20,127 +20,127 @@ export function getToonGradient(): THREE.DataTexture {
   return tex;
 }
 
-/** Procedural anime face CanvasTexture wrapped on head sphere */
-export function createFaceTexture(id: FighterId): THREE.CanvasTexture {
+/** High-res 512x512 Anime Face Decal CanvasTexture (transparent background, fitted cleanly onto front face plane!) */
+export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 512);
 
-  // Base skin tone
-  const skin = id === 'whitebeard' ? '#eab692' : id === 'gojo' ? '#fae0cf' : '#f4c5a3';
-  ctx.fillStyle = skin;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Subtle cheek & chin shading
-  const grad = ctx.createLinearGradient(0, 140, 0, 256);
-  grad.addColorStop(0, 'rgba(180,90,60,0)');
-  grad.addColorStop(1, 'rgba(120,55,40,0.22)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 140, 256, 116);
-
-  // Face center on Three.js SphereGeometry (+Z faces U = 0.25 -> x = 64 or rotated so U = 0.5 -> x = 128)
-  const cx = 128;
-  const eyeY = 126;
+  const cx = 256;
+  const eyeY = 235;
 
   if (id === 'gojo') {
-    // Cool anime eyes (visible when blindfold is hidden in Awakening!)
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(cx - 38, eyeY - 12, 26, 4);
-    ctx.fillRect(cx + 12, eyeY - 12, 26, 4);
+    // Sharp white-lashed brows
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(cx - 120, eyeY - 46, 86, 12);
+    ctx.fillRect(cx + 34, eyeY - 46, 86, 12);
 
-    // Bright Six Eyes irises
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 36, eyeY - 6, 22, 13);
-    ctx.fillRect(cx + 14, eyeY - 6, 22, 13);
-
-    ctx.fillStyle = '#38bdf8';
+    // Subtle nose shadow
+    ctx.fillStyle = 'rgba(130, 75, 55, 0.55)';
     ctx.beginPath();
-    ctx.arc(cx - 25, eyeY, 6, 0, Math.PI * 2);
-    ctx.arc(cx + 25, eyeY, 6, 0, Math.PI * 2);
+    ctx.moveTo(cx, eyeY + 25);
+    ctx.lineTo(cx - 10, eyeY + 62);
+    ctx.lineTo(cx + 8, eyeY + 66);
+    ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#e0f2fe';
+    // Confident Gojo smirk
+    ctx.strokeStyle = '#5c2d23';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(cx - 24, eyeY - 1, 2.5, 0, Math.PI * 2);
-    ctx.arc(cx + 26, eyeY - 1, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Confident smirk
-    ctx.strokeStyle = '#6b3a2c';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(cx - 12, eyeY + 34);
-    ctx.quadraticCurveTo(cx + 2, eyeY + 42, cx + 16, eyeY + 30);
+    ctx.moveTo(cx - 42, eyeY + 110);
+    ctx.quadraticCurveTo(cx + 8, eyeY + 132, cx + 56, eyeY + 98);
     ctx.stroke();
   } else if (id === 'whitebeard') {
-    // Fierce Yonko brows + intense eyes
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.moveTo(cx - 44, eyeY - 18);
-    ctx.lineTo(cx - 8, eyeY - 8);
-    ctx.lineTo(cx - 10, eyeY - 2);
-    ctx.lineTo(cx - 44, eyeY - 10);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(cx + 44, eyeY - 18);
-    ctx.lineTo(cx + 8, eyeY - 8);
-    ctx.lineTo(cx + 10, eyeY - 2);
-    ctx.lineTo(cx + 44, eyeY - 10);
-    ctx.fill();
-
-    // Eyes
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 36, eyeY - 4, 22, 10);
-    ctx.fillRect(cx + 14, eyeY - 4, 22, 10);
+    // Fierce Yonko furrowed eyebrows (clearly visible above eyes!)
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
-    ctx.arc(cx - 24, eyeY + 1, 4.5, 0, Math.PI * 2);
-    ctx.arc(cx + 24, eyeY + 1, 4.5, 0, Math.PI * 2);
+    ctx.moveTo(cx - 148, eyeY - 58);
+    ctx.lineTo(cx - 26, eyeY - 24);
+    ctx.lineTo(cx - 32, eyeY - 4);
+    ctx.lineTo(cx - 148, eyeY - 34);
     ctx.fill();
 
-    // Stern Yonko battle grin
-    ctx.fillStyle = '#7f1d1d';
-    ctx.fillRect(cx - 18, eyeY + 34, 36, 11);
+    ctx.beginPath();
+    ctx.moveTo(cx + 148, eyeY - 58);
+    ctx.lineTo(cx + 26, eyeY - 24);
+    ctx.lineTo(cx + 32, eyeY - 4);
+    ctx.lineTo(cx + 148, eyeY - 34);
+    ctx.fill();
+
+    // Cheekbone battle creases
+    ctx.strokeStyle = 'rgba(110, 55, 35, 0.65)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 115, eyeY + 38);
+    ctx.lineTo(cx - 72, eyeY + 62);
+    ctx.moveTo(cx + 115, eyeY + 38);
+    ctx.lineTo(cx + 72, eyeY + 62);
+    ctx.stroke();
+
+    // Strong nose bridge
+    ctx.fillStyle = 'rgba(115, 58, 38, 0.6)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, eyeY + 6);
+    ctx.lineTo(cx - 18, eyeY + 58);
+    ctx.lineTo(cx + 18, eyeY + 58);
+    ctx.lineTo(cx + 8, eyeY + 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Stern battle grin (under the mustache!)
+    ctx.fillStyle = '#6b1515';
+    ctx.beginPath();
+    ctx.roundRect(cx - 56, eyeY + 112, 112, 34, 8);
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 16, eyeY + 35, 32, 4);
+    ctx.fillRect(cx - 48, eyeY + 116, 96, 12);
   } else {
-    // Simon: determined anime eyebrows & fiery eyes
+    // Simon: energetic anime brows + heroic grin
     ctx.fillStyle = '#1e3a8a';
-    ctx.fillRect(cx - 38, eyeY - 15, 24, 5);
-    ctx.fillRect(cx + 14, eyeY - 15, 24, 5);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 36, eyeY - 7, 22, 14);
-    ctx.fillRect(cx + 14, eyeY - 7, 22, 14);
-    ctx.fillStyle = '#10b981';
     ctx.beginPath();
-    ctx.arc(cx - 25, eyeY, 5.5, 0, Math.PI * 2);
-    ctx.arc(cx + 25, eyeY, 5.5, 0, Math.PI * 2);
+    ctx.moveTo(cx - 125, eyeY - 52);
+    ctx.lineTo(cx - 28, eyeY - 34);
+    ctx.lineTo(cx - 32, eyeY - 18);
+    ctx.lineTo(cx - 125, eyeY - 34);
     ctx.fill();
 
-    // Bold heroic shout/grin
-    ctx.fillStyle = '#991b1b';
     ctx.beginPath();
-    ctx.ellipse(cx, eyeY + 34, 14, 7, 0, 0, Math.PI * 2);
+    ctx.moveTo(cx + 125, eyeY - 52);
+    ctx.lineTo(cx + 28, eyeY - 34);
+    ctx.lineTo(cx + 32, eyeY - 18);
+    ctx.lineTo(cx + 125, eyeY - 34);
+    ctx.fill();
+
+    // Nose
+    ctx.fillStyle = 'rgba(130, 70, 50, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(cx, eyeY + 24);
+    ctx.lineTo(cx - 10, eyeY + 56);
+    ctx.lineTo(cx + 6, eyeY + 58);
+    ctx.closePath();
+    ctx.fill();
+
+    // Heroic shout/grin
+    ctx.fillStyle = '#881337';
+    ctx.beginPath();
+    ctx.ellipse(cx, eyeY + 108, 44, 24, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(cx - 11, eyeY + 29, 22, 4);
+    ctx.fillRect(cx - 36, eyeY + 90, 72, 12);
   }
-
-  // Subtle nose line
-  ctx.strokeStyle = 'rgba(120,65,45,0.55)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(cx, eyeY + 10);
-  ctx.lineTo(cx - 3, eyeY + 20);
-  ctx.lineTo(cx + 2, eyeY + 21);
-  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/** Legacy wrapper kept for backwards compatibility */
+export function createFaceTexture(id: FighterId): THREE.CanvasTexture {
+  return createFaceDecalTexture(id);
 }
 
 /** Cracked stone battleground arena floor texture */

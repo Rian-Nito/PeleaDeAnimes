@@ -750,6 +750,31 @@ kbd {
   box-shadow: 0 0 20px rgba(168, 85, 247, 0.85);
 }
 
+/* ANIME IMPACT FRAME & RADIAL SPEEDLINES */
+.speedlines-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(255, 255, 255, 0.16) 0deg 1.2deg,
+    transparent 1.2deg 9deg
+  );
+  -webkit-mask-image: radial-gradient(circle at center, transparent 42%, black 88%);
+  mask-image: radial-gradient(circle at center, transparent 42%, black 88%);
+  opacity: 0.72;
+}
+
+.impact-frame {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  backdrop-filter: invert(1) contrast(2.8) grayscale(1);
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.35), rgba(0, 0, 0, 0.45));
+}
+
 /* CINEMATIC STORM 4 CUT-IN */
 .cinematic-banner {
   position: fixed;

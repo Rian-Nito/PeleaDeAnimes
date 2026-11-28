@@ -1,10 +1,29 @@
 import * as THREE from 'three';
+import type { FxEventPayload } from './net';
+import {
+  createCosmicDomainMaterial,
+  createCurvedWaveGeometry,
+  createEnergyShaderMaterial,
+  createSpiralDrillShaderMaterial,
+  createWaterWaveShaderMaterial,
+  createZigzagBoltGeometry,
+  disposeObject3D,
+  getGroundCraterTexture,
+  getShatteredGlassTexture,
+} from './vfxShaders';
 
 interface VfxItem {
   mesh: THREE.Object3D;
   age: number;
   maxAge: number;
   update: (dt: number, progress: number) => void;
+}
+
+interface DynamicFlashLight {
+  light: THREE.PointLight;
+  age: number;
+  maxAge: number;
+  peakIntensity: number;
 }
 
 export interface Projectile {
@@ -25,48 +44,112 @@ export interface Projectile {
   tag?: 'gojo_blue' | 'gojo_red';
   controlTime?: number;
   tickCooldown?: number;
+  trailAccum?: number;
 }
 
 export class VfxManager {
   private scene: THREE.Scene;
   private items: VfxItem[] = [];
   public projectiles: Projectile[] = [];
+  public onFxSpawn?: (payload: FxEventPayload) => void;
   private domainDome: THREE.Mesh | null = null;
   private domainTimer = 0;
 
+  // D. Reusable Pool of 2 Dynamic PointLights (illuminates floor & fighters on impact without spawning infinite lights!)
+  private lightPool: DynamicFlashLight[] = [];
+  private lightCursor = 0;
+
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 26, 1.6);
+      light.position.set(0, -50, 0);
+      this.scene.add(light);
+      this.lightPool.push({ light, age: 1, maxAge: 1, peakIntensity: 0 });
+    }
+  }
+
+  private emitFx(payload: FxEventPayload) {
+    this.onFxSpawn?.(payload);
+  }
+
+  /** Triggers one of the 2 pooled dynamic PointLights at impact/explosion location! */
+  public flashLight(pos: THREE.Vector3, color: number, intensity = 16, distance = 26, duration = 0.55) {
+    const slot = this.lightPool[this.lightCursor % this.lightPool.length];
+    this.lightCursor++;
+    slot.light.color.setHex(color);
+    slot.light.distance = distance;
+    slot.light.position.set(pos.x, Math.max(1.6, pos.y + 0.8), pos.z);
+    slot.light.intensity = intensity;
+    slot.peakIntensity = intensity;
+    slot.age = 0;
+    slot.maxAge = duration;
   }
 
   public clear() {
     for (const item of this.items) {
       this.scene.remove(item.mesh);
+      disposeObject3D(item.mesh);
     }
     this.items = [];
     for (const p of this.projectiles) {
       this.scene.remove(p.mesh);
+      disposeObject3D(p.mesh);
     }
     this.projectiles = [];
     if (this.domainDome) {
       this.scene.remove(this.domainDome);
+      disposeObject3D(this.domainDome);
       this.domainDome = null;
       this.domainTimer = 0;
     }
+    for (const slot of this.lightPool) {
+      slot.light.intensity = 0;
+    }
+  }
+
+  /** D. Temporary cracked ground crater decal (Downslam, Earthquake, Hollow Purple, Giga Drill!) */
+  public spawnCraterDecal(pos: THREE.Vector3, radius = 6.5, duration = 4.5) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: getGroundCraterTexture(),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = Math.random() * Math.PI * 2;
+    mesh.position.set(pos.x, 0.06, pos.z);
+    this.scene.add(mesh);
+
+    this.items.push({
+      mesh,
+      age: 0,
+      maxAge: duration,
+      update: (_dt, t) => {
+        if (t > 0.72) {
+          mat.opacity = Math.max(0, (1 - (t - 0.72) / 0.28) * 0.92);
+        }
+      },
+    });
   }
 
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
-    const geo = new THREE.RingGeometry(0.35, 0.85, 32);
+    this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius });
+    const geo = new THREE.RingGeometry(0.42, 0.95, 36);
     const mat = new THREE.MeshBasicMaterial({
       color,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
-    mesh.position.y = Math.max(0.12, mesh.position.y);
+    mesh.position.y = Math.max(0.14, mesh.position.y);
     mesh.rotation.x = -Math.PI / 2;
     this.scene.add(mesh);
 
@@ -75,23 +158,26 @@ export class VfxManager {
       age: 0,
       maxAge: duration,
       update: (_dt, t) => {
-        const s = 1 + t * maxRadius;
-        mesh.scale.setScalar(s);
-        mat.opacity = (1 - t) * 0.9;
+        const ease = 1 - Math.pow(1 - t, 2);
+        mesh.scale.setScalar(1 + ease * maxRadius);
+        mat.opacity = (1 - t) * 0.95;
       },
     });
   }
 
   public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10) {
+    this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: count });
     const group = new THREE.Group();
     group.position.copy(pos);
     const vels: THREE.Vector3[] = [];
     const meshes: THREE.Mesh[] = [];
-    const geo = new THREE.BoxGeometry(0.14, 0.14, 0.55);
+    // Tapered anime spark streaks instead of boxy confetti!
+    const geo = new THREE.ConeGeometry(0.08, 0.75, 4);
+    geo.rotateX(Math.PI / 2);
 
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color,
+        color: i % 3 === 0 ? 0xffffff : color,
         transparent: true,
         opacity: 1,
         blending: THREE.AdditiveBlending,
@@ -99,11 +185,11 @@ export class VfxManager {
       const m = new THREE.Mesh(geo, mat);
       const dir = new THREE.Vector3(
         (Math.random() - 0.5) * 2,
-        (Math.random() - 0.2) * 2,
+        (Math.random() - 0.15) * 2,
         (Math.random() - 0.5) * 2
       ).normalize();
       m.lookAt(dir);
-      vels.push(dir.multiplyScalar(8 + Math.random() * 14));
+      vels.push(dir.multiplyScalar(9 + Math.random() * 15));
       group.add(m);
       meshes.push(m);
     }
@@ -112,11 +198,12 @@ export class VfxManager {
     this.items.push({
       mesh: group,
       age: 0,
-      maxAge: 0.35,
+      maxAge: 0.34,
       update: (dt, t) => {
         for (let i = 0; i < meshes.length; i++) {
           meshes[i].position.addScaledVector(vels[i], dt);
-          vels[i].multiplyScalar(0.92);
+          vels[i].multiplyScalar(0.91);
+          meshes[i].scale.set(1 - t * 0.5, 1 - t * 0.5, 1 + t * 0.6);
           (meshes[i].material as THREE.MeshBasicMaterial).opacity = 1 - t;
         }
       },
@@ -124,6 +211,7 @@ export class VfxManager {
   }
 
   public spawnSlashArc(pos: THREE.Vector3, yaw: number, color: number, scale = 2.4) {
+    this.emitFx({ fx: 'slash', x: pos.x, y: pos.y, z: pos.z, yaw, color, scale });
     const group = new THREE.Group();
     group.position.copy(pos);
     group.rotation.order = 'YXZ';
@@ -143,7 +231,7 @@ export class VfxManager {
       color: 0xffffff,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -160,60 +248,93 @@ export class VfxManager {
         group.scale.setScalar(scale * (0.6 + t * 0.95));
         group.rotation.z += dt * 7.5;
         outerMat.opacity = (1 - t) * 0.92;
-        coreMat.opacity = (1 - t) * 0.95;
+        coreMat.opacity = (1 - t) * 0.98;
       },
     });
   }
 
-  public spawnQuakeCrack(pos: THREE.Vector3, scale = 3.2) {
+  /** B1. Authentic One Piece Gura-Gura no Mi Shattered Air Glass (Radial Glass Crack Planes + Flash + Flying Shards!) */
+  public spawnQuakeCrack(pos: THREE.Vector3, scale = 3.6) {
+    this.emitFx({ fx: 'quake', x: pos.x, y: pos.y, z: pos.z, scale });
+    this.flashLight(pos, 0xbae6fd, 18, 28, 0.5);
+
     const group = new THREE.Group();
     group.position.copy(pos);
 
-    const sphere = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(scale * 0.55, 1),
-      new THREE.MeshBasicMaterial({
-        color: 0xe0f2fe,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const inner = new THREE.Mesh(
-      new THREE.SphereGeometry(scale * 0.38, 12, 12),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    group.add(sphere, inner);
+    const glassTex = getShatteredGlassTexture();
+    const planeMat = new THREE.MeshBasicMaterial({
+      map: glassTex,
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 1.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // Two crossed shattered-glass air-fracture planes so cracks read sharply from EVERY 3D camera angle!
+    const crackA = new THREE.Mesh(new THREE.PlaneGeometry(scale * 1.9, scale * 1.9), planeMat);
+    const crackB = new THREE.Mesh(new THREE.PlaneGeometry(scale * 1.75, scale * 1.75), planeMat.clone());
+    crackB.rotation.y = Math.PI * 0.48;
+    crackB.rotation.z = 0.35;
+
+    // Bright white refraction flash core
+    const coreMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.85);
+    const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(scale * 0.3, 16, 16), coreMat);
+    group.add(crackA, crackB, coreSphere);
+
+    // 10 jagged flying air-glass shards bursting outward
+    const shards: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
+    const shardMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 10; i++) {
+      const s = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.72, 3), shardMat);
+      const dir = new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        (Math.random() - 0.3) * 2,
+        (Math.random() - 0.5) * 2
+      ).normalize();
+      s.position.copy(dir.clone().multiplyScalar(scale * 0.25));
+      s.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      group.add(s);
+      shards.push({ mesh: s, vel: dir.multiplyScalar(5 + Math.random() * 7) });
+    }
+
     this.scene.add(group);
 
     this.items.push({
       mesh: group,
       age: 0,
-      maxAge: 0.55,
+      maxAge: 0.62,
       update: (dt, t) => {
-        const s = 0.7 + t * 1.65;
-        group.scale.setScalar(s);
-        sphere.rotation.y += dt * 4;
-        (sphere.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.95;
-        (inner.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.5;
+        const pop = t < 0.18 ? 0.55 + (t / 0.18) * 0.7 : 1.25 + (t - 0.18) * 0.35;
+        crackA.scale.setScalar(pop);
+        crackB.scale.setScalar(pop * 0.92);
+        const fade = t < 0.45 ? 1.0 : Math.max(0, 1 - (t - 0.45) / 0.55);
+        planeMat.opacity = fade;
+        (crackB.material as THREE.MeshBasicMaterial).opacity = fade * 0.85;
+        coreMat.uniforms.uTime.value += dt;
+        coreMat.uniforms.uOpacity.value = Math.max(0, 1 - t * 1.6);
+        coreSphere.scale.setScalar(0.8 + t * 1.4);
+        shardMat.opacity = fade * 0.9;
+        for (const sh of shards) {
+          sh.mesh.position.addScaledVector(sh.vel, dt);
+          sh.mesh.rotation.x += dt * 6;
+          sh.mesh.rotation.y += dt * 5;
+        }
       },
     });
   }
 
   public spawnAfterimage(pos: THREE.Vector3, yaw: number, color: number) {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.3, 4, 8), mat);
+    this.emitFx({ fx: 'afterimage', x: pos.x, y: pos.y, z: pos.z, yaw, color });
+    const mat = createEnergyShaderMaterial(color, 0xffffff, 1.3);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.25, 4, 8), mat);
     mesh.position.copy(pos);
     mesh.position.y += 1.2;
     mesh.rotation.y = yaw;
@@ -223,31 +344,30 @@ export class VfxManager {
       mesh,
       age: 0,
       maxAge: 0.28,
-      update: (_dt, t) => {
-        mat.opacity = (1 - t) * 0.55;
+      update: (dt, t) => {
+        mat.uniforms.uTime.value += dt;
+        mat.uniforms.uOpacity.value = (1 - t) * 0.65;
       },
     });
   }
 
   public spawnGroundDrills(center: THREE.Vector3, color: number, count = 6) {
+    this.emitFx({ fx: 'drills', x: center.x, y: center.y, z: center.z, color, scale: count });
+    this.spawnCraterDecal(center, 6.2, 4.0);
+    this.flashLight(center, color, 14, 24, 0.7);
+
     const group = new THREE.Group();
     group.position.copy(center);
     const drills: THREE.Mesh[] = [];
+    const mats: THREE.ShaderMaterial[] = [];
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2;
       const dist = i === 0 ? 0 : 2.5 + Math.random() * 2.2;
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(0.65, 4.2, 8),
-        new THREE.MeshStandardMaterial({
-          color,
-          emissive: color,
-          emissiveIntensity: 0.9,
-          transparent: true,
-          opacity: 0.95,
-        })
-      );
+      const mat = createSpiralDrillShaderMaterial();
+      mats.push(mat);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.7, 4.5, 12), mat);
       cone.position.set(Math.cos(angle) * dist, -2.0, Math.sin(angle) * dist);
-      cone.rotation.z = (Math.random() - 0.5) * 0.35;
+      cone.rotation.z = (Math.random() - 0.5) * 0.32;
       group.add(cone);
       drills.push(cone);
     }
@@ -258,46 +378,54 @@ export class VfxManager {
       age: 0,
       maxAge: 0.95,
       update: (dt, t) => {
-        drills.forEach((d) => {
+        mats.forEach((m) => (m.uniforms.uTime.value += dt));
+        drills.forEach((d, idx) => {
           d.rotation.y += dt * 16;
           if (t < 0.25) {
-            d.position.y = -2.0 + (t / 0.25) * 3.9;
+            d.position.y = -2.0 + (t / 0.25) * 4.1;
           } else if (t > 0.7) {
             const fade = (t - 0.7) / 0.3;
-            d.position.y = 1.9 - fade * 3.5;
-            (d.material as THREE.MeshStandardMaterial).opacity = 1 - fade;
+            d.position.y = 2.1 - fade * 3.8;
+            mats[idx].uniforms.uOpacity.value = 1 - fade;
           }
         });
       },
     });
   }
 
+  /** B4. Simon's Colossal GIGA DRILL BREAK with Rotating Helical Emerald GLSL Shader + Galaxy Energy Rings! */
   public spawnGigaDrill(startPos: THREE.Vector3, targetPos: THREE.Vector3) {
+    this.emitFx({ fx: 'gigadrill', x: startPos.x, y: startPos.y, z: startPos.z, tx: targetPos.x, ty: targetPos.y, tz: targetPos.z });
+    this.flashLight(targetPos, 0x10b981, 24, 38, 1.3);
+    this.spawnCraterDecal(targetPos, 9.5, 5.5);
+
     const group = new THREE.Group();
     group.position.copy(startPos);
-    const drill = new THREE.Mesh(
-      new THREE.ConeGeometry(3.8, 12.0, 12),
-      new THREE.MeshBasicMaterial({
-        color: 0x10b981,
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const wire = new THREE.Mesh(
-      new THREE.ConeGeometry(4.1, 12.4, 12, 6, true),
-      new THREE.MeshBasicMaterial({
-        color: 0x6ee7b7,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    // Point cone tip forward (+Z)
+
+    const drillMat = createSpiralDrillShaderMaterial();
+    const drill = new THREE.Mesh(new THREE.ConeGeometry(3.8, 12.6, 20, 4, true), drillMat);
     drill.rotation.x = Math.PI / 2;
-    wire.rotation.x = Math.PI / 2;
-    group.add(drill, wire);
+
+    const auraMat = createEnergyShaderMaterial(0x10b981, 0x6ee7b7, 1.9, THREE.DoubleSide);
+    const outerCone = new THREE.Mesh(new THREE.ConeGeometry(4.4, 13.0, 16, 1, true), auraMat);
+    outerCone.rotation.x = Math.PI / 2;
+
+    // Glowing Spiral Galaxy Rings orbiting the Giga Drill!
+    const rings: THREE.Mesh[] = [];
+    for (let i = 0; i < 3; i++) {
+      const rMat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? 0xffffff : 0x34d399,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(4.2 - i * 1.1, 0.14, 8, 32), rMat);
+      ring.position.z = -3.8 + i * 3.2;
+      group.add(ring);
+      rings.push(ring);
+    }
+
+    group.add(drill, outerCone);
     group.lookAt(targetPos);
     this.scene.add(group);
 
@@ -307,76 +435,76 @@ export class VfxManager {
       age: 0,
       maxAge: 1.65,
       update: (dt, t) => {
-        drill.rotation.y += dt * 20;
-        wire.rotation.y -= dt * 14;
+        drillMat.uniforms.uTime.value += dt;
+        auraMat.uniforms.uTime.value += dt;
+        drill.rotation.y += dt * 18;
+        outerCone.rotation.y -= dt * 12;
+        rings.forEach((r, idx) => (r.rotation.z += dt * (8 + idx * 4)));
         if (t < 0.45) {
-          const s = 0.2 + (t / 0.45) * 1.1;
+          const s = 0.25 + (t / 0.45) * 1.05;
           group.scale.setScalar(s);
         } else {
           const dive = Math.min(1, (t - 0.45) / 0.4);
           group.position.lerpVectors(origin, targetPos, dive);
-          if (t > 0.85) {
-            const fade = (t - 0.85) / 0.15;
-            (drill.material as THREE.MeshBasicMaterial).opacity = (1 - fade) * 0.92;
-            (wire.material as THREE.MeshBasicMaterial).opacity = (1 - fade) * 0.85;
+          if (t > 0.84) {
+            const fade = (t - 0.84) / 0.16;
+            drillMat.uniforms.uOpacity.value = (1 - fade) * 0.96;
+            auraMat.uniforms.uOpacity.value = 1 - fade;
+            rings.forEach((r) => ((r.material as THREE.MeshBasicMaterial).opacity = (1 - fade) * 0.9));
           }
         }
       },
     });
   }
 
-  public spawnUnlimitedVoid(center: THREE.Vector3, duration = 4.2) {
+  /** A2. Gojo's Unlimited Void Domain Expansion with Starry Cosmic + Event Horizon GLSL Shader! */
+  public spawnUnlimitedVoid(center: THREE.Vector3, duration = 4.5) {
+    this.emitFx({ fx: 'domain', x: center.x, y: center.y, z: center.z, scale: duration });
     if (this.domainDome) {
       this.scene.remove(this.domainDome);
+      disposeObject3D(this.domainDome);
     }
-    const geo = new THREE.SphereGeometry(42, 32, 24);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x1e1b4b,
-      side: THREE.BackSide,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const dome = new THREE.Mesh(geo, mat);
+    const domainMat = createCosmicDomainMaterial();
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(48, 36, 26), domainMat);
     dome.position.copy(center);
 
-    // Cosmic glowing rings inside the domain
+    // Floating cosmic horizon rings inside the domain
     const ring1 = new THREE.Mesh(
-      new THREE.TorusGeometry(20, 0.35, 12, 64),
-      new THREE.MeshBasicMaterial({ color: 0x818cf8, blending: THREE.AdditiveBlending })
+      new THREE.TorusGeometry(22, 0.28, 10, 64),
+      new THREE.MeshBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending })
     );
-    ring1.rotation.x = Math.PI / 2.6;
+    ring1.rotation.x = Math.PI / 2.4;
     const ring2 = new THREE.Mesh(
-      new THREE.TorusGeometry(26, 0.25, 12, 64),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, blending: THREE.AdditiveBlending })
+      new THREE.TorusGeometry(28, 0.22, 10, 64),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending })
     );
-    ring2.rotation.y = Math.PI / 3;
+    ring2.rotation.x = Math.PI / 2.8;
+    ring2.rotation.y = Math.PI / 4;
     dome.add(ring1, ring2);
 
     this.scene.add(dome);
     this.domainDome = dome;
     this.domainTimer = duration;
+    this.flashLight(center, 0x6366f1, 18, 42, 1.4);
   }
 
   public spawnEarthquakeRocks(center: THREE.Vector3) {
+    this.emitFx({ fx: 'rocks', x: center.x, y: center.y, z: center.z });
+    this.spawnCraterDecal(center, 8.2, 5.0);
+    this.flashLight(center, 0x7dd3fc, 16, 28, 0.75);
+
     const group = new THREE.Group();
     group.position.copy(center);
 
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0x475569,
-      roughness: 0.9,
-      metalness: 0.1,
+      roughness: 0.88,
+      metalness: 0.12,
     });
-    const fissureMat = new THREE.MeshBasicMaterial({
-      color: 0xbae6fd,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-    });
-
-    // Center fissure crack
-    const fissure = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 16), fissureMat);
+    const fissureMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.7, THREE.DoubleSide);
+    const fissure = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 16), fissureMat);
     fissure.rotation.x = -Math.PI / 2;
-    fissure.position.y = 0.08;
+    fissure.position.y = 0.09;
     group.add(fissure);
 
     const rocks: { mesh: THREE.Mesh; side: number; targetY: number }[] = [];
@@ -388,7 +516,7 @@ export class VfxManager {
       rock.position.set(side * (1.2 + Math.random() * 1.0), -1.8, zOff);
       rock.rotation.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
       group.add(rock);
-      rocks.push({ mesh: rock, side, targetY: 1.4 + Math.random() * 1.8 });
+      rocks.push({ mesh: rock, side, targetY: 1.5 + Math.random() * 1.9 });
     }
 
     this.scene.add(group);
@@ -399,6 +527,7 @@ export class VfxManager {
       age: 0,
       maxAge: 1.15,
       update: (dt, t) => {
+        fissureMat.uniforms.uTime.value += dt;
         if (t < 0.35) {
           const rise = t / 0.35;
           rocks.forEach((r) => {
@@ -412,42 +541,42 @@ export class VfxManager {
             r.mesh.position.y -= dt * 3.5;
             r.mesh.scale.setScalar(Math.max(0.01, fade));
           });
-          fissureMat.opacity = fade * 0.9;
+          fissureMat.uniforms.uOpacity.value = fade;
         }
       },
     });
   }
 
+  /** B2. Whitebeard's Twin Curling Ocean Tsunamis using ExtrudeGeometry C-Profile + Animated Water Shader! */
   public spawnTwinTsunamis(center: THREE.Vector3, arenaRadius = 32) {
-    const waveMat = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.45,
-      transparent: true,
-      opacity: 0.85,
-      roughness: 0.25,
-      metalness: 0.1,
-    });
-    const foamMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-    });
+    this.emitFx({ fx: 'tsunamis', x: center.x, y: center.y, z: center.z, scale: arenaRadius });
+    this.flashLight(center, 0x0ea5e9, 20, 38, 1.6);
 
     const makeWave = (side: -1 | 1) => {
       const g = new THREE.Group();
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 9.5, 4.2), waveMat.clone());
-      wall.position.y = 4.75;
-      const crest = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 26, 12), foamMat.clone());
-      crest.rotation.z = Math.PI / 2;
-      crest.position.set(0, 9.2, side * -1.4);
-      g.add(wall, crest);
+      const waveMat = createWaterWaveShaderMaterial(9.5);
+      const waveGeo = createCurvedWaveGeometry(24, 9.5, 5.2);
+      const waveMesh = new THREE.Mesh(waveGeo, waveMat);
+      // Orient curling crest inward toward center!
+      if (side === 1) waveMesh.rotation.y = Math.PI;
+      g.add(waveMesh);
 
-      // Start from opposite sides of the arena
+      // Spray mist along base
+      const sprayMat = new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const spray = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.8, 24, 10), sprayMat);
+      spray.rotation.z = Math.PI / 2;
+      spray.position.set(0, 0.8, side * -2.2);
+      g.add(spray);
+
       g.position.set(center.x, 0, center.z + side * (arenaRadius * 0.85));
       this.scene.add(g);
-      return { group: g, wall, crest, startZ: g.position.z };
+      return { group: g, waveMat, sprayMat, startZ: g.position.z };
     };
 
     const waveA = makeWave(-1);
@@ -458,36 +587,37 @@ export class VfxManager {
       mesh: waveA.group,
       age: 0,
       maxAge: 2.1,
-      update: (_dt, t) => {
+      update: (dt, t) => {
+        waveA.waveMat.uniforms.uTime.value += dt;
+        waveB.waveMat.uniforms.uTime.value += dt;
         if (t < 0.55) {
-          // Both tsunamis rush inward toward center
           const rush = t / 0.55;
           const ease = rush * rush;
-          waveA.group.position.z = THREE.MathUtils.lerp(waveA.startZ, center.z - 1.5, ease);
-          waveB.group.position.z = THREE.MathUtils.lerp(waveB.startZ, center.z + 1.5, ease);
-          const hScale = 0.8 + rush * 0.45;
+          waveA.group.position.z = THREE.MathUtils.lerp(waveA.startZ, center.z - 1.8, ease);
+          waveB.group.position.z = THREE.MathUtils.lerp(waveB.startZ, center.z + 1.8, ease);
+          const hScale = 0.75 + rush * 0.5;
           waveA.group.scale.y = hScale;
           waveB.group.scale.y = hScale;
         } else {
           if (!crashed) {
             crashed = true;
-            this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4.5, 0)), 9.0);
+            this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4.5, 0)), 7.2);
             this.spawnShockwave(center, 0x38bdf8, 24, 1.0);
             this.spawnShockwave(center, 0xe0f2fe, 16, 0.75);
             this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 4, 0)), 0xbae6fd, 32);
+            this.spawnCraterDecal(center, 10, 5.0);
           }
           const fade = Math.max(0, 1 - (t - 0.55) / 0.45);
-          (waveA.wall.material as THREE.MeshStandardMaterial).opacity = fade * 0.85;
-          (waveB.wall.material as THREE.MeshStandardMaterial).opacity = fade * 0.85;
-          (waveA.crest.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
-          (waveB.crest.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
-          waveA.group.scale.y = 1.25 + (1 - fade) * 0.6;
-          waveB.group.scale.y = 1.25 + (1 - fade) * 0.6;
+          waveA.waveMat.uniforms.uOpacity.value = fade * 0.9;
+          waveB.waveMat.uniforms.uOpacity.value = fade * 0.9;
+          waveA.sprayMat.opacity = fade * 0.75;
+          waveB.sprayMat.opacity = fade * 0.75;
+          waveA.group.scale.y = 1.25 + (1 - fade) * 0.55;
+          waveB.group.scale.y = 1.25 + (1 - fade) * 0.55;
         }
       },
     });
 
-    // Ensure waveB is also cleaned up when item expires
     this.items.push({
       mesh: waveB.group,
       age: 0,
@@ -497,6 +627,8 @@ export class VfxManager {
   }
 
   public spawnCataclysmPillars(center: THREE.Vector3) {
+    this.emitFx({ fx: 'pillars', x: center.x, y: center.y, z: center.z });
+    this.flashLight(center, 0x38bdf8, 24, 36, 1.0);
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * Math.PI * 2;
       const dist = 4 + (i % 2) * 5;
@@ -505,106 +637,80 @@ export class VfxManager {
         0,
         center.z + Math.sin(angle) * dist
       );
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0x38bdf8 : 0xe0f2fe,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.4, 24, 14), mat);
+      const mat = createEnergyShaderMaterial(i % 2 === 0 ? 0x0ea5e9 : 0xbae6fd, 0xffffff, 1.7, THREE.DoubleSide);
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.3, 24, 14, 1, true), mat);
       pillar.position.set(pos.x, 12, pos.z);
       this.scene.add(pillar);
 
       this.items.push({
         mesh: pillar,
         age: 0,
-        maxAge: 1.5,
+        maxAge: 1.45,
         update: (dt, t) => {
+          mat.uniforms.uTime.value += dt;
           pillar.rotation.y += dt * 4;
-          const s = t < 0.2 ? t / 0.2 : 1 + t * 0.4;
+          const s = t < 0.2 ? t / 0.2 : 1 + t * 0.35;
           pillar.scale.set(s, 1, s);
-          mat.opacity = (1 - t) * 0.85;
+          mat.uniforms.uOpacity.value = (1 - t) * 0.9;
         },
       });
     }
-    this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4, 0)), 8.5);
+    this.spawnQuakeCrack(center.clone().add(new THREE.Vector3(0, 4, 0)), 7.5);
     this.spawnShockwave(center, 0xbae6fd, 22, 1.1);
   }
 
   public spawnConquerorHaki(center: THREE.Vector3, radius = 15) {
+    this.emitFx({ fx: 'haki', x: center.x, y: center.y, z: center.z, scale: radius });
+    this.flashLight(center, 0xef4444, 22, 32, 0.7);
+
     const group = new THREE.Group();
     group.position.copy(center);
 
-    // Expanding crimson/black Conqueror's Haki dome
-    const domeMat = new THREE.MeshBasicMaterial({
-      color: 0xdc2626,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.5, 20, 14), domeMat);
+    const domeMat = createEnergyShaderMaterial(0xdc2626, 0x1a0308, 1.85, THREE.DoubleSide);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 22, 16), domeMat);
     dome.position.y = 1.5;
     group.add(dome);
 
-    // Dark inner pressure sphere
-    const darkMat = new THREE.MeshBasicMaterial({
-      color: 0x1a0408,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.75,
-    });
-    const darkWire = new THREE.Mesh(new THREE.IcosahedronGeometry(1.8, 2), darkMat);
-    darkWire.position.y = 1.5;
-    group.add(darkWire);
-
-    // 14 radial black-and-red Haki lightning bolts!
+    // 12 jagged Conqueror's Haki black-and-red lightning bolts!
     const bolts: THREE.Mesh[] = [];
-    for (let i = 0; i < 14; i++) {
-      const angle = (i / 14) * Math.PI * 2;
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const dir = new THREE.Vector3(Math.cos(angle), 0.15 + (i % 3) * 0.18, Math.sin(angle)).normalize();
       const boltMat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xef4444 : 0x090408,
+        color: i % 2 === 0 ? 0xef4444 : 0x050206,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
       });
-      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 3.8), boltMat);
-      bolt.position.set(Math.cos(angle) * 2.2, 1.4 + (i % 3) * 0.9, Math.sin(angle) * 2.2);
-      bolt.rotation.y = -angle + Math.PI / 2;
-      bolt.rotation.z = (Math.random() - 0.5) * 0.7;
+      const bolt = new THREE.Mesh(createZigzagBoltGeometry(dir, radius * 0.85, 0.12), boltMat);
+      bolt.position.y = 1.6;
       group.add(bolt);
       bolts.push(bolt);
     }
 
     this.scene.add(group);
     this.spawnShockwave(center, 0xef4444, radius, 0.65);
-    this.spawnShockwave(center, 0xf59e0b, radius * 0.75, 0.5);
-    this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 2, 0)), 0xef4444, 28);
+    this.spawnShockwave(center, 0xf59e0b, radius * 0.72, 0.5);
+    this.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 2, 0)), 0xef4444, 26);
 
     this.items.push({
       mesh: group,
       age: 0,
-      maxAge: 0.75,
+      maxAge: 0.72,
       update: (dt, t) => {
-        const s = 1 + t * (radius * 0.52);
+        domeMat.uniforms.uTime.value += dt;
+        const s = 1 + t * (radius * 0.5);
         dome.scale.setScalar(s);
-        darkWire.scale.setScalar(s * 0.9);
-        darkWire.rotation.y += dt * 5;
-        domeMat.opacity = (1 - t) * 0.45;
-        darkMat.opacity = (1 - t) * 0.75;
-        bolts.forEach((b, idx) => {
-          const angle = (idx / 14) * Math.PI * 2;
-          b.position.x += Math.cos(angle) * dt * 22;
-          b.position.z += Math.sin(angle) * dt * 22;
-          b.scale.z = 1 + t * 1.4;
-          (b.material as THREE.MeshBasicMaterial).opacity = 1 - t;
+        domeMat.uniforms.uOpacity.value = (1 - t) * 0.85;
+        bolts.forEach((b) => {
+          b.scale.setScalar(0.5 + t * 0.85);
+          (b.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t * 1.1);
         });
       },
     });
   }
 
   public spawnStunHalo(targetPos: THREE.Vector3, duration = 1.3) {
+    this.emitFx({ fx: 'stun', x: targetPos.x, y: targetPos.y, z: targetPos.z, scale: duration });
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(0.95, 0.09, 8, 24),
       new THREE.MeshBasicMaterial({
@@ -629,46 +735,81 @@ export class VfxManager {
     });
   }
 
+  /** B3. Gojo's KOKUSEN (Black Flash) with True Jagged Zigzag Lightning Bolts + Crimson Glow + Black Void Core! */
   public spawnBlackFlashRays(pos: THREE.Vector3) {
+    this.emitFx({ fx: 'blackflash', x: pos.x, y: pos.y, z: pos.z });
+    this.flashLight(pos, 0xef4444, 26, 32, 0.55);
+
     const group = new THREE.Group();
     group.position.copy(pos);
-    const rays: THREE.Mesh[] = [];
-    for (let i = 0; i < 12; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? 0xef4444 : 0x05050a,
-        transparent: true,
-        opacity: 0.95,
-      });
-      const ray = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 5.2), mat);
+
+    // Pitch-black cursed distortion core + blazing crimson Fresnel ring
+    const blackCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.95, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x020205, transparent: true, opacity: 0.96 })
+    );
+    const crimsonHaloMat = createEnergyShaderMaterial(0xef4444, 0xffffff, 2.2);
+    const crimsonHalo = new THREE.Mesh(new THREE.SphereGeometry(1.45, 16, 16), crimsonHaloMat);
+    group.add(blackCore, crimsonHalo);
+
+    // 10 Jagged Zigzag Lightning Bolts (black inner core + crimson HDR outer sheath!)
+    const boltPairs: { inner: THREE.Mesh; outer: THREE.Mesh }[] = [];
+    for (let i = 0; i < 10; i++) {
       const dir = new THREE.Vector3(
         (Math.random() - 0.5) * 2,
-        (Math.random() - 0.3) * 2,
+        (Math.random() - 0.15) * 1.6,
         (Math.random() - 0.5) * 2
       ).normalize();
-      ray.lookAt(dir);
-      ray.position.copy(dir.multiplyScalar(1.6));
-      group.add(ray);
-      rays.push(ray);
+      const len = 4.5 + Math.random() * 4.5;
+      const innerGeo = createZigzagBoltGeometry(dir, len, 0.075);
+      const outerGeo = createZigzagBoltGeometry(dir, len, 0.14);
+      const inner = new THREE.Mesh(
+        innerGeo,
+        new THREE.MeshBasicMaterial({ color: 0x030308, transparent: true, opacity: 1.0 })
+      );
+      const outer = new THREE.Mesh(
+        outerGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xff2244,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      group.add(outer, inner);
+      boltPairs.push({ inner, outer });
     }
+
     this.scene.add(group);
-    this.spawnShockwave(pos, 0xef4444, 10, 0.42);
-    this.spawnHitSparks(pos, 0xef4444, 28);
+    this.spawnShockwave(pos, 0xef4444, 11, 0.45);
+    this.spawnHitSparks(pos, 0xef4444, 24);
 
     this.items.push({
       mesh: group,
       age: 0,
-      maxAge: 0.45,
+      maxAge: 0.48,
       update: (dt, t) => {
-        rays.forEach((r) => {
-          r.scale.z = 1 + t * 1.5;
-          r.rotation.z += dt * 10;
-          (r.material as THREE.MeshBasicMaterial).opacity = 1 - t;
+        crimsonHaloMat.uniforms.uTime.value += dt;
+        const pop = 0.65 + Math.sin(t * Math.PI * 0.75) * 0.7;
+        blackCore.scale.setScalar(pop);
+        crimsonHalo.scale.setScalar(pop * 1.15);
+        const fade = Math.max(0, 1 - t * 1.15);
+        (blackCore.material as THREE.MeshBasicMaterial).opacity = fade;
+        crimsonHaloMat.uniforms.uOpacity.value = fade;
+        boltPairs.forEach(({ inner, outer }) => {
+          inner.scale.setScalar(0.6 + t * 0.9);
+          outer.scale.setScalar(0.6 + t * 0.9);
+          (inner.material as THREE.MeshBasicMaterial).opacity = fade;
+          (outer.material as THREE.MeshBasicMaterial).opacity = fade * 0.92;
         });
       },
     });
   }
 
   public spawnPurpleErasureTrail(start: THREE.Vector3, dir: THREE.Vector3, length = 55, duration = 0.85) {
+    this.emitFx({ fx: 'laser', x: start.x, y: start.y, z: start.z, tx: dir.x, ty: dir.y, tz: dir.z, scale: length });
+    this.flashLight(start.clone().addScaledVector(dir, 8), 0xa855f7, 24, 38, 0.8);
+
     const group = new THREE.Group();
     const mid = start.clone().addScaledVector(dir, length * 0.5);
     group.position.copy(mid);
@@ -677,19 +818,13 @@ export class VfxManager {
     const coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
     });
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, length, 12), coreMat);
+    const outerMat = createEnergyShaderMaterial(0xa855f7, 0xd8b4fe, 2.0, THREE.DoubleSide);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, length, 12), coreMat);
     core.rotation.x = Math.PI / 2;
-    const outer = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, length, 14), outerMat);
+    const outer = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, length, 16, 1, true), outerMat);
     outer.rotation.x = Math.PI / 2;
     group.add(core, outer);
     this.scene.add(group);
@@ -698,69 +833,68 @@ export class VfxManager {
       mesh: group,
       age: 0,
       maxAge: duration,
-      update: (_dt, t) => {
-        const s = 1 + t * 0.6;
+      update: (dt, t) => {
+        outerMat.uniforms.uTime.value += dt;
+        const s = 1 + t * 0.65;
         outer.scale.set(s, 1, s);
         coreMat.opacity = Math.max(0, 1 - t * 1.15);
-        outerMat.opacity = Math.max(0, (1 - t) * 0.72);
+        outerMat.uniforms.uOpacity.value = Math.max(0, 1 - t);
       },
     });
   }
 
+  /** A1. Unlimited Hollow Purple Explosion with Live Fresnel+FBM Plasma Shader + Ground Crater + Violet PointLight! */
   public spawnHollowPurpleExplosion(pos: THREE.Vector3) {
+    this.emitFx({ fx: 'purple', x: pos.x, y: pos.y, z: pos.z });
+    this.flashLight(pos, 0xa855f7, 28, 42, 0.95);
+    this.spawnCraterDecal(pos, 10.5, 6.0);
+
     const group = new THREE.Group();
     group.position.copy(pos);
 
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(2.2, 24, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-      })
+    const coreMat = createEnergyShaderMaterial(0xc084fc, 0xffffff, 2.2);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(2.4, 24, 24), coreMat);
+
+    const outerMat = createEnergyShaderMaterial(0x7e22ce, 0xe879f9, 1.9, THREE.DoubleSide);
+    const outer = new THREE.Mesh(new THREE.SphereGeometry(3.8, 28, 24), outerMat);
+
+    // Converging Blue & Red distortion rings
+    const ringBlue = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.16, 8, 36),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
     );
-    const outer = new THREE.Mesh(
-      new THREE.SphereGeometry(3.2, 24, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xa855f7,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
+    ringBlue.rotation.x = Math.PI * 0.35;
+    const ringRed = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.16, 8, 36),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
     );
-    const wire = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(3.8, 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xd8b4fe,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    group.add(core, outer, wire);
+    ringRed.rotation.x = -Math.PI * 0.35;
+    ringRed.rotation.y = Math.PI * 0.4;
+
+    group.add(core, outer, ringBlue, ringRed);
     this.scene.add(group);
 
     this.spawnShockwave(pos, 0xa855f7, 26, 0.95);
     this.spawnShockwave(pos, 0x38bdf8, 18, 0.7);
     this.spawnShockwave(pos, 0xf43f5e, 14, 0.55);
-    this.spawnHitSparks(pos, 0xa855f7, 36);
+    this.spawnHitSparks(pos, 0xa855f7, 32);
 
     this.items.push({
       mesh: group,
       age: 0,
       maxAge: 0.95,
       update: (dt, t) => {
-        const s = 0.6 + Math.sin(t * Math.PI * 0.7) * 4.4;
+        coreMat.uniforms.uTime.value += dt * 1.4;
+        outerMat.uniforms.uTime.value += dt * 1.2;
+        const s = 0.65 + Math.sin(t * Math.PI * 0.68) * 3.1;
         group.scale.setScalar(s);
-        wire.rotation.y += dt * 7;
-        wire.rotation.x += dt * 4;
+        ringBlue.rotation.z += dt * 7;
+        ringRed.rotation.z -= dt * 7;
         const fade = Math.max(0, 1 - t * 1.05);
-        (core.material as THREE.MeshBasicMaterial).opacity = fade;
-        (outer.material as THREE.MeshBasicMaterial).opacity = fade * 0.85;
-        (wire.material as THREE.MeshBasicMaterial).opacity = fade * 0.7;
+        coreMat.uniforms.uOpacity.value = fade;
+        outerMat.uniforms.uOpacity.value = fade * 0.92;
+        (ringBlue.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
+        (ringRed.material as THREE.MeshBasicMaterial).opacity = fade * 0.9;
       },
     });
   }
@@ -782,47 +916,29 @@ export class VfxManager {
   }) {
     let mesh: THREE.Object3D;
     if (opts.kind === 'wave') {
-      // Real 3D mini-tsunami wall with glowing foam crest!
+      // B2. Real 3D C-profile curling mini-tsunami with animated water shader!
       const g = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(opts.radius * 2.4, opts.radius * 2.1, opts.radius * 0.9),
-        new THREE.MeshStandardMaterial({
-          color: 0x0284c7,
-          emissive: 0x0ea5e9,
-          emissiveIntensity: 0.55,
-          transparent: true,
-          opacity: 0.88,
-          roughness: 0.2,
-        })
+      const wMat = createWaterWaveShaderMaterial(opts.radius * 2.3);
+      const waveMesh = new THREE.Mesh(
+        createCurvedWaveGeometry(opts.radius * 2.5, opts.radius * 2.3, opts.radius * 1.4),
+        wMat
       );
-      body.position.y = opts.radius * 0.8;
-      const crest = new THREE.Mesh(
-        new THREE.CylinderGeometry(opts.radius * 0.42, opts.radius * 0.42, opts.radius * 2.5, 10),
-        new THREE.MeshBasicMaterial({
-          color: 0xe0f2fe,
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      crest.rotation.z = Math.PI / 2;
-      crest.position.set(0, opts.radius * 1.85, opts.radius * 0.32);
-      g.add(body, crest);
+      g.userData.shaderMat = wMat;
+      g.add(waveMesh);
       g.lookAt(opts.position.clone().add(opts.velocity));
       mesh = g;
     } else if (opts.kind === 'drill') {
       const g = new THREE.Group();
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(opts.radius * 0.7, opts.radius * 2.4, 8),
-        new THREE.MeshBasicMaterial({ color: opts.color })
-      );
+      const sMat = createSpiralDrillShaderMaterial();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(opts.radius * 0.72, opts.radius * 2.5, 12), sMat);
       cone.rotation.x = Math.PI / 2;
+      g.userData.shaderMat = sMat;
       g.add(cone);
       g.lookAt(opts.position.clone().add(opts.velocity));
       mesh = g;
     } else if (opts.kind === 'slash') {
       const arc = new THREE.Mesh(
-        new THREE.TorusGeometry(opts.radius * 1.1, 0.18, 6, 18, Math.PI * 0.9),
+        new THREE.TorusGeometry(opts.radius * 1.1, 0.2, 6, 18, Math.PI * 0.9),
         new THREE.MeshBasicMaterial({
           color: opts.color,
           blending: THREE.AdditiveBlending,
@@ -831,53 +947,31 @@ export class VfxManager {
       arc.lookAt(opts.position.clone().add(opts.velocity));
       mesh = arc;
     } else if (opts.kind === 'beam') {
+      // Live GLSL plasma Hollow Purple projectile!
       const g = new THREE.Group();
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius, 18, 18),
-        new THREE.MeshBasicMaterial({ color: 0xffffff })
-      );
-      const outer = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 1.35, 18, 18),
-        new THREE.MeshBasicMaterial({
-          color: opts.color,
-          transparent: true,
-          opacity: 0.72,
-          blending: THREE.AdditiveBlending,
-        })
-      );
+      const pMat = createEnergyShaderMaterial(opts.color, 0xffffff, 2.0);
+      const core = new THREE.Mesh(new THREE.SphereGeometry(opts.radius * 0.75, 18, 18), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      const outer = new THREE.Mesh(new THREE.SphereGeometry(opts.radius * 1.35, 22, 22), pMat);
+      g.userData.shaderMat = pMat;
       g.add(core, outer);
       mesh = g;
     } else {
+      // Live GLSL Fresnel+FBM Energy Orb (Blue, Red, Quake Orb!)
       const g = new THREE.Group();
+      const pMat = createEnergyShaderMaterial(opts.color, 0xffffff, 1.85);
       const core = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 0.48, 16, 16),
+        new THREE.SphereGeometry(opts.radius * 0.5, 14, 14),
         new THREE.MeshBasicMaterial({ color: 0xffffff })
       );
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 0.85, 16, 16),
-        new THREE.MeshBasicMaterial({
-          color: opts.color,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      const halo = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(opts.radius * 1.2, 1),
-        new THREE.MeshBasicMaterial({
-          color: opts.color,
-          wireframe: true,
-          transparent: true,
-          opacity: 0.55,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      g.add(core, sphere, halo);
+      const outer = new THREE.Mesh(new THREE.SphereGeometry(opts.radius * 1.15, 20, 20), pMat);
+      g.userData.shaderMat = pMat;
+      g.add(core, outer);
       mesh = g;
     }
 
     mesh.position.copy(opts.position);
     this.scene.add(mesh);
+    this.flashLight(opts.position, opts.color, 12, 20, 0.35);
 
     this.projectiles.push({
       mesh,
@@ -897,6 +991,29 @@ export class VfxManager {
       tag: opts.tag,
       controlTime: opts.controlTime,
       tickCooldown: 0,
+      trailAccum: 0,
+    });
+  }
+
+  private spawnTrailDot(pos: THREE.Vector3, radius: number, color: number) {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.55, 8, 8), mat);
+    m.position.copy(pos);
+    this.scene.add(m);
+    this.items.push({
+      mesh: m,
+      age: 0,
+      maxAge: 0.22,
+      update: (_dt, t) => {
+        m.scale.setScalar(Math.max(0.05, 1 - t));
+        mat.opacity = (1 - t) * 0.65;
+      },
     });
   }
 
@@ -912,10 +1029,22 @@ export class VfxManager {
     const p = this.projectiles[index];
     if (!p) return;
     this.scene.remove(p.mesh);
+    disposeObject3D(p.mesh);
     this.projectiles.splice(index, 1);
   }
 
   public update(dt: number) {
+    // Update pooled PointLights decay
+    for (const slot of this.lightPool) {
+      if (slot.age < slot.maxAge) {
+        slot.age += dt;
+        const t = Math.min(1, slot.age / slot.maxAge);
+        slot.light.intensity = slot.peakIntensity * (1 - t) * (1 - t);
+      } else if (slot.light.intensity > 0) {
+        slot.light.intensity = 0;
+      }
+    }
+
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
       item.age += dt;
@@ -923,6 +1052,7 @@ export class VfxManager {
       item.update(dt, t);
       if (item.age >= item.maxAge) {
         this.scene.remove(item.mesh);
+        disposeObject3D(item.mesh);
         this.items.splice(i, 1);
       }
     }
@@ -934,6 +1064,11 @@ export class VfxManager {
         p.tickCooldown = Math.max(0, p.tickCooldown - dt);
       }
 
+      const sMat = p.mesh.userData?.shaderMat as THREE.ShaderMaterial | undefined;
+      if (sMat?.uniforms?.uTime) {
+        sMat.uniforms.uTime.value += dt;
+      }
+
       // Gojo Blue: locks stationary in mid-air after controlTime (1.5s) for 4s!
       if (p.tag === 'gojo_blue' && p.controlTime !== undefined && p.age >= p.controlTime) {
         p.velocity.set(0, 0, 0);
@@ -941,6 +1076,12 @@ export class VfxManager {
         p.mesh.scale.setScalar(pulse);
       } else {
         p.position.addScaledVector(p.velocity, dt);
+        // D. Energy ribbon trail behind moving projectiles!
+        p.trailAccum = (p.trailAccum ?? 0) + dt;
+        if (p.kind !== 'wave' && p.trailAccum >= 0.045) {
+          p.trailAccum = 0;
+          this.spawnTrailDot(p.position, p.radius, p.color);
+        }
       }
 
       p.mesh.position.copy(p.position);
@@ -956,9 +1097,13 @@ export class VfxManager {
 
     if (this.domainDome) {
       this.domainTimer -= dt;
-      this.domainDome.rotation.y += dt * 0.45;
+      const dMat = this.domainDome.material as THREE.ShaderMaterial;
+      if (dMat?.uniforms?.uTime) {
+        dMat.uniforms.uTime.value += dt;
+      }
       if (this.domainTimer <= 0) {
         this.scene.remove(this.domainDome);
+        disposeObject3D(this.domainDome);
         this.domainDome = null;
       }
     }
