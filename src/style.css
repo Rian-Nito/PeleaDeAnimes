@@ -491,22 +491,102 @@ kbd {
   letter-spacing: 0.12em;
 }
 
+.combo-type {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  display: inline-block;
+  margin: 4px 0 2px 0;
+  transition: all 0.15s ease;
+}
+
+.combo-type.true {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid #10b981;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+}
+
+.combo-type.escapable {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
+}
+
 .combo-dmg {
   font-size: 0.95rem;
   color: #38bdf8;
   font-weight: 700;
 }
 
-.status-toast {
+/* QTE KOKUSEN */
+.qte-container {
   position: fixed;
-  top: 22%;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: popIn 0.1s ease;
+}
+
+.qte-ring-outer {
+  position: relative;
+  width: 170px;
+  height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qte-ring-target {
+  position: absolute;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border: 3px solid #ef4444;
+  box-shadow: 0 0 16px #ef4444, inset 0 0 16px rgba(239, 68, 68, 0.4);
+}
+
+.qte-ring-shrinking {
+  position: absolute;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  border: 4px solid #ffffff;
+  box-shadow: 0 0 20px #ffffff;
+}
+
+.qte-center-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.qte-key-prompt {
   font-family: 'Orbitron', sans-serif;
-  font-size: 1.6rem;
+  font-size: 1.15rem;
   font-weight: 900;
-  letter-spacing: 0.14em;
-  text-shadow: 0 0 18px rgba(0, 0, 0, 0.9);
+  color: #fff;
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 14px #ef4444, 0 0 24px #000;
+}
+
+.qte-title {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #ef4444;
+  letter-spacing: 0.16em;
+  margin-top: 4px;
 }
 
 /* BATTLEGROUNDS HOTBAR */

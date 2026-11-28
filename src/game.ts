@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { MatchConfig } from './types';
-import { FIGHTER_CONFIGS } from './fighters/configs';
+import { FighterConfig, MatchConfig } from './types';
+import { FIGHTERS } from './fighters';
 import { buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
 import { FighterAI } from './ai';
@@ -34,6 +34,8 @@ export class BattleGame {
   private comboCount = 0;
   private comboDamage = 0;
   private comboTimer = 0;
+  private isTrueCombo = true;
+  private isTraining = false;
 
   private p1HpTrail = 100;
   private p2HpTrail = 100;
@@ -103,7 +105,11 @@ export class BattleGame {
         const forwardHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
         this.p1.dash(this.getMoveVector(), this.p2, this.vfx, this.callbacks(), forwardHeld ? 0 : lateral);
       } else if (code === 'KeyJ') {
-        this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        if (this.p1.kokusenQteActive) {
+          this.p1.pressKokusenQte(this.callbacks());
+        } else {
+          this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        }
       } else if (code === 'KeyF') {
         this.p1.setBlocking(true);
       } else if (code === 'Digit1') {
@@ -131,7 +137,11 @@ export class BattleGame {
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
       if (e.button === 0) {
-        this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        if (this.p1.kokusenQteActive) {
+          this.p1.pressKokusenQte(this.callbacks());
+        } else {
+          this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
+        }
       } else if (e.button === 2) {
         this.p1.setBlocking(true);
       }
@@ -150,10 +160,31 @@ export class BattleGame {
     return {
       onHit: (attacker, defender, damage, _isHeavy, blocked, parried) => {
         if (attacker === this.p1 && !parried && damage > 0) {
-          this.comboCount++;
-          this.comboDamage += damage;
-          this.comboTimer = 2.6;
+          if (this.comboCount === 0) {
+            // Primeiro hit de uma sequência
+            this.comboCount = 1;
+            this.comboDamage = damage;
+            this.isTrueCombo = true;
+          } else {
+            // Próximos hits: combo é TRUE se o defensor ainda estiver incapacitado (em hitstun ou no ar)
+            // Caso ele já tenha saído de hitstun / estivesse em idle ou move, a sequência não foi contínua (escapável)
+            const wasStunned = defender.state === 'hitstun' || defender.state === 'knockdown' || !defender.onGround;
+            if (!wasStunned) {
+              this.isTrueCombo = false;
+            }
+            this.comboCount++;
+            this.comboDamage += damage;
+          }
+          this.comboTimer = 2.4;
         }
+
+        // No modo treinamento o oponente não morre e tem HP infinito
+        if (this.isTraining && defender === this.p2) {
+          defender.hp = defender.maxHp;
+          defender.guard = defender.maxGuard;
+          return;
+        }
+
         if (defender.hp <= 0 && !this.matchEnded) {
           this.finishMatch(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
         }
@@ -207,28 +238,30 @@ export class BattleGame {
     this.clearFighters();
     this.vfx.clear();
 
-    const c1 = FIGHTER_CONFIGS[config.p1];
-    const c2 = FIGHTER_CONFIGS[config.p2];
+    const d1 = FIGHTERS[config.p1];
+    const d2 = FIGHTERS[config.p2];
 
-    this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8));
-    this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8));
+    this.p1 = new Fighter(0, d1, this.scene, new THREE.Vector3(-8, 0, 8));
+    this.p2 = new Fighter(1, d2, this.scene, new THREE.Vector3(8, 0, -8));
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
 
     this.ai = new FighterAI(config.difficulty);
-    this.matchTime = 99;
+    this.isTraining = config.difficulty === 'training';
+    this.matchTime = this.isTraining ? 999 : 99;
     this.matchEnded = false;
     this.running = true;
     this.lockedOn = true;
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
+    this.isTrueCombo = true;
     this.p1HpTrail = 100;
     this.p2HpTrail = 100;
     this.cinematicTimer = 0;
 
     // Populate HUD labels
-    this.setupHudStatic(c1, c2);
+    this.setupHudStatic(d1.config, d2.config);
     const lockEl = document.getElementById('lockon-indicator');
     if (lockEl) lockEl.textContent = 'LOCK-ON: ON';
     document.getElementById('cinematic-banner')?.classList.add('hidden');
@@ -251,7 +284,7 @@ export class BattleGame {
     }
   }
 
-  private setupHudStatic(c1: (typeof FIGHTER_CONFIGS)['gojo'], c2: (typeof FIGHTER_CONFIGS)['gojo']) {
+  private setupHudStatic(c1: FighterConfig, c2: FighterConfig) {
     const setText = (id: string, txt: string) => {
       const el = document.getElementById(id);
       if (el) el.textContent = txt;
@@ -314,96 +347,21 @@ export class BattleGame {
     if (!this.p1 || !this.p2) return;
     const cb = this.callbacks();
 
-    for (let i = this.vfx.projectiles.length - 1; i >= 0; i--) {
-      const p = this.vfx.projectiles[i];
-      if (!p) continue;
+    const snapshot = [...this.vfx.projectiles];
+    for (const p of snapshot) {
+      if (!this.vfx.projectiles.includes(p)) continue;
       const attacker = p.ownerId === 0 ? this.p1 : this.p2;
       const target = p.ownerId === 0 ? this.p2 : this.p1;
 
-      // === GOJO BLUE: Mid-air remote control for first 1.5s, then locks stationary for 4s! ===
-      if (p.tag === 'gojo_blue') {
-        if (p.controlTime !== undefined && p.age < p.controlTime) {
-          const steerSpeed = 19;
-          if (p.ownerId === 0) {
-            const steer = this.getMoveVector();
-            if (steer.lengthSq() > 0.01) {
-              steer.normalize().multiplyScalar(steerSpeed);
-              p.velocity.lerp(steer, Math.min(1, dt * 8));
-            } else {
-              // Gentle homing toward target if player isn't steering manually
-              const toT = target.position.clone().add(new THREE.Vector3(0, 2.2, 0)).sub(p.position);
-              if (toT.length() > 1.5) {
-                toT.normalize().multiplyScalar(14);
-                p.velocity.lerp(toT, Math.min(1, dt * 4));
-              }
-            }
-          } else {
-            // AI smoothly steers Blue toward P1
-            const toT = target.position.clone().add(new THREE.Vector3(0, 2.2, 0)).sub(p.position);
-            if (toT.length() > 1.5) {
-              toT.normalize().multiplyScalar(15);
-              p.velocity.lerp(toT, Math.min(1, dt * 5));
-            }
-          }
-          // Keep Blue hovering nicely in mid-air
-          p.position.y = THREE.MathUtils.lerp(p.position.y, Math.max(2.3, target.position.y + 1.8), Math.min(1, dt * 5));
-        }
-
-        // Gravitational pull + periodic tick damage without destroying Blue!
-        const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-        const dist = p.position.distanceTo(targetCenter);
-        if (dist < p.radius + 8.5 && dist > 1.3) {
-          const pullDir = p.position.clone().sub(targetCenter).normalize();
-          target.position.addScaledVector(pullDir, p.pullStrength * dt);
-        }
-        if (dist <= p.radius + 1.35 && (!p.tickCooldown || p.tickCooldown <= 0)) {
-          p.tickCooldown = 0.55;
-          const pullImpulse = p.position.clone().sub(targetCenter).normalize().multiplyScalar(4);
-          target.receiveHit(attacker, p.damage, pullImpulse, false, this.vfx, cb);
-          this.vfx.spawnShockwave(p.position, 0x38bdf8, 4.2, 0.25);
-        }
-        continue;
-      }
-
-      // === GOJO RED + BLUE FUSION -> UNLIMITED HOLLOW PURPLE NUKE! ===
-      if (p.tag === 'gojo_red') {
-        const blueIdx = this.vfx.projectiles.findIndex(
-          (other) => other.ownerId === p.ownerId && other.tag === 'gojo_blue'
-        );
-        if (blueIdx !== -1) {
-          const blueOrb = this.vfx.projectiles[blueIdx];
-          if (p.position.distanceTo(blueOrb.position) <= 3.8) {
-            const fusionPos = blueOrb.position.clone().lerp(p.position, 0.5);
-            // Remove higher index first so array indices stay valid
-            if (blueIdx > i) {
-              this.vfx.removeProjectile(blueIdx);
-              this.vfx.removeProjectile(i);
-            } else {
-              this.vfx.removeProjectile(i);
-              this.vfx.removeProjectile(blueIdx);
-              i--;
-            }
-
-            // Detonate Unlimited Hollow Purple!
-            this.vfx.spawnHollowPurpleExplosion(fusionPos);
-            sound.ultimate();
-            sound.quake();
-            cb.onShake(1.3);
-            cb.onHitstop(0.12);
-            cb.onToast('VAZIO ROXO ILIMITADO! (FUSÃO)', '#a855f7');
-
-            const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-            const blastDist = fusionPos.distanceTo(targetCenter);
-            if (blastDist <= 14.5) {
-              const dmg = Math.round(215 * attacker.damageMult);
-              const blastDir = targetCenter.clone().sub(fusionPos).normalize();
-              blastDir.y = 0.55;
-              target.receiveHit(attacker, dmg, blastDir.multiplyScalar(34), true, this.vfx, cb);
-            }
-            continue;
-          }
-        }
-      }
+      const handled = attacker.definition.updateProjectile?.(p, {
+        dt,
+        attacker,
+        target,
+        vfx: this.vfx,
+        cb,
+        getPlayerSteerVector: () => this.getMoveVector(),
+      });
+      if (handled) continue;
 
       const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
       const dist = p.position.distanceTo(targetCenter);
@@ -422,7 +380,7 @@ export class BattleGame {
         if (p.piercing) {
           p.hitOnce = true;
         } else {
-          this.vfx.removeProjectile(i);
+          this.vfx.removeProjectileInstance(p);
         }
       }
     }
@@ -542,6 +500,12 @@ export class BattleGame {
 
     setText('match-timer', String(Math.ceil(this.matchTime)));
 
+    // Hotbar skill names (atualiza caso mude no Awakening)
+    const skills = this.p1.currentSkills;
+    for (let i = 0; i < 4; i++) {
+      setText(`skill-name-${i}`, skills[i].name);
+    }
+
     // Skill cooldowns
     for (let i = 0; i < 4; i++) {
       const cd = this.p1.skillCooldowns[i];
@@ -553,22 +517,33 @@ export class BattleGame {
     }
 
     const awakenReady = !this.p1.awakened && this.p1.stormGauge >= 100;
-    const ultReady = this.p1.awakened || this.p1.stormGauge >= 100;
+    const ultReady = this.p1.canUseUltimate;
     document.getElementById('slot-awaken')?.classList.toggle('ready', awakenReady);
     document.getElementById('slot-ult')?.classList.toggle('ready', ultReady);
 
     // Combo counter
     const comboEl = document.getElementById('combo-display');
+    const comboTypeEl = document.getElementById('combo-type');
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (comboEl && this.comboCount >= 2) {
         comboEl.classList.remove('hidden');
         setText('combo-num', String(this.comboCount));
-        setText('combo-dmg', `${this.comboDamage} DMG`);
+        setText('combo-dmg', `${this.comboDamage} TOTAL DMG`);
+        if (comboTypeEl) {
+          if (this.isTrueCombo) {
+            comboTypeEl.textContent = 'TRUE COMBO';
+            comboTypeEl.className = 'combo-type true';
+          } else {
+            comboTypeEl.textContent = 'RESET / ESCAPÁVEL';
+            comboTypeEl.className = 'combo-type escapable';
+          }
+        }
       }
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
         this.comboDamage = 0;
+        this.isTrueCombo = true;
         comboEl?.classList.add('hidden');
       }
     }
@@ -578,6 +553,22 @@ export class BattleGame {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
         document.getElementById('status-toast')?.classList.add('hidden');
+      }
+    }
+
+    // Quick-Time Event (QTE) Overlay
+    const qteEl = document.getElementById('qte-container');
+    const qteRing = document.getElementById('qte-shrinking');
+    if (qteEl && qteRing) {
+      if (this.p1.kokusenQteActive) {
+        qteEl.classList.remove('hidden');
+        const progress = Math.min(1, this.p1.kokusenQteTimer / this.p1.kokusenQteMax);
+        // O anel branco encolhe de 170px para 60px (passando pelo alvo de 74px)
+        const size = Math.round(170 - progress * 110);
+        qteRing.style.width = `${size}px`;
+        qteRing.style.height = `${size}px`;
+      } else {
+        qteEl.classList.add('hidden');
       }
     }
   }
@@ -605,11 +596,13 @@ export class BattleGame {
     }
 
     if (this.running && this.p1 && this.p2 && !this.matchEnded) {
-      this.matchTime = Math.max(0, this.matchTime - dt);
-      if (this.matchTime <= 0) {
-        const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
-        const loser = winner === this.p1 ? this.p2 : this.p1;
-        this.finishMatch(winner, loser, 'Tempo esgotado!');
+      if (!this.isTraining) {
+        this.matchTime = Math.max(0, this.matchTime - dt);
+        if (this.matchTime <= 0) {
+          const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
+          const loser = winner === this.p1 ? this.p2 : this.p1;
+          this.finishMatch(winner, loser, 'Tempo esgotado!');
+        }
       }
 
       const cb = this.callbacks();

@@ -34,6 +34,7 @@
               <div class="difficulty-box">
                 <span class="diff-label">DIFICULDADE DA IA</span>
                 <div class="diff-buttons">
+                  <button class="diff-btn" data-diff="training">TREINO</button>
                   <button class="diff-btn" data-diff="easy">FÁCIL</button>
                   <button class="diff-btn active" data-diff="normal">NORMAL</button>
                   <button class="diff-btn" data-diff="hard">DIFÍCIL</button>
@@ -126,15 +127,28 @@
           </div>
         </div>
 
-        <!-- Combo Counter -->
+        <!-- Combo Counter & True Combo Indicator -->
         <div id="combo-display" class="combo-display hidden">
           <div class="combo-num" id="combo-num">4</div>
           <div class="combo-label">HITS!</div>
+          <div class="combo-type" id="combo-type">TRUE COMBO</div>
           <div class="combo-dmg" id="combo-dmg">180 DMG</div>
         </div>
 
         <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
         <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
+
+        <!-- Quick-Time Event (QTE) para o Kokusen -->
+        <div id="qte-container" class="qte-container hidden">
+          <div class="qte-ring-outer">
+            <div class="qte-ring-target"></div>
+            <div class="qte-ring-shrinking" id="qte-shrinking"></div>
+            <div class="qte-center-badge">
+              <span class="qte-key-prompt">PRESSIONE [J] OU CLICK</span>
+              <span class="qte-title">TIMING DE KOKUSEN (0.000001s)</span>
+            </div>
+          </div>
+        </div>
 
         <!-- Bottom Battlegrounds Hotbar -->
         <div class="hotbar-container">

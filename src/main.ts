@@ -1,6 +1,6 @@
 import './style.css';
 import { Difficulty, FighterId } from './types';
-import { FIGHTER_LIST } from './fighters/configs';
+import { FIGHTER_LIST } from './fighters';
 import { BattleGame } from './game';
 import { sound } from './audio';
 
