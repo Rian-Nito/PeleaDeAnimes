@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ANIME BATTLEGROUNDS 3D — Storm Arena</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- CHARACTER SELECT OVERLAY -->
+      <div id="menu-overlay" class="overlay active">
+        <div class="menu-container">
+          <div class="title-block">
+            <div class="subtitle-tag">CROSSOVER 3D ARENA FIGHTER • STORM EDITION</div>
+            <h1 class="game-title">ANIME <span>BATTLEGROUNDS</span></h1>
+          </div>
+
+          <div class="select-grid">
+            <div class="select-column">
+              <h2 class="column-label player-label">SEU LUTADOR (P1)</h2>
+              <div id="p1-cards" class="fighter-cards"></div>
+            </div>
+
+            <div class="vs-center">
+              <div class="vs-badge">VS</div>
+              <div class="difficulty-box">
+                <span class="diff-label">DIFICULDADE DA IA</span>
+                <div class="diff-buttons">
+                  <button class="diff-btn" data-diff="easy">FÁCIL</button>
+                  <button class="diff-btn active" data-diff="normal">NORMAL</button>
+                  <button class="diff-btn" data-diff="hard">DIFÍCIL</button>
+                </div>
+              </div>
+              <button id="btn-fight" class="fight-btn">LUTA!</button>
+            </div>
+
+            <div class="select-column">
+              <h2 class="column-label cpu-label">OPONENTE (IA)</h2>
+              <div id="p2-cards" class="fighter-cards"></div>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <span><kbd>WASD</kbd> Mover</span>
+            <span><kbd>ESPAÇO</kbd> Pulo / Cancel Aéreo</span>
+            <span><kbd>SHIFT</kbd> / <kbd>Q</kbd> Dash / Esquiva / Dash Cancel / Vanish</span>
+            <span><kbd>CLICK ESQ</kbd> / <kbd>J</kbd> Combo Neutro</span>
+            <span><kbd>W</kbd>+<kbd>CLICK</kbd> Combo Aéreo (↑)</span>
+            <span><kbd>S</kbd>+<kbd>CLICK</kbd> Downslam (↓)</span>
+            <span><kbd>SEGURAR F</kbd> / <kbd>CLICK DIR</kbd> Bloqueio &amp; Parry</span>
+            <span><kbd>1</kbd>-<kbd>4</kbd> Habilidades (Cancelam Combo!)</span>
+            <span><kbd>G</kbd> Awakening</span>
+            <span><kbd>R</kbd> Ultimate</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- IN-GAME STORM 4 HUD -->
+      <div id="hud" class="hidden">
+        <div class="top-bars">
+          <!-- Player 1 Bar -->
+          <div class="fighter-hud p1-hud">
+            <div class="fighter-meta">
+              <div class="portrait" id="p1-portrait"></div>
+              <div class="name-block">
+                <div class="fighter-name" id="p1-name">GOJO</div>
+                <div class="fighter-title" id="p1-title">O Mais Forte</div>
+              </div>
+              <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
+            </div>
+            <div class="hp-bar-outer">
+              <div class="hp-bar-damage" id="p1-hp-trail"></div>
+              <div class="hp-bar-fill" id="p1-hp-fill"></div>
+              <span class="hp-text" id="p1-hp-text">1000 / 1000</span>
+            </div>
+            <div class="sub-bars">
+              <div class="guard-bar-outer" title="Guarda">
+                <div class="guard-bar-fill" id="p1-guard-fill"></div>
+              </div>
+              <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
+                <div class="storm-bar-fill" id="p1-storm-fill"></div>
+                <span class="storm-label" id="p1-storm-text">STORM 0%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Center Timer & Lock-on indicator -->
+          <div class="center-hud">
+            <div class="timer-box" id="match-timer">99</div>
+            <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
+            <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
+          </div>
+
+          <!-- Player 2 (CPU) Bar -->
+          <div class="fighter-hud p2-hud">
+            <div class="fighter-meta">
+              <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
+              <div class="name-block right">
+                <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
+                <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
+              </div>
+              <div class="portrait" id="p2-portrait"></div>
+            </div>
+            <div class="hp-bar-outer">
+              <div class="hp-bar-damage" id="p2-hp-trail"></div>
+              <div class="hp-bar-fill enemy" id="p2-hp-fill"></div>
+              <span class="hp-text" id="p2-hp-text">1000 / 1000</span>
+            </div>
+            <div class="sub-bars">
+              <div class="storm-bar-outer">
+                <div class="storm-bar-fill" id="p2-storm-fill"></div>
+                <span class="storm-label" id="p2-storm-text">STORM 0%</span>
+              </div>
+              <div class="guard-bar-outer">
+                <div class="guard-bar-fill" id="p2-guard-fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Combo Counter -->
+        <div id="combo-display" class="combo-display hidden">
+          <div class="combo-num" id="combo-num">4</div>
+          <div class="combo-label">HITS!</div>
+          <div class="combo-dmg" id="combo-dmg">180 DMG</div>
+        </div>
+
+        <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
+        <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
+
+        <!-- Bottom Battlegrounds Hotbar -->
+        <div class="hotbar-container">
+          <div class="skill-slot" data-slot="0">
+            <div class="skill-key">1</div>
+            <div class="skill-name" id="skill-name-0">Azul</div>
+            <div class="skill-cd" id="skill-cd-0"></div>
+          </div>
+          <div class="skill-slot" data-slot="1">
+            <div class="skill-key">2</div>
+            <div class="skill-name" id="skill-name-1">Vermelho</div>
+            <div class="skill-cd" id="skill-cd-1"></div>
+          </div>
+          <div class="skill-slot" data-slot="2">
+            <div class="skill-key">3</div>
+            <div class="skill-name" id="skill-name-2">Teleporte</div>
+            <div class="skill-cd" id="skill-cd-2"></div>
+          </div>
+          <div class="skill-slot" data-slot="3">
+            <div class="skill-key">4</div>
+            <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
+            <div class="skill-cd" id="skill-cd-3"></div>
+          </div>
+          <div class="skill-divider"></div>
+          <div class="skill-slot special-slot" id="slot-awaken">
+            <div class="skill-key">G</div>
+            <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
+            <div class="skill-cd" id="awaken-cd"></div>
+          </div>
+          <div class="skill-slot ult-slot" id="slot-ult">
+            <div class="skill-key">R</div>
+            <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
+            <div class="skill-cd" id="ult-cd"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CINEMATIC STORM 4 CUT-IN BANNER -->
+      <div id="cinematic-banner" class="cinematic-banner hidden">
+        <div class="cine-bars-top"></div>
+        <div class="cine-stripe" id="cine-stripe">
+          <div class="cine-tag" id="cine-tag">ULTIMATE JUTSU</div>
+          <div class="cine-title" id="cine-title">EXPANSÃO DE DOMÍNIO: VAZIO ILIMITADO</div>
+          <div class="cine-quote" id="cine-quote">"Entre o céu e a terra, eu sou o único honrado."</div>
+        </div>
+        <div class="cine-bars-bottom"></div>
+      </div>
+
+      <!-- KO / VICTORY OVERLAY -->
+      <div id="ko-overlay" class="overlay hidden">
+        <div class="ko-box">
+          <div class="ko-tag" id="ko-tag">FINALIZAÇÃO!</div>
+          <div class="ko-winner" id="ko-winner">GOJO VENCE!</div>
+          <div class="ko-sub" id="ko-sub">Combate encerrado</div>
+          <div class="ko-actions">
+            <button id="btn-rematch" class="fight-btn">REVANCHE</button>
+            <button id="btn-charselect" class="secondary-btn">SELECIONAR LUTADORES</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
