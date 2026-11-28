@@ -1,10 +1,13 @@
 import * as THREE from 'three';
-import { MatchConfig, MatchMode, TrainingDummyMode } from './types';
+import { FighterId, MatchConfig, MatchMode, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
-import { buildArena } from './arena';
+import { ARENA_RADIUS, buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
+import { buildFighterRig, FighterRig } from './fighters/models';
+import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
+import { disposeObject3D } from './vfxShaders';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot } from './net';
 import { createAnimeComposer } from './techArt';
@@ -73,11 +76,15 @@ export class BattleGame {
   private shakeIntensity = 0;
 
   private cinematicTimer = 0;
+  private cinematicDuration = 1.15;
+  private cinematicMode: 'awakening' | 'ultimate' = 'awakening';
   private cinematicFocus: Fighter | null = null;
   private finisherZoomTimer = 0;
   private finisherZoomFocus: Fighter | null = null;
   private impactFrameTimer = 0;
   private fovKick = 0;
+  private camLookTarget = new THREE.Vector3(0, 2, 0);
+  private camSmoothedAirY = 0;
 
   private comboCount = 0;
   private comboDamage = 0;
@@ -92,12 +99,25 @@ export class BattleGame {
   private lastTime = performance.now();
   private rafId = 0;
 
-  private onMatchEndCallback: (winnerName: string, subtitle: string) => void;
+  // Live 3D Character Select Showcase Stage (Storm 4 / Sparking! Zero style)
+  private showcaseGroup = new THREE.Group();
+  private showcaseP1Rig: FighterRig | null = null;
+  private showcaseP2Rig: FighterRig | null = null;
+  private showcaseP1Id: FighterId | null = null;
+  private showcaseP2Id: FighterId | null = null;
+  private showcaseAwaken = false;
+  private showcaseElapsed = 0;
+  private showcaseP1Flash = 0;
+  private showcaseP2Flash = 0;
+  private p1PedestalRing!: THREE.Mesh;
+  private p2PedestalRing!: THREE.Mesh;
+
+  private onMatchEndCallback: (winnerName: string, subtitle: string, winnerSlot: 0 | 1) => void;
   private onBackToMenuCallback: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
-    onMatchEnd: (winnerName: string, subtitle: string) => void,
+    onMatchEnd: (winnerName: string, subtitle: string, winnerSlot: 0 | 1) => void,
     onBackToMenu: () => void,
     net?: NetManager
   ) {
@@ -115,10 +135,11 @@ export class BattleGame {
     this.renderer.toneMappingExposure = 1.15;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 260);
-    this.camera.position.set(0, 12, 24);
+    this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 260);
+    this.camera.position.set(0, 2.55, 12.6);
 
     buildArena(this.scene);
+    this.initShowcaseStage();
     this.postFx = createAnimeComposer(this.renderer, this.scene, this.camera);
     this.vfx = new VfxManager(this.scene);
     this.vfx.onFxSpawn = (payload) => {
@@ -130,6 +151,146 @@ export class BattleGame {
     this.bindEvents();
     this.bindTrainingUi();
     this.loop();
+  }
+
+  /** Builds glowing P1/P2 floor pedestals for the live 3D Character Select stage! */
+  private initShowcaseStage() {
+    const makeRing = (color: number, x: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0.03, 3.5);
+      const outer = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 1.42, 40),
+        new THREE.MeshBasicMaterial({
+          color,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      outer.rotation.x = -Math.PI / 2;
+      const inner = new THREE.Mesh(
+        new THREE.CircleGeometry(1.14, 36),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      inner.rotation.x = -Math.PI / 2;
+      g.add(outer, inner);
+      this.showcaseGroup.add(g);
+      return outer;
+    };
+    this.p1PedestalRing = makeRing(0x38bdf8, -2.15);
+    this.p2PedestalRing = makeRing(0xf43f5e, 2.15);
+    this.scene.add(this.showcaseGroup);
+  }
+
+  /** Updates the live 3D P1 & P2 models on the Character Select screen with zero memory leaks! */
+  public setMenuShowcase(p1Id: FighterId, p2Id: FighterId, awakenPreview = false) {
+    const p1Changed = this.showcaseP1Id !== p1Id;
+    const p2Changed = this.showcaseP2Id !== p2Id;
+    this.showcaseAwaken = awakenPreview;
+
+    if (p1Changed) {
+      if (this.showcaseP1Rig) {
+        this.showcaseGroup.remove(this.showcaseP1Rig.root);
+        disposeObject3D(this.showcaseP1Rig.root);
+      }
+      const cfg1 = FIGHTER_CONFIGS[p1Id];
+      this.showcaseP1Rig = buildFighterRig(cfg1.id, cfg1.scale);
+      this.showcaseP1Rig.root.position.set(-2.15, 0, 3.5);
+      this.showcaseP1Rig.root.rotation.y = 0.42;
+      this.showcaseGroup.add(this.showcaseP1Rig.root);
+      this.showcaseP1Id = p1Id;
+      this.showcaseP1Flash = 0.45;
+      if (!this.running && this.vfx) {
+        this.vfx.spawnShockwave(new THREE.Vector3(-2.15, 0.05, 3.5), cfg1.accentHex, 3.6, 0.35);
+        this.vfx.spawnHitSparks(new THREE.Vector3(-2.15, 1.5, 3.5), cfg1.accentHex, 12);
+      }
+    }
+
+    if (p2Changed) {
+      if (this.showcaseP2Rig) {
+        this.showcaseGroup.remove(this.showcaseP2Rig.root);
+        disposeObject3D(this.showcaseP2Rig.root);
+      }
+      const cfg2 = FIGHTER_CONFIGS[p2Id];
+      this.showcaseP2Rig = buildFighterRig(cfg2.id, cfg2.scale);
+      this.showcaseP2Rig.root.position.set(2.15, 0, 3.5);
+      this.showcaseP2Rig.root.rotation.y = -0.42;
+      this.showcaseGroup.add(this.showcaseP2Rig.root);
+      this.showcaseP2Id = p2Id;
+      this.showcaseP2Flash = 0.45;
+      if (!this.running && this.vfx) {
+        this.vfx.spawnShockwave(new THREE.Vector3(2.15, 0.05, 3.5), cfg2.accentHex, 3.6, 0.35);
+        this.vfx.spawnHitSparks(new THREE.Vector3(2.15, 1.5, 3.5), cfg2.accentHex, 12);
+      }
+    }
+
+    this.showcaseP1Rig?.setAwakened(awakenPreview);
+    this.showcaseP2Rig?.setAwakened(awakenPreview);
+    (this.p1PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p1Id].accentHex);
+    (this.p2PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p2Id].secondaryHex);
+  }
+
+  private updateShowcase(dt: number) {
+    if (this.running || !this.showcaseGroup.visible) return;
+    this.showcaseElapsed += dt;
+    const t = this.showcaseElapsed;
+    this.showcaseP1Flash = Math.max(0, this.showcaseP1Flash - dt);
+    this.showcaseP2Flash = Math.max(0, this.showcaseP2Flash - dt);
+
+    const animateSlot = (rig: FighterRig | null, id: FighterId | null, flash: number, phaseOffset: number) => {
+      if (!rig || !id) return;
+      const lt = t + phaseOffset;
+      if (id === 'whitebeard') {
+        animateWhitebeardRig(
+          rig,
+          {
+            state: flash > 0.1 ? 'awakening' : 'idle',
+            elapsed: lt,
+            awakened: this.showcaseAwaken,
+            comboStep: 0,
+            comboRoute: 'neutral',
+            attackElapsed: 0,
+            attackStartup: 0.34,
+            attackDuration: 0.72,
+            activeSkillId: '',
+            skillElapsed: 0,
+            skillStartup: 0.3,
+            bisentoSpinning: false,
+            bisentoQuakeStage2: false,
+          },
+          dt
+        );
+      } else {
+        const lerp = 1 - Math.exp(-12 * dt);
+        const bob = Math.sin(lt * 3.4) * 0.045;
+        const hover = id === 'gojo' && this.showcaseAwaken ? 0.28 + Math.sin(lt * 3.8) * 0.09 : 0;
+        rig.body.position.y = THREE.MathUtils.lerp(rig.body.position.y, hover - 0.06 + bob, lerp);
+        rig.body.rotation.x = THREE.MathUtils.lerp(rig.body.rotation.x, flash > 0.1 ? -0.14 : 0.05, lerp);
+        rig.body.rotation.y = THREE.MathUtils.lerp(rig.body.rotation.y, 0.24, lerp);
+        rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, -0.28, lerp);
+        rig.leftShin.rotation.x = THREE.MathUtils.lerp(rig.leftShin.rotation.x, 0.48, lerp);
+        rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, 0.24, lerp);
+        rig.rightShin.rotation.x = THREE.MathUtils.lerp(rig.rightShin.rotation.x, 0.38, lerp);
+        rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, flash > 0.1 ? -1.55 : -0.44 + bob, lerp);
+        rig.leftForearm.rotation.x = THREE.MathUtils.lerp(rig.leftForearm.rotation.x, flash > 0.1 ? -0.4 : -1.18, lerp);
+        rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, flash > 0.1 ? -1.55 : -0.32 - bob, lerp);
+        rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, flash > 0.1 ? -0.4 : -1.0, lerp);
+      }
+      rig.updateVisuals(dt, lt, this.showcaseAwaken);
+    };
+
+    animateSlot(this.showcaseP1Rig, this.showcaseP1Id, this.showcaseP1Flash, 0);
+    animateSlot(this.showcaseP2Rig, this.showcaseP2Id, this.showcaseP2Flash, 1.7);
+    this.p1PedestalRing.rotation.z += dt * 0.9;
+    this.p2PedestalRing.rotation.z -= dt * 0.9;
   }
 
   private bindTrainingUi() {
@@ -245,7 +406,7 @@ export class BattleGame {
         const f = msg.slot === 0 ? this.p1 : this.p2;
         this.triggerCinematic(f, msg.mode);
         if (msg.mode === 'awakening') sound.awaken();
-        else sound.ultimate();
+        else sound.ultimateStart(f.config.id);
       } else if (msg.type === 'event_toast') {
         this.showToast(msg.text, msg.color);
       } else if (msg.type === 'event_fx') {
@@ -253,23 +414,40 @@ export class BattleGame {
         if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, 0.4);
         else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
         else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
-        else if (msg.fx === 'quake') this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
-        else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
-        else if (msg.fx === 'rocks') this.vfx.spawnEarthquakeRocks(pos);
-        else if (msg.fx === 'tsunamis') this.vfx.spawnTwinTsunamis(pos, msg.scale ?? 32);
-        else if (msg.fx === 'pillars') this.vfx.spawnCataclysmPillars(pos);
-        else if (msg.fx === 'haki') this.vfx.spawnConquerorHaki(pos, msg.scale ?? 15);
+        else if (msg.fx === 'quake') {
+          this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
+          sound.quake();
+        } else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
+        else if (msg.fx === 'rocks') {
+          this.vfx.spawnEarthquakeRocks(pos);
+          sound.quake();
+        } else if (msg.fx === 'tsunamis') this.vfx.spawnTwinTsunamis(pos, msg.scale ?? 32);
+        else if (msg.fx === 'pillars') {
+          this.vfx.spawnCataclysmPillars(pos);
+          sound.ultimateImpact('whitebeard');
+        } else if (msg.fx === 'haki') this.vfx.spawnConquerorHaki(pos, msg.scale ?? 15);
         else if (msg.fx === 'stun') this.vfx.spawnStunHalo(pos, msg.scale ?? 1.2);
         else if (msg.fx === 'domain') this.vfx.spawnUnlimitedVoid(pos, msg.scale ?? 4.5);
-        else if (msg.fx === 'drills') this.vfx.spawnGroundDrills(pos, msg.color ?? 0x10b981, msg.scale ?? 7);
-        else if (msg.fx === 'gigadrill') this.vfx.spawnGigaDrill(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 1.5, msg.tz ?? 0));
-        else if (msg.fx === 'blackflash') this.vfx.spawnBlackFlashRays(pos);
-        else if (msg.fx === 'laser') this.vfx.spawnPurpleErasureTrail(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 0, msg.tz ?? 1), msg.scale ?? 55);
-        else if (msg.fx === 'purple') this.vfx.spawnHollowPurpleExplosion(pos);
+        else if (msg.fx === 'drills') {
+          this.vfx.spawnGroundDrills(pos, msg.color ?? 0x10b981, msg.scale ?? 7);
+          sound.drill();
+        } else if (msg.fx === 'gigadrill') {
+          this.vfx.spawnGigaDrill(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 1.5, msg.tz ?? 0));
+        } else if (msg.fx === 'blackflash') {
+          this.vfx.spawnBlackFlashRays(pos);
+          sound.blackFlash();
+        } else if (msg.fx === 'laser') this.vfx.spawnPurpleErasureTrail(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 0, msg.tz ?? 1), msg.scale ?? 55);
+        else if (msg.fx === 'purple') {
+          this.vfx.spawnHollowPurpleExplosion(pos);
+          sound.ultimateImpact('gojo');
+        } else if (msg.fx === 'wallsplat') {
+          this.vfx.spawnWallSplat(pos, msg.yaw ?? 0, msg.color ?? 0xf97316);
+          sound.wallSplat();
+        }
       } else if (msg.type === 'event_ko') {
         this.matchEnded = true;
         sound.ko();
-        this.onMatchEndCallback(msg.winner, msg.subtitle);
+        this.onMatchEndCallback(msg.winner, msg.subtitle, msg.winnerSlot ?? 0);
       }
     }
   }
@@ -295,6 +473,9 @@ export class BattleGame {
       attackElapsed: f.attackElapsed,
       attackStartup: f.attackStartup,
       attackDuration: f.attackDuration,
+      activeSkillId: f.activeSkillId,
+      skillElapsed: f.skillElapsed,
+      skillStartup: f.skillStartup,
       onGround: f.onGround,
       bisentoSpinning: f.isBisentoSpinning(),
       skillCooldowns: [
@@ -347,6 +528,7 @@ export class BattleGame {
     }
     const prevState = f.state;
     const prevComboStep = f.comboStep;
+    const prevSkillId = f.activeSkillId;
     f.velocity.set(s.vx, s.vy, s.vz);
     f.hp = s.hp;
     f.guard = s.guard;
@@ -365,9 +547,14 @@ export class BattleGame {
     f.comboRoute = s.comboRoute;
     f.attackStartup = s.attackStartup;
     f.attackDuration = s.attackDuration || 0.36;
-    // Avoid micro-stutter: only snap attackElapsed when entering a new attack/step or drift > 80ms
+    f.activeSkillId = s.activeSkillId || '';
+    f.skillStartup = s.skillStartup || 0.3;
+    // Avoid micro-stutter: only snap attackElapsed / skillElapsed when entering a new action or drift > 80ms
     if (prevState !== 'attack' || prevComboStep !== s.comboStep || Math.abs(f.attackElapsed - s.attackElapsed) > 0.08) {
       f.attackElapsed = s.attackElapsed;
+    }
+    if (prevState !== s.state || prevSkillId !== s.activeSkillId || Math.abs(f.skillElapsed - s.skillElapsed) > 0.08) {
+      f.skillElapsed = s.skillElapsed ?? 0;
     }
     f.skillCooldowns = [...s.skillCooldowns];
   }
@@ -549,7 +736,9 @@ export class BattleGame {
   }
 
   private triggerCinematic(fighter: Fighter, mode: 'awakening' | 'ultimate') {
-    this.cinematicTimer = mode === 'ultimate' ? 1.55 : 1.15;
+    this.cinematicDuration = mode === 'ultimate' ? 1.55 : 1.15;
+    this.cinematicTimer = this.cinematicDuration;
+    this.cinematicMode = mode;
     this.cinematicFocus = fighter;
 
     const banner = document.getElementById('cinematic-banner');
@@ -579,6 +768,7 @@ export class BattleGame {
   }
 
   public startMatch(config: MatchConfig) {
+    this.showcaseGroup.visible = false;
     this.clearFighters();
     this.vfx.clear();
 
@@ -624,6 +814,8 @@ export class BattleGame {
     this.p1LastBarCount = -1;
     this.p2LastBarCount = -1;
     this.cinematicTimer = 0;
+    this.camSmoothedAirY = 0;
+    this.camLookTarget.set(0, 2, 0);
 
     // Populate HUD labels & toggle Training / Ping overlays
     this.setupHudStatic(c1, c2);
@@ -641,6 +833,9 @@ export class BattleGame {
 
   public stopMatch() {
     this.running = false;
+    this.clearFighters();
+    this.vfx.clear();
+    this.showcaseGroup.visible = true;
     document.getElementById('cinematic-banner')?.classList.add('hidden');
     document.getElementById('training-panel')?.classList.add('hidden');
     document.getElementById('net-ping-pill')?.classList.add('hidden');
@@ -710,6 +905,7 @@ export class BattleGame {
     sound.ko();
     this.hitstopTimer = 0.25;
     this.shakeIntensity = 1.0;
+    const winnerSlot: 0 | 1 = winner === this.p1 ? 0 : 1;
     const label =
       this.matchMode === 'ai'
         ? winner === this.p1
@@ -719,10 +915,10 @@ export class BattleGame {
           ? `${winner.config.name} (P1 HOST) VENCE!`
           : `${winner.config.name} (P2) VENCE!`;
     if (this.matchMode === 'online_host' && this.net) {
-      this.net.send({ type: 'event_ko', winner: label, subtitle });
+      this.net.send({ type: 'event_ko', winner: label, subtitle, winnerSlot });
     }
     setTimeout(() => {
-      this.onMatchEndCallback(label, subtitle);
+      this.onMatchEndCallback(label, subtitle, winnerSlot);
     }, 900);
   }
 
@@ -848,27 +1044,88 @@ export class BattleGame {
     }
   }
 
+  /** Prevents camera from clipping behind outer temple pillars or underground (y >= 1.65, r <= ARENA_RADIUS - 1.4). */
+  private clampCameraToArena(pos: THREE.Vector3): number {
+    if (pos.y < 1.65) pos.y = 1.65;
+    const r = Math.hypot(pos.x, pos.z);
+    const maxCamR = ARENA_RADIUS - 1.4;
+    if (r > maxCamR && r > 0.001) {
+      const compression = Math.min(1, (r - maxCamR) / 10);
+      const scale = maxCamR / r;
+      pos.x *= scale;
+      pos.z *= scale;
+      // Gently elevate camera when pressed against arena wall so near fighter never blocks the screen!
+      pos.y += compression * 2.1;
+      return compression;
+    }
+    return 0;
+  }
+
   private updateCamera(dt: number) {
     if (!this.running || !this.p1 || !this.p2) {
-      // Orbit showcase camera on menu
-      const t = performance.now() * 0.00025;
-      this.camera.position.set(Math.cos(t) * 26, 13, Math.sin(t) * 26);
-      this.camera.lookAt(0, 2, 0);
+      // Heroic Storm 4 / Sparking! Zero Character Select 3D Face-Off Camera!
+      const t = performance.now() * 0.001;
+      const targetCam = new THREE.Vector3(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
+      if (Math.abs(this.camera.fov - 52) > 0.1) {
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 52, 1 - Math.exp(-8 * dt));
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.position.lerp(targetCam, 1 - Math.exp(-6 * dt));
+      this.camera.lookAt(0, 1.92, 3.5);
       return;
     }
 
-    // Cinematic Storm 4 Zoom Camera during Awakening / Ultimate!
+    // Dedicated Per-Fighter Choreographed Camera during Awakening & Ultimates!
     if (this.cinematicTimer > 0 && this.cinematicFocus) {
       const f = this.cinematicFocus;
+      const opp = f === this.p1 ? this.p2 : this.p1;
+      const progress = 1 - Math.max(0, Math.min(1, this.cinematicTimer / Math.max(0.1, this.cinematicDuration)));
       const forward = new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
       const side = new THREE.Vector3(forward.z, 0, -forward.x);
-      const desiredPos = f.position
-        .clone()
-        .add(new THREE.Vector3(0, 2.8, 0))
-        .addScaledVector(forward, 5.5)
-        .addScaledVector(side, 2.2);
-      this.camera.position.lerp(desiredPos, Math.min(1, dt * 10));
-      this.camera.lookAt(f.position.x, f.position.y + 1.9, f.position.z);
+
+      let desiredPos: THREE.Vector3;
+      let cineLook: THREE.Vector3;
+
+      if (this.cinematicMode === 'ultimate' && f.config.id === 'gojo') {
+        // GOJO UNLIMITED VOID: Low Six-Eyes close-up -> Wide upward sweep framing the Cosmic Black Hole!
+        const dist = THREE.MathUtils.lerp(4.2, 9.8, progress);
+        const sideAmt = THREE.MathUtils.lerp(1.4, -2.6, progress);
+        const height = THREE.MathUtils.lerp(2.3, 3.8, progress);
+        desiredPos = f.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
+        cineLook = f.position.clone().lerp(opp.position, progress * 0.35).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.3, 3.6, progress), 0));
+      } else if (this.cinematicMode === 'ultimate' && f.config.id === 'whitebeard') {
+        // BARBA BRANCA CATACLISMO: Ultra-low Titan hero shot -> High wide panorama framing the Twin Tsunamis!
+        const dist = THREE.MathUtils.lerp(5.2, 14.5, progress);
+        const sideAmt = THREE.MathUtils.lerp(2.4, 5.5, progress);
+        const height = THREE.MathUtils.lerp(1.75, 7.6, progress);
+        desiredPos = f.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
+        cineLook = f.position.clone().lerp(opp.position, progress * 0.55).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.7, 3.2, progress), 0));
+      } else if (this.cinematicMode === 'ultimate' && f.config.id === 'simon') {
+        // SIMON GIGA DRILL BREAK: Spiraling orbit around Kamina glasses -> Dramatic diagonal shot of towering Giga Drill!
+        const orbitAngle = progress * 1.35;
+        const dist = THREE.MathUtils.lerp(4.6, 13.8, progress);
+        const height = THREE.MathUtils.lerp(2.2, 5.8, progress);
+        desiredPos = f.position
+          .clone()
+          .add(new THREE.Vector3(0, height, 0))
+          .addScaledVector(forward, Math.cos(orbitAngle) * dist)
+          .addScaledVector(side, Math.sin(orbitAngle) * dist + 2.5);
+        cineLook = f.position.clone().lerp(opp.position, progress * 0.45).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.2, 5.2, progress), 0));
+      } else {
+        // AWAKENING: Heroic low-angle power-up orbit!
+        const orbit = progress * 0.65;
+        desiredPos = f.position
+          .clone()
+          .add(new THREE.Vector3(0, 2.2 + progress * 0.9, 0))
+          .addScaledVector(forward, Math.cos(orbit) * 5.4)
+          .addScaledVector(side, Math.sin(orbit) * 3.2 + 1.8);
+        cineLook = f.position.clone().add(new THREE.Vector3(0, 2.1, 0));
+      }
+
+      this.clampCameraToArena(desiredPos);
+      this.camera.position.lerp(desiredPos, 1 - Math.exp(-10 * dt));
+      this.camLookTarget.lerp(cineLook, 1 - Math.exp(-14 * dt));
+      this.camera.lookAt(this.camLookTarget);
       return;
     }
 
@@ -882,8 +1139,11 @@ export class BattleGame {
         .add(new THREE.Vector3(0, 2.2, 0))
         .addScaledVector(forward, 3.8)
         .addScaledVector(side, 3.2);
-      this.camera.position.lerp(desiredPos, Math.min(1, dt * 14));
-      this.camera.lookAt(f.position.x + forward.x * 1.5, f.position.y + 1.8, f.position.z + forward.z * 1.5);
+      this.clampCameraToArena(desiredPos);
+      this.camera.position.lerp(desiredPos, 1 - Math.exp(-14 * dt));
+      const finLook = new THREE.Vector3(f.position.x + forward.x * 1.5, f.position.y + 1.8, f.position.z + forward.z * 1.5);
+      this.camLookTarget.lerp(finLook, 1 - Math.exp(-18 * dt));
+      this.camera.lookAt(this.camLookTarget);
       return;
     }
 
@@ -892,26 +1152,33 @@ export class BattleGame {
     const oppFighter = this.matchMode === 'online_guest' ? this.p1 : this.p2;
     let desiredPos: THREE.Vector3;
     let lookTarget: THREE.Vector3;
+    let wallCompression = 0;
 
     if (this.lockedOn) {
       const meToOpp = oppFighter.position.clone().sub(myFighter.position);
-      const dist = Math.max(4, meToOpp.length());
+      const flatDist = Math.max(3.5, Math.hypot(meToOpp.x, meToOpp.z));
+      const verticalGap = Math.abs(myFighter.position.y - oppFighter.position.y);
       const dir = meToOpp.clone().setY(0).normalize();
       if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
 
+      // Smoothly track airborne elevation (faster ascent on launches, gentle descent on landings!)
+      const rawAvgY = (myFighter.position.y + oppFighter.position.y) * 0.5;
+      const airRate = rawAvgY > this.camSmoothedAirY ? 8.5 : 5.5;
+      this.camSmoothedAirY += (rawAvgY - this.camSmoothedAirY) * (1 - Math.exp(-airRate * dt));
+
       const right = new THREE.Vector3(-dir.z, 0, dir.x);
-      const camBack = 9.5 + Math.min(5.0, dist * 0.15);
-      const avgY = (myFighter.position.y + oppFighter.position.y) * 0.5;
+      // Pull back automatically when vertical gap is huge (e.g. sky-high launch) so airborne target stays in frame!
+      const camBack = 9.4 + Math.min(5.2, flatDist * 0.15) + Math.min(4.2, verticalGap * 0.36);
       desiredPos = myFighter.position
         .clone()
         .addScaledVector(dir, -camBack)
-        .addScaledVector(right, 2.4)
-        .add(new THREE.Vector3(0, 5.0 + avgY * 0.45, 0));
+        .addScaledVector(right, 2.35)
+        .add(new THREE.Vector3(0, 4.9 + this.camSmoothedAirY * 0.65, 0));
 
       lookTarget = myFighter.position
         .clone()
-        .lerp(oppFighter.position, 0.62)
-        .add(new THREE.Vector3(0, 1.9, 0));
+        .lerp(oppFighter.position, 0.62);
+      lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82;
     } else {
       const back = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
       desiredPos = myFighter.position
@@ -921,19 +1188,21 @@ export class BattleGame {
       lookTarget = myFighter.position.clone().add(new THREE.Vector3(0, 2, 0));
     }
 
-    this.camera.position.lerp(desiredPos, Math.min(1, dt * 8.5));
+    wallCompression = this.clampCameraToArena(desiredPos);
+    this.camera.position.lerp(desiredPos, 1 - Math.exp(-9.5 * dt));
+    this.clampCameraToArena(this.camera.position);
 
-    // Apply camera shake
+    // Apply camera shake (never allowing y below floor safe margin)
     if (this.shakeIntensity > 0.01) {
       this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity * 1.4;
-      this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity * 1.4;
+      this.camera.position.y = Math.max(1.55, this.camera.position.y + (Math.random() - 0.5) * this.shakeIntensity * 1.4);
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 3.5);
     }
 
-    // Dynamic Anime FOV Kick (58 -> 74 -> 58 smooth decay!)
-    const targetFov = 58 + this.fovKick;
+    // Dynamic Anime FOV Kick (58 -> 74 -> 58 smooth decay + subtle widen when pressed against arena wall!)
+    const targetFov = 58 + this.fovKick + wallCompression * 4.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-14 * dt));
       this.camera.updateProjectionMatrix();
     }
     this.fovKick = Math.max(0, this.fovKick - dt * 28);
@@ -946,7 +1215,9 @@ export class BattleGame {
       (localF && (localF.state === 'dash' || localF.state === 'ultimate'));
     document.getElementById('speedlines-overlay')?.classList.toggle('hidden', !showSpeedlines);
 
-    this.camera.lookAt(lookTarget);
+    // Smoothly damp camera lookTarget so instant teleports / air launches whip-pan cleanly without 1-frame snap!
+    this.camLookTarget.lerp(lookTarget, 1 - Math.exp(-15 * dt));
+    this.camera.lookAt(this.camLookTarget);
   }
 
   private updateMultiBarHp(
@@ -1280,6 +1551,7 @@ export class BattleGame {
       }
     }
 
+    this.updateShowcase(dt);
     this.vfx.update(dt);
     this.updateCamera(dt);
     this.postFx.composer.render();

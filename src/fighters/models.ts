@@ -7,6 +7,7 @@ import {
   mergeParts,
   SpringBone,
 } from '../techArt';
+import { createEnergyShaderMaterial } from '../vfxShaders';
 
 export interface FighterRig {
   root: THREE.Group;
@@ -484,18 +485,17 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
     rightForearm.add(bisento);
     weapon = bisento;
 
-    const qMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.78,
-      wireframe: true,
-      blending: THREE.AdditiveBlending,
-    });
-    const qL = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), qMat);
-    qL.position.set(0, -0.5, 0);
+    // Authentic Anime Gura-Gura Compression Bubble on fists (live Fresnel+FBM tremor aura instead of raw wireframe!)
+    const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
+    qMat.uniforms.uOpacity.value = 0.78;
+    const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
+    const qL = new THREE.Mesh(qGeo, qMat);
+    qL.position.set(0, -0.48, 0.02);
     qL.visible = false;
     leftForearm.add(qL);
-    const qR = qL.clone();
+    const qR = new THREE.Mesh(qGeo, qMat);
+    qR.position.set(0, -0.48, 0.02);
+    qR.visible = false;
     rightForearm.add(qR);
     quakeFists = [qL, qR];
 
@@ -685,6 +685,12 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
 
       if (spiralDrill) {
         spiralDrill.rotation.y += dt * (awakened ? 22 : 9);
+      }
+      if (quakeFists && quakeFists.length > 0) {
+        const qShader = (quakeFists[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+        if (qShader.uniforms?.uTime) {
+          qShader.uniforms.uTime.value = elapsed * 1.4;
+        }
       }
       if (awakened) {
         auraRing.rotation.z += dt * 3.5;

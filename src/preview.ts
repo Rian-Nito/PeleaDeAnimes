@@ -2,14 +2,53 @@ import * as THREE from 'three';
 import { FighterId } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { buildFighterRig, FighterRig } from './fighters/models';
+import { animateWhitebeardRig, FighterAnimContext } from './fighters/animations';
 import { buildArena } from './arena';
 import { VfxManager } from './vfx';
 import { createAnimeComposer } from './techArt';
 
-export type PreviewPose = 'idle' | 'attack' | 'block';
+export type PreviewPose =
+  | 'idle'
+  | 'attack'
+  | 'hit3'
+  | 'finisher'
+  | 'block'
+  | 'airshatter'
+  | 'seaquake'
+  | 'ultimate';
 export type PreviewVfx = 'quake' | 'purple' | 'tsunami' | 'haki' | 'blackflash' | 'gigadrill' | 'domain';
 
-function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose) {
+function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose, awakened = false) {
+  if (id === 'whitebeard') {
+    const ctx: FighterAnimContext = {
+      state:
+        pose === 'attack' || pose === 'hit3' || pose === 'finisher'
+          ? 'attack'
+          : pose === 'block'
+            ? 'block'
+            : pose === 'airshatter' || pose === 'seaquake'
+              ? 'skill'
+              : pose === 'ultimate'
+                ? 'ultimate'
+                : 'idle',
+      elapsed: 1.2,
+      awakened,
+      comboStep: pose === 'hit3' ? 3 : pose === 'finisher' ? 4 : 1,
+      comboRoute: pose === 'finisher' ? 'down' : 'neutral',
+      attackElapsed: pose === 'hit3' ? 0.52 : pose === 'finisher' ? 0.72 : 0.52,
+      attackStartup: pose === 'finisher' ? 0.5 : 0.34,
+      attackDuration: pose === 'finisher' ? 1.0 : 0.72,
+      activeSkillId: pose === 'airshatter' ? 'air_shatter' : pose === 'seaquake' ? 'seaquake' : 'gura_orb',
+      skillElapsed: pose === 'ultimate' ? 0.65 : 0.58,
+      skillStartup: 0.46,
+      bisentoSpinning: false,
+      bisentoQuakeStage2: false,
+    };
+    for (let i = 0; i < 45; i++) {
+      animateWhitebeardRig(rig, ctx, 0.04);
+    }
+    return;
+  }
   const {
     body,
     leftArm,
@@ -34,10 +73,9 @@ function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose) {
     rightArm.rotation.x = -0.32;
     rightForearm.rotation.x = -1.05;
   } else if (pose === 'attack') {
-    const isHeavy = id === 'whitebeard';
     body.position.y = -0.1;
-    body.rotation.set(0.32, isHeavy ? 0.95 : 0.72, 0);
-    rightArm.rotation.x = isHeavy ? -1.45 : -1.5;
+    body.rotation.set(0.32, 0.72, 0);
+    rightArm.rotation.x = -1.5;
     rightForearm.rotation.x = -0.22;
     leftArm.rotation.x = -0.9;
     leftForearm.rotation.x = -1.1;
@@ -97,7 +135,7 @@ export function runModelPreview(canvas: HTMLCanvasElement, modelId: FighterId, p
   const cfg = FIGHTER_CONFIGS[modelId] ?? FIGHTER_CONFIGS.gojo;
   const rig = buildFighterRig(cfg.id, cfg.scale);
   rig.setAwakened(awakened);
-  applyPreviewPose(rig, cfg.id, pose);
+  applyPreviewPose(rig, cfg.id, pose, awakened);
   rig.updateVisuals(0.016, 1.0, awakened);
   scene.add(rig.root);
 

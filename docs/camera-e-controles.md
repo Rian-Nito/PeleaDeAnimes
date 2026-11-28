@@ -19,6 +19,7 @@
 | `Esc` | Voltar ao Menu de Seleção |
 
 ## 2. Regras da Câmera Dinâmica (`src/game.ts`)
-- **Lock-On Over-the-Shoulder:** posiciona-se atrás e levemente deslocada à direita do P1 (`right * 2.4`), ajustando distância conforme a separação dos lutadores (`9.5` a `14.5` unidades) e acompanhando a altura média (`avgY * 0.45`) em lutas aéreas.
-- **Câmera Cinematográfica:** durante Awakening (`1.15s`) e Ultimate (`1.55s`), aproxima-se em ângulo heroico do lutador ativo em slow-motion (`dt * 0.25`) junto com as barras pretas e banner de cut-in.
-- **Limites da Arena:** plataforma circular de raio `ARENA_RADIUS = 32` (`src/arena.ts`).
+- **Lock-On Over-the-Shoulder Suavizado:** posiciona-se atrás e levemente deslocada à direita do jogador (`right * 2.35`), amortecendo suavemente a elevação aérea (`camSmoothedAirY`), afastando o zoom automaticamente quando há grande diferença de altura (`verticalGap`) e suavizando o `camLookTarget` para whip-pans limpos em teleportes.
+- **Anti-Clip de Parede e Pilares:** trava o raio horizontal da câmera dentro de `ARENA_RADIUS - 1.4` (`y >= 1.65`), elevando sutilmente a altura e abrindo levemente o FOV quando o jogador encosta na borda para nunca atravessar os pilares externos.
+- **Câmera Cinematográfica Dedicada por Lutador:** durante Awakening (`1.15s`) e Ultimate (`1.55s`), executa ângulos coreografados exclusivos em slow-motion (`dt * 0.25`): close-up nos Seis Olhos → abertura pro Buraco Negro (*Gojo*), contra-plongée de Titã → panorâmica dos Tsunamis Gêmeos (*Barba Branca*) e órbita espiral → enquadramento diagonal da Giga Drill (*Simon*).
+- **Limites da Arena & Wall Splat:** plataforma circular de raio `ARENA_RADIUS = 32` (`src/arena.ts`) com cortina sutil de contenção energética para leitura espacial de *Wall Splat*.

@@ -253,6 +253,68 @@ export class VfxManager {
     });
   }
 
+  /** Arena Boundary Wall Splat VFX: Tangent Energy Barrier Ripple + Shattered Fracture + Sparks! */
+  public spawnWallSplat(pos: THREE.Vector3, yaw: number, color = 0xf97316) {
+    this.emitFx({ fx: 'wallsplat', x: pos.x, y: pos.y, z: pos.z, yaw, color });
+    this.flashLight(pos, color, 18, 24, 0.45);
+
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.y = yaw;
+
+    const glassTex = getShatteredGlassTexture();
+    const crackMat = new THREE.MeshBasicMaterial({
+      map: glassTex,
+      color: 0xfed7aa,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const crackPlane = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), crackMat);
+
+    const ringOuterMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ringOuter = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.55, 28), ringOuterMat);
+
+    const ringInnerMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ringInner = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.85, 24), ringInnerMat);
+
+    group.add(crackPlane, ringOuter, ringInner);
+    this.scene.add(group);
+    this.spawnHitSparks(pos, color, 18);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.48,
+      update: (_dt, t) => {
+        const expand = 0.65 + Math.sin(t * Math.PI * 0.65) * 1.65;
+        ringOuter.scale.setScalar(expand * 1.45);
+        ringInner.scale.setScalar(expand * 1.15);
+        crackPlane.scale.setScalar(0.8 + t * 0.45);
+        const fade = Math.max(0, 1 - t);
+        crackMat.opacity = fade * 0.95;
+        ringOuterMat.opacity = fade * 0.9;
+        ringInnerMat.opacity = fade * 0.85;
+      },
+    });
+  }
+
   /** B1. Authentic One Piece Gura-Gura no Mi Shattered Air Glass (Radial Glass Crack Planes + Flash + Flying Shards!) */
   public spawnQuakeCrack(pos: THREE.Vector3, scale = 3.6) {
     this.emitFx({ fx: 'quake', x: pos.x, y: pos.y, z: pos.z, scale });

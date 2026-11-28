@@ -75,6 +75,20 @@ export function buildArena(scene: THREE.Scene) {
   glowBorder.position.y = 0.04;
   scene.add(glowBorder);
 
+  // Subtle translucent energy boundary curtain (gives visual context for Wall Splats without blocking view!)
+  const barrierGeo = new THREE.CylinderGeometry(ARENA_RADIUS - 0.15, ARENA_RADIUS - 0.15, 2.4, 64, 1, true);
+  const barrierMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.055,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const barrierWall = new THREE.Mesh(barrierGeo, barrierMat);
+  barrierWall.position.y = 1.2;
+  scene.add(barrierWall);
+
   // Stylized ruined temple pillars around the outer edge
   const toonGrad = getToonGradient();
   const pillarMat = new THREE.MeshToonMaterial({ color: 0x475569, gradientMap: toonGrad });

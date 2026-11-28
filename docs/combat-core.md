@@ -29,7 +29,7 @@ Todo lutador possui `frameData` própria em `src/fighters/configs.ts` (**Startup
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **Simon** | Rushdown | `0.09s / 0.18s` | `0.28s / 0.48s` | `34 / 58` | `10 / 22` | `3.6` | Mais rápido nas trocas de perto (~0.20s/hit) |
 | **Gojo** | Técnico | `0.14s / 0.24s` | `0.36s / 0.56s` | `38 / 65` | `12 / 26` | `3.8` | Equilibrado + setups espaciais (~0.27s/hit) |
-| **Barba Branca** | Heavy Brawler | **`0.34s / 0.50s`** | **`0.72s / 1.00s`** | **`74 / 125`** | **`28 / 48`** | **`5.0`** | **3x mais lento e pesado** (~0.60s/hit), *wind-up* visível + **Super Armor** contra M1 leves + hitstop/hitstun pesados |
+| **Barba Branca** | Heavy Brawler | **`0.34s / 0.50s`** | **`0.72s / 1.00s`** | **`74 / 125`** | **`28 / 48`** | **`5.0`** | **3x mais lento e pesado** (~0.60s/hit), *wind-up* visível + **Super Armor** apenas após 55% do startup (interrompível por M1 rápidos no início) + hitstop/hitstun pesados |
 
 - **Skills com Frame Data (`startup` + `recovery`):** toda skill em `src/fighters/configs.ts` tem tempo de carga visual antes de disparar (ex.: Barba Branca `0.28s–0.48s`, Gojo `0.10s–0.48s`, Simon `0.14s–0.36s`) e pode ser interrompida durante o startup por golpes pesados/skills.
 
@@ -50,9 +50,11 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
   - Dano na guarda: `12` (leve), `28` (pesado/skill), `55` (Ultimate). Chip damage: `10%–12%`.
   - Se `guard <= 0`: **GUARDA QUEBRADA** (`hitstun = 1.15s`).
 - **Parry Perfeito:**
-  - Bloquear dentro dos primeiros **0.28s** de um impacto (incluindo Skills e Ultimates!).
+  - Bloquear dentro dos primeiros **0.15s** (9 frames) de um impacto (incluindo Skills e Ultimates!).
+  - Tentar Parry consome `8` de guarda e entra em cooldown anti-spam de `0.65s` se errar (ainda permite bloqueio normal, mas sem Parry; acertar um Parry reseta o cooldown para permitir chain-parry).
   - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+20%` de barra Storm.
 - **Movimentação Terrestre (Naruto Storm 4 / Demon Slayer):** pulo único (`jumpsRemaining = 1`), sem voo livre e sem Z-Vanish. Perseguição aérea só ativa quando o oponente é lançado ao ar; no **3º hit aéreo**, o combo finaliza automaticamente esmagando o oponente de volta pro chão!
+- **Wall Splat (Colisão na Barreira da Arena):** ser arremessado em `hitstun` ou `knockdown` contra a borda (`r >= ARENA_RADIUS - 1.2`) com velocidade radial `>= 14.5` dispara **WALL SPLAT!** (`+28` de dano de impacto não-letal, efeito de fratura na barreira, ricochete curto para 1 extensão de combo e cooldown anti-infinito de `2.8s`).
 - **Zoom de Finisher, Impact Frame & FOV Kick:** o 4º golpe do combo M1, Parries e Ultimates ativam FOV Kick dinâmico (`58° → 72° → 58°`), speedlines sutis e micro slow-motion; golpes supremos e críticos (Kokusen, Vazio Roxo Ilimitado, Choque dos Tsunamis e Giga Drill Break) disparam **Impact Frame** (2–3 frames P&B invertido de alto contraste) e crateras temporárias no chão.
 
 ---

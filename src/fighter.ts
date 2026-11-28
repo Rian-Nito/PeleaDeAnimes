@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ActionState, FighterConfig } from './types';
 import { buildFighterRig, FighterRig } from './fighters/models';
+import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
@@ -57,6 +58,7 @@ export class Fighter {
 
   public dashCooldown = 0;
   public vanishCooldown = 0;
+  public wallSplatCooldown = 0;
   public invulnTimer = 0;
   public globalSkillLock = 0;
 
@@ -64,14 +66,19 @@ export class Fighter {
   public hitsTakenInCombo = 0;
   public comboRecoveryResetTimer = 0;
 
-  // Responsive hold-to-block + Parry timing
+  // Responsive hold-to-block + Anti-Spam Parry timing
   public wantBlock = false;
   public blockStartTime = -10;
+  public parryCooldown = 0;
   public isBlocking = false;
 
   public skillCooldowns = [0, 0, 0, 0];
   public awakened = false;
   public awakeningTimer = 0;
+
+  public activeSkillId = '';
+  public skillElapsed = 0;
+  public skillStartup = 0.3;
 
   private pendingSkillSlot = -1;
   private pendingSkillTimer = 0;
@@ -109,13 +116,17 @@ export class Fighter {
     this.groundBouncePending = false;
     this.dashCooldown = 0;
     this.vanishCooldown = 0;
+    this.wallSplatCooldown = 0;
     this.invulnTimer = 0;
     this.globalSkillLock = 0;
     this.hitsTakenInCombo = 0;
     this.comboRecoveryResetTimer = 0;
     this.isBlocking = false;
     this.wantBlock = false;
+    this.parryCooldown = 0;
     this.skillCooldowns = [0, 0, 0, 0];
+    this.activeSkillId = '';
+    this.skillElapsed = 0;
     this.pendingSkillSlot = -1;
     this.pendingSkillTimer = 0;
     this.pendingUltTimer = 0;
@@ -204,7 +215,14 @@ export class Fighter {
     if (active) {
       if (this.canAct() && this.guard > 6) {
         if (!this.isBlocking) {
-          this.blockStartTime = this.elapsed;
+          if (this.parryCooldown <= 0) {
+            this.blockStartTime = this.elapsed;
+            this.parryCooldown = 0.65;
+            this.guard = Math.max(0, this.guard - 8);
+          } else {
+            // On parry cooldown: standard block only (prevents F/RMB mash spam!)
+            this.blockStartTime = this.elapsed - 1.0;
+          }
         }
         this.isBlocking = true;
         this.state = 'block';
@@ -401,21 +419,27 @@ export class Fighter {
             : this.config.accentHex;
 
     const swingPos = this.position.clone().add(new THREE.Vector3(0, 1.6 * this.config.scale, 0)).addScaledVector(forward, 1.5);
-    const arcScale = (this.config.id === 'whitebeard' ? 1.35 : 1.0) * (isFinisher ? 3.5 : 2.1);
-    vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
-
-    if (isFinisher && this.comboRoute === 'up') {
-      sound.launch();
-    } else if (isFinisher && this.comboRoute === 'down') {
-      sound.downslam();
+    const isWbQuakePunch = this.config.id === 'whitebeard' && this.comboStep === 3;
+    if (isWbQuakePunch) {
+      // Hit 3 of Whitebeard's M1: Iconic Left-Handed Gura-Gura Air-Shatter Punch!
+      vfx.spawnQuakeCrack(swingPos, 3.1);
+      sound.quake();
     } else {
-      sound.punch(isFinisher || this.config.id === 'whitebeard');
+      const arcScale = (this.config.id === 'whitebeard' ? 1.35 : 1.0) * (isFinisher ? 3.5 : 2.1);
+      vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
+      // Tactile air whoosh (+ metallic Murakumogiri steel ring on Whitebeard Bisento swings!)
+      sound.swing(isFinisher || this.config.id === 'whitebeard', this.config.id === 'whitebeard');
     }
 
     const range = fd.meleeRange * (isFinisher ? 1.18 : 1.0);
     const dist = this.position.distanceTo(opponent.position);
     if (dist <= range) {
       this.attackConnected = true;
+      if (isFinisher && this.comboRoute === 'up') {
+        sound.launch();
+      } else if (isFinisher && this.comboRoute === 'down') {
+        sound.downslam();
+      }
 
       const dmg = Math.round(this.config.attackDamage * (isFinisher ? 1.7 : 1.0) * this.damageMult);
       const flatDir = new THREE.Vector3(
@@ -475,6 +499,7 @@ export class Fighter {
       if (this.config.id === 'gojo' && this.awakened && isFinisher && hitResult === 'hit') {
         const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
         vfx.spawnBlackFlashRays(hitPos);
+        sound.blackFlash();
         cb.onImpactFrame(0.075);
         cb.onFovKick(14);
         cb.onShake(0.95);
@@ -502,6 +527,9 @@ export class Fighter {
 
     // Real Skill Frame Data: Startup wind-up -> Active execution -> Recovery!
     this.state = 'skill';
+    this.activeSkillId = skill.id;
+    this.skillElapsed = 0;
+    this.skillStartup = skill.startup;
     this.pendingSkillSlot = slot;
     this.pendingSkillTimer = skill.startup;
     this.stateTimer = skill.startup + skill.recovery;
@@ -1012,11 +1040,14 @@ export class Fighter {
 
     this.faceTarget(opponent);
     this.state = 'ultimate';
+    this.activeSkillId = 'ultimate';
+    this.skillElapsed = 0;
+    this.skillStartup = 1.1;
     this.stateTimer = 1.85;
     this.invulnTimer = 2.0;
     this.velocity.set(0, 0, 0);
 
-    sound.ultimate();
+    sound.ultimateStart(this.config.id);
     cb.onCinematic(this, 'ultimate');
     cb.onShake(0.85);
 
@@ -1050,15 +1081,13 @@ export class Fighter {
     if (!target) return;
 
     const dmg = Math.round(this.config.ultimate.damage * (this.awakened ? 1.15 : 1.0));
+    sound.ultimateImpact(this.config.id);
     if (this.config.id === 'gojo') {
-      sound.energyBeam();
       vfx.spawnShockwave(target.position, 0xa855f7, 20, 1.0);
       vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 0xa855f7, 30);
     } else if (this.config.id === 'whitebeard') {
-      sound.quake();
       vfx.spawnCataclysmPillars(target.position);
     } else {
-      sound.quake();
       vfx.spawnShockwave(target.position, 0x10b981, 24, 1.1);
       vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x34d399, 34);
     }
@@ -1084,11 +1113,12 @@ export class Fighter {
     if (this.invulnTimer > 0 && !unblockable) return 'ignored';
     if (this.hp <= 0) return 'ignored';
 
-    // Check Perfect Parry (blocking within 0.28s of impact — super crisp & rewarding!)
+    // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
       const blockAge = this.elapsed - this.blockStartTime;
-      if (blockAge <= 0.28) {
+      if (blockAge <= 0.15) {
         sound.parry();
+        this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
         this.stormGauge = Math.min(100, this.stormGauge + 20);
         this.guard = Math.min(this.maxGuard, this.guard + 25);
         this.invulnTimer = 0.35;
@@ -1113,27 +1143,33 @@ export class Fighter {
       const chip = Math.round(rawDamage * (rawDamage >= 250 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
       this.velocity.addScaledVector(impulse, 0.22);
-      sound.block();
-      vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x38bdf8, 8);
-
       if (this.guard <= 0) {
         this.guard = 0;
         this.isBlocking = false;
         this.wantBlock = false;
         this.state = 'hitstun';
         this.stateTimer = 1.15;
+        sound.guardBreak();
+        cb.onFovKick(10);
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
         cb.onShake(0.55);
+      } else {
+        sound.block();
       }
+      vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x38bdf8, 8);
       cb.onHit(attacker, this, chip, false, true, false);
       return 'blocked';
     }
 
-    // Brawler Super Armor (e.g. Barba Branca): powers through light M1 pokes during heavy swing!
-    // Countered cleanly by Finishers (isHeavy), Skills (>= 70 dmg), Ultimates, Parry, or Whiff Punish.
+    // Brawler Super Armor (e.g. Barba Branca):
+    // - Vulnerable to fast M1 interrupts during the first 55% of light M1 startup (lets Simon/Gojo beat him on speed!)
+    // - Super Armor activates in the late swing (>= 55% startup), on Hit 4 Finishers, and during Skills.
+    const inLateAttackArmor =
+      this.state === 'attack' &&
+      (this.comboStep === 4 || this.attackElapsed >= this.attackStartup * 0.55);
     if (
       this.config.frameData.hasBrawlerArmor &&
-      (this.state === 'attack' || this.state === 'skill') &&
+      (inLateAttackArmor || this.state === 'skill') &&
       !isHeavy &&
       rawDamage < 70 &&
       !unblockable
@@ -1211,7 +1247,7 @@ export class Fighter {
       cb.onShake(0.12);
       cb.onHitstop(0.025);
     }
-    sound.punch(isHeavy);
+    sound.punch(isHeavy || isHeavyBrawlerHit);
     cb.onHit(attacker, this, finalDamage, isHeavy, false, false);
     return 'hit';
   }
@@ -1226,11 +1262,69 @@ export class Fighter {
     }
   }
 
+  /**
+   * Arena Boundary Collision & Storm 4 / Sparking! Zero WALL SPLAT:
+   * - High-velocity knockback into the arena rim triggers Wall Splat (+28 impact dmg, barrier shatter VFX,
+   *   wall-rebound stun for 1 follow-up extension, gated by a 2.8s anti-infinite cooldown).
+   * - Normal movement glides tangentially along the curved boundary without jitter.
+   */
+  private resolveArenaWallCollision(vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter) {
+    const dist = Math.hypot(this.position.x, this.position.z);
+    const maxR = ARENA_RADIUS - 1.2;
+    if (dist <= maxR || dist < 0.001) return;
+
+    const nx = this.position.x / dist;
+    const nz = this.position.z / dist;
+    const outwardSpeed = this.velocity.x * nx + this.velocity.z * nz;
+
+    this.position.x = nx * maxR;
+    this.position.z = nz * maxR;
+
+    const inHitReaction = this.state === 'hitstun' || this.state === 'knockdown';
+    if (inHitReaction && outwardSpeed >= 14.5 && this.wallSplatCooldown <= 0) {
+      this.wallSplatCooldown = 2.8;
+      const wallPos = new THREE.Vector3(
+        nx * (ARENA_RADIUS - 0.25),
+        Math.max(1.5, this.position.y + 1.5),
+        nz * (ARENA_RADIUS - 0.25)
+      );
+      const wallYaw = Math.atan2(-nx, -nz);
+      vfx.spawnWallSplat(wallPos, wallYaw, 0xf97316);
+      sound.wallSplat();
+
+      const splatDmg = this.hp > 1 ? Math.min(28, this.hp - 1) : 0;
+      if (splatDmg > 0) {
+        this.hp -= splatDmg;
+        if (opponent) {
+          cb.onHit(opponent, this, splatDmg, true, false, false);
+        }
+      }
+
+      // Rebound slightly inward in airborne crumple so attacker can Dash-chase 1 follow-up!
+      this.velocity.set(-nx * 6.8, 7.8, -nz * 6.8);
+      this.onGround = false;
+      this.state = 'hitstun';
+      this.stateTimer = 0.86;
+      this.airSuspendTimer = 0.36;
+
+      cb.onFovKick(10);
+      cb.onShake(0.72);
+      cb.onHitstop(0.08);
+      cb.onToast('WALL SPLAT!', '#f97316');
+    } else if (outwardSpeed > 0) {
+      // Strip outward radial velocity so fighter slides smoothly along the circular rim
+      this.velocity.x -= nx * outwardSpeed;
+      this.velocity.z -= nz * outwardSpeed;
+    }
+  }
+
   public update(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter) {
     this.elapsed += dt;
 
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.vanishCooldown > 0) this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
+    if (this.wallSplatCooldown > 0) this.wallSplatCooldown = Math.max(0, this.wallSplatCooldown - dt);
+    if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
@@ -1339,7 +1433,7 @@ export class Fighter {
       if (this.bisentoTickTimer <= 0) {
         this.bisentoTickTimer = 0.34;
         vfx.spawnSlashArc(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), this.elapsed * 8, 0xfbbf24, 4.8);
-        sound.punch(false);
+        sound.swing(true, true);
         if (opponent && this.position.distanceTo(opponent.position) <= 8.5) {
           const isFinalTick = this.bisentoSpinTimer <= 0.36;
           const tickDmg = Math.round(20 * this.damageMult);
@@ -1353,7 +1447,10 @@ export class Fighter {
       }
     }
 
-    // Real Frame Data: advance attack timer & trigger Active hitbox when Startup completes!
+    // Real Frame Data: advance attack/skill timers & trigger Active hitbox when Startup completes!
+    if (this.state === 'skill' || this.state === 'ultimate') {
+      this.skillElapsed += dt;
+    }
     if (this.state === 'attack') {
       this.attackElapsed += dt;
       if (!this.attackHitDone && this.attackElapsed >= this.attackStartup && opponent) {
@@ -1415,6 +1512,7 @@ export class Fighter {
       }
     }
 
+    this.resolveArenaWallCollision(vfx, cb, opponent);
     this.clampToArena();
 
     // Update 3D Guard Shield visual
@@ -1422,7 +1520,7 @@ export class Fighter {
     if (this.isBlocking) {
       const guardPct = this.guard / this.maxGuard;
       const mat = this.guardShield.material as THREE.MeshBasicMaterial;
-      const isParryWindow = this.elapsed - this.blockStartTime <= 0.28;
+      const isParryWindow = this.elapsed - this.blockStartTime <= 0.15;
       mat.color.setHex(isParryWindow ? 0xfacc15 : guardPct > 0.35 ? 0x38bdf8 : 0xef4444);
       mat.opacity = isParryWindow ? 0.48 : 0.26;
       this.guardShield.rotation.y += dt * 3;
@@ -1440,6 +1538,8 @@ export class Fighter {
     this.elapsed += dt;
     if (this.state === 'attack') {
       this.attackElapsed = Math.min(this.attackDuration, this.attackElapsed + dt);
+    } else if (this.state === 'skill' || this.state === 'ultimate') {
+      this.skillElapsed += dt;
     }
 
     // Dead-reckoning prediction between 30Hz snapshots + instant snap on long teleports (e.g. Gojo Teleport)
@@ -1479,6 +1579,29 @@ export class Fighter {
   }
 
   private animateRig(dt: number) {
+    if (this.config.id === 'whitebeard') {
+      animateWhitebeardRig(
+        this.rig,
+        {
+          state: this.state,
+          elapsed: this.elapsed,
+          awakened: this.awakened,
+          comboStep: this.comboStep,
+          comboRoute: this.comboRoute,
+          attackElapsed: this.attackElapsed,
+          attackStartup: this.attackStartup,
+          attackDuration: this.attackDuration,
+          activeSkillId: this.activeSkillId,
+          skillElapsed: this.skillElapsed,
+          skillStartup: this.skillStartup,
+          bisentoSpinning: this.bisentoSpinTimer > 0 || this.guestBisentoSpinning,
+          bisentoQuakeStage2: this.pendingBisentoQuakeTimer > 0,
+        },
+        dt
+      );
+      return;
+    }
+
     const t = this.elapsed;
     const lerp = Math.min(1, dt * 16);
     const {
@@ -1539,9 +1662,6 @@ export class Fighter {
         leftForearm.rotation.x = THREE.MathUtils.lerp(-0.9, -1.2, windProgress);
         leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.35, lerp);
         leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, lerp);
-        if (this.config.id === 'whitebeard' && this.rig.weapon) {
-          this.rig.weapon.rotation.x = THREE.MathUtils.lerp(0.95, 0.45, windProgress);
-        }
       } else if (isKick) {
         // High martial-arts roundhouse kick on 3rd hit!
         body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, -0.85, lerp * 1.5);
@@ -1570,9 +1690,6 @@ export class Fighter {
         leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, followLerp);
         rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.45, followLerp);
         rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.35, followLerp);
-        if (this.config.id === 'whitebeard' && this.rig.weapon) {
-          this.rig.weapon.rotation.x = THREE.MathUtils.lerp(this.rig.weapon.rotation.x, 1.42, followLerp);
-        }
       }
     } else if (this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening') {
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.14, lerp);
@@ -1619,9 +1736,6 @@ export class Fighter {
       leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.25, lerp);
       rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 - bob, lerp);
       rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.05, lerp);
-      if (this.config.id === 'whitebeard' && this.rig.weapon) {
-        this.rig.weapon.rotation.x = THREE.MathUtils.lerp(this.rig.weapon.rotation.x, 0.95, lerp);
-      }
     }
   }
 }
