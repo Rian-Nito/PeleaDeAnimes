@@ -124,31 +124,43 @@ export class VfxManager {
   }
 
   public spawnSlashArc(pos: THREE.Vector3, yaw: number, color: number, scale = 2.4) {
-    const geo = new THREE.RingGeometry(1.1, 1.85, 20, 1, -Math.PI * 0.45, Math.PI * 0.9);
-    const mat = new THREE.MeshBasicMaterial({
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.order = 'YXZ';
+    group.rotation.y = yaw;
+    group.rotation.x = Math.PI / 2 + (Math.random() - 0.5) * 0.45;
+    group.scale.setScalar(scale * 0.6);
+
+    const outerMat = new THREE.MeshBasicMaterial({
       color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.rotation.order = 'YXZ';
-    mesh.rotation.y = yaw;
-    mesh.rotation.x = Math.PI / 2 + (Math.random() - 0.5) * 0.5;
-    mesh.scale.setScalar(scale * 0.6);
-    this.scene.add(mesh);
+    const outer = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.95, 24, 1, -Math.PI * 0.48, Math.PI * 0.96), outerMat);
+    const core = new THREE.Mesh(new THREE.RingGeometry(1.38, 1.65, 24, 1, -Math.PI * 0.42, Math.PI * 0.84), coreMat);
+    group.add(outer, core);
+    this.scene.add(group);
 
     this.items.push({
-      mesh,
+      mesh: group,
       age: 0,
-      maxAge: 0.26,
+      maxAge: 0.28,
       update: (dt, t) => {
-        mesh.scale.setScalar(scale * (0.6 + t * 0.9));
-        mesh.rotation.z += dt * 7;
-        mat.opacity = 1 - t;
+        group.scale.setScalar(scale * (0.6 + t * 0.95));
+        group.rotation.z += dt * 7.5;
+        outerMat.opacity = (1 - t) * 0.92;
+        coreMat.opacity = (1 - t) * 0.95;
       },
     });
   }
@@ -837,20 +849,30 @@ export class VfxManager {
       mesh = g;
     } else {
       const g = new THREE.Group();
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 0.75, 16, 16),
-        new THREE.MeshBasicMaterial({ color: opts.color })
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(opts.radius * 0.48, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
       );
-      const halo = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 1.15, 16, 16),
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(opts.radius * 0.85, 16, 16),
         new THREE.MeshBasicMaterial({
           color: opts.color,
           transparent: true,
-          opacity: 0.4,
+          opacity: 0.85,
           blending: THREE.AdditiveBlending,
         })
       );
-      g.add(sphere, halo);
+      const halo = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(opts.radius * 1.2, 1),
+        new THREE.MeshBasicMaterial({
+          color: opts.color,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      g.add(core, sphere, halo);
       mesh = g;
     }
 

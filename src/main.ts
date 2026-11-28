@@ -8,7 +8,7 @@ import { sound } from './audio';
 let selectedP1: FighterId = 'gojo';
 let selectedP2: FighterId = 'whitebeard';
 let selectedDiff: Difficulty = 'normal';
-let uiMode: 'ai' | 'online' = 'ai';
+let uiMode: 'ai' | 'training' | 'online' = 'ai';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const menuOverlay = document.getElementById('menu-overlay')!;
@@ -87,9 +87,9 @@ net.onDisconnect = () => {
 };
 
 function updateFightButtonState() {
-  if (uiMode === 'ai') {
+  if (uiMode === 'ai' || uiMode === 'training') {
     fightBtn.disabled = false;
-    fightBtn.textContent = 'LUTA!';
+    fightBtn.textContent = uiMode === 'training' ? 'TREINAR!' : 'LUTA!';
     fightBtn.style.opacity = '1';
     return;
   }
@@ -154,15 +154,15 @@ function renderAllCards() {
 renderAllCards();
 updateFightButtonState();
 
-// Mode Tabs (VS IA vs ONLINE P2P)
+// Mode Tabs (VS IA vs TREINO vs ONLINE P2P)
 document.querySelectorAll<HTMLButtonElement>('.mode-tab').forEach((tab) => {
   tab.addEventListener('click', () => {
     sound.select();
-    uiMode = tab.dataset.mode as 'ai' | 'online';
+    uiMode = tab.dataset.mode as 'ai' | 'training' | 'online';
     document.querySelectorAll('.mode-tab').forEach((t) => t.classList.remove('active'));
     tab.classList.add('active');
     onlinePanel.classList.toggle('hidden', uiMode !== 'online');
-    if (uiMode === 'ai') {
+    if (uiMode !== 'online') {
       net.disconnect();
       roomCodeBox.classList.add('hidden');
     }
@@ -217,7 +217,7 @@ function launchMatch() {
     p1: selectedP1,
     p2: selectedP2,
     difficulty: selectedDiff,
-    mode: 'ai',
+    mode: uiMode === 'training' ? 'training' : 'ai',
   });
 }
 

@@ -33,6 +33,11 @@ export class BattleGame {
   private netSyncAccum = 0;
   private remoteMoveVec = new THREE.Vector3();
   private remoteBlocking = false;
+  private guestP1TargetPos = new THREE.Vector3(-8, 0, 8);
+  private guestP2TargetPos = new THREE.Vector3(8, 0, -8);
+  private guestP1TargetYaw = 0;
+  private guestP2TargetYaw = 0;
+  private guestProjMeshes: THREE.Mesh[] = [];
 
   private keys = new Set<string>();
   private lockedOn = true;
@@ -46,6 +51,8 @@ export class BattleGame {
 
   private cinematicTimer = 0;
   private cinematicFocus: Fighter | null = null;
+  private finisherZoomTimer = 0;
+  private finisherZoomFocus: Fighter | null = null;
 
   private comboCount = 0;
   private comboDamage = 0;
@@ -128,8 +135,9 @@ export class BattleGame {
     if (this.matchMode === 'online_guest') {
       if (msg.type === 'state_sync') {
         this.matchTime = msg.matchTime;
-        this.applySnapshot(this.p1, msg.p1);
-        this.applySnapshot(this.p2, msg.p2);
+        this.applySnapshot(this.p1, msg.p1, true);
+        this.applySnapshot(this.p2, msg.p2, false);
+        this.syncGuestProjectiles(msg.projectiles ?? []);
       } else if (msg.type === 'event_cinematic') {
         const f = msg.slot === 0 ? this.p1 : this.p2;
         this.triggerCinematic(f, msg.mode);
@@ -177,10 +185,38 @@ export class BattleGame {
     };
   }
 
-  private applySnapshot(f: Fighter, s: FighterSnapshot) {
-    f.position.lerp(new THREE.Vector3(s.x, s.y, s.z), 0.55);
+  private syncGuestProjectiles(list: { x: number; y: number; z: number; radius: number; color: number }[]) {
+    while (this.guestProjMeshes.length < list.length) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 14, 14),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+      );
+      this.scene.add(m);
+      this.guestProjMeshes.push(m);
+    }
+    for (let i = 0; i < this.guestProjMeshes.length; i++) {
+      const m = this.guestProjMeshes[i];
+      if (i < list.length) {
+        const p = list[i];
+        m.visible = true;
+        m.position.set(p.x, p.y, p.z);
+        m.scale.setScalar(Math.max(0.5, p.radius));
+        (m.material as THREE.MeshBasicMaterial).color.setHex(p.color);
+      } else {
+        m.visible = false;
+      }
+    }
+  }
+
+  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean) {
+    if (isP1) {
+      this.guestP1TargetPos.set(s.x, s.y, s.z);
+      this.guestP1TargetYaw = s.yaw;
+    } else {
+      this.guestP2TargetPos.set(s.x, s.y, s.z);
+      this.guestP2TargetYaw = s.yaw;
+    }
     f.velocity.set(s.vx, s.vy, s.vz);
-    f.yaw = s.yaw;
     f.hp = s.hp;
     f.guard = s.guard;
     f.stormGauge = s.stormGauge;
@@ -194,8 +230,6 @@ export class BattleGame {
     f.wantBlock = s.isBlocking;
     f.comboStep = s.comboStep;
     f.skillCooldowns = [...s.skillCooldowns];
-    f.rig.root.position.copy(f.position);
-    f.rig.root.rotation.y = f.yaw;
   }
 
   private bindEvents() {
@@ -307,7 +341,11 @@ export class BattleGame {
           });
         }
         if (defender.hp <= 0 && !this.matchEnded) {
-          this.finishMatch(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
+          if (this.matchMode === 'training') {
+            defender.hp = defender.maxHp;
+          } else {
+            this.finishMatch(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
+          }
         }
       },
       onCinematic: (fighter, mode) => {
@@ -315,6 +353,10 @@ export class BattleGame {
         if (this.matchMode === 'online_host' && this.net) {
           this.net.send({ type: 'event_cinematic', slot: fighter.slotIndex as 0 | 1, mode });
         }
+      },
+      onFinisherZoom: (attacker, _defender) => {
+        this.finisherZoomTimer = 0.42;
+        this.finisherZoomFocus = attacker;
       },
       onShake: (amount) => {
         this.shakeIntensity = Math.max(this.shakeIntensity, amount);
@@ -626,6 +668,21 @@ export class BattleGame {
       return;
     }
 
+    // Dramatic M1 Finisher Camera Zoom (Storm 4 / Demon Slayer punchy knockback angle!)
+    if (this.finisherZoomTimer > 0 && this.finisherZoomFocus) {
+      const f = this.finisherZoomFocus;
+      const forward = new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
+      const side = new THREE.Vector3(forward.z, 0, -forward.x);
+      const desiredPos = f.position
+        .clone()
+        .add(new THREE.Vector3(0, 2.2, 0))
+        .addScaledVector(forward, 3.8)
+        .addScaledVector(side, 3.2);
+      this.camera.position.lerp(desiredPos, Math.min(1, dt * 14));
+      this.camera.lookAt(f.position.x + forward.x * 1.5, f.position.y + 1.8, f.position.z + forward.z * 1.5);
+      return;
+    }
+
     // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera (adapts to P2 when Online Guest!)
     const myFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     const oppFighter = this.matchMode === 'online_guest' ? this.p1 : this.p2;
@@ -769,7 +826,7 @@ export class BattleGame {
     document.getElementById('p1-awaken-badge')?.classList.toggle('hidden', !this.p1.awakened);
     document.getElementById('p2-awaken-badge')?.classList.toggle('hidden', !this.p2.awakened);
 
-    setText('match-timer', String(Math.ceil(this.matchTime)));
+    setText('match-timer', this.matchMode === 'training' ? '∞' : String(Math.ceil(this.matchTime)));
 
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
@@ -826,8 +883,13 @@ export class BattleGame {
       if (this.cinematicTimer <= 0) {
         document.getElementById('cinematic-banner')?.classList.add('hidden');
       }
-      // Dramatic Storm 4 slow-motion during cut-in
       dt *= 0.25;
+    } else if (this.finisherZoomTimer > 0) {
+      this.finisherZoomTimer -= dt;
+      // Brief punchy slow-mo on M1 Finisher impact!
+      if (this.finisherZoomTimer > 0.24) {
+        dt *= 0.45;
+      }
     }
 
     if (this.hitstopTimer > 0) {
@@ -851,15 +913,28 @@ export class BattleGame {
             blocking: this.keys.has('KeyF'),
           });
         }
-        this.p1.rig.updateVisuals(dt, performance.now() * 0.001, this.p1.awakened);
-        this.p2.rig.updateVisuals(dt, performance.now() * 0.001, this.p2.awakened);
+        this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
+        this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
         this.updateHud(dt);
       } else {
-        this.matchTime = Math.max(0, this.matchTime - dt);
-        if (this.matchTime <= 0) {
-          const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
-          const loser = winner === this.p1 ? this.p2 : this.p1;
-          this.finishMatch(winner, loser, 'Tempo esgotado!');
+        if (this.matchMode !== 'training') {
+          this.matchTime = Math.max(0, this.matchTime - dt);
+          if (this.matchTime <= 0) {
+            const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
+            const loser = winner === this.p1 ? this.p2 : this.p1;
+            this.finishMatch(winner, loser, 'Tempo esgotado!');
+          }
+        } else {
+          // Training Mode: instant Storm gauge, 2x faster cooldowns & auto-heal dummy when idle!
+          if (!this.p1.awakened) this.p1.stormGauge = 100;
+          for (let i = 0; i < 4; i++) {
+            if (this.p1.skillCooldowns[i] > 0) {
+              this.p1.skillCooldowns[i] = Math.max(0, this.p1.skillCooldowns[i] - dt);
+            }
+          }
+          if (this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && this.p2.state === 'idle') {
+            this.p2.hp = Math.min(this.p2.maxHp, this.p2.hp + dt * 900);
+          }
         }
 
         const cb = this.callbacks();
@@ -886,6 +961,13 @@ export class BattleGame {
               matchTime: this.matchTime,
               p1: this.captureSnapshot(this.p1),
               p2: this.captureSnapshot(this.p2),
+              projectiles: this.vfx.projectiles.map((p) => ({
+                x: p.position.x,
+                y: p.position.y,
+                z: p.position.z,
+                radius: p.radius,
+                color: p.color,
+              })),
             });
           }
         }

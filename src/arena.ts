@@ -1,119 +1,138 @@
 import * as THREE from 'three';
+import { createAnimeSkyTexture, createArenaFloorTexture, getToonGradient } from './textures';
 
 export const ARENA_RADIUS = 32;
 
 export function buildArena(scene: THREE.Scene) {
-  // Atmospheric fog + deep anime twilight sky
-  scene.background = new THREE.Color(0x0b1022);
-  scene.fog = new THREE.FogExp2(0x0b1022, 0.0085);
+  // Painted anime dusk sky dome (replaces dark empty void!)
+  const skyTex = createAnimeSkyTexture();
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(185, 32, 20),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false })
+  );
+  scene.add(skyDome);
 
-  // Lighting
-  const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e1b4b, 0.95);
+  scene.fog = new THREE.FogExp2(0x283655, 0.0042);
+
+  // Bright, high-contrast anime fighting-game lighting
+  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3b2f4a, 1.05);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfff7ed, 1.85);
-  sun.position.set(24, 42, 18);
+  const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
+  sun.position.set(28, 44, 24);
   sun.castShadow = true;
   sun.shadow.mapSize.width = 2048;
   sun.shadow.mapSize.height = 2048;
   sun.shadow.camera.near = 5;
-  sun.shadow.camera.far = 110;
-  const d = 38;
+  sun.shadow.camera.far = 115;
+  const d = 40;
   sun.shadow.camera.left = -d;
   sun.shadow.camera.right = d;
   sun.shadow.camera.top = d;
   sun.shadow.camera.bottom = -d;
   scene.add(sun);
 
-  const rimLight = new THREE.DirectionalLight(0x6366f1, 0.9);
-  rimLight.position.set(-28, 18, -24);
+  const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.0);
+  rimLight.position.set(-30, 22, -26);
   scene.add(rimLight);
 
-  // Main circular battleground platform
-  const floorGeo = new THREE.CylinderGeometry(ARENA_RADIUS, ARENA_RADIUS + 2.5, 3, 48);
+  const warmAccent = new THREE.DirectionalLight(0xf97316, 0.75);
+  warmAccent.position.set(22, 10, -32);
+  scene.add(warmAccent);
+
+  // Textured cracked stone battleground platform
+  const floorTex = createArenaFloorTexture();
+  const floorGeo = new THREE.CylinderGeometry(ARENA_RADIUS, ARENA_RADIUS + 3.2, 3.2, 56);
   const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2438,
-    roughness: 0.78,
-    metalness: 0.18,
+    map: floorTex,
+    roughness: 0.82,
+    metalness: 0.12,
   });
   const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.y = -1.5;
+  floor.position.y = -1.6;
   floor.receiveShadow = true;
   scene.add(floor);
 
-  // Tactical battleground grid rings on floor
-  const ringRadii = [8, 18, ARENA_RADIUS - 0.4];
-  ringRadii.forEach((r, idx) => {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(r - 0.16, r + 0.16, 64),
-      new THREE.MeshBasicMaterial({
-        color: idx === 2 ? 0x38bdf8 : 0x334155,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: idx === 2 ? 0.8 : 0.45,
-      })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    scene.add(ring);
-  });
+  // Outer carved stone rim + glowing ring border
+  const rimRing = new THREE.Mesh(
+    new THREE.TorusGeometry(ARENA_RADIUS + 0.1, 0.35, 10, 64),
+    new THREE.MeshToonMaterial({ color: 0x64748b, gradientMap: getToonGradient() })
+  );
+  rimRing.rotation.x = Math.PI / 2;
+  rimRing.position.y = 0.08;
+  scene.add(rimRing);
 
-  // Cross lines on arena floor
-  const lineMat = new THREE.MeshBasicMaterial({
-    color: 0x334155,
-    transparent: true,
-    opacity: 0.35,
-  });
-  for (let i = 0; i < 4; i++) {
-    const line = new THREE.Mesh(new THREE.PlaneGeometry(ARENA_RADIUS * 1.95, 0.18), lineMat);
-    line.rotation.x = -Math.PI / 2;
-    line.rotation.z = (i * Math.PI) / 4;
-    line.position.y = 0.025;
-    scene.add(line);
-  }
+  const glowBorder = new THREE.Mesh(
+    new THREE.RingGeometry(ARENA_RADIUS - 0.5, ARENA_RADIUS - 0.15, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+    })
+  );
+  glowBorder.rotation.x = -Math.PI / 2;
+  glowBorder.position.y = 0.04;
+  scene.add(glowBorder);
 
-  // Stylized broken anime battleground pillars around the outer rim
-  const pillarMat = new THREE.MeshStandardMaterial({
-    color: 0x2a324d,
-    roughness: 0.8,
-    metalness: 0.2,
-  });
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  // Stylized ruined temple pillars around the outer edge
+  const toonGrad = getToonGradient();
+  const pillarMat = new THREE.MeshToonMaterial({ color: 0x475569, gradientMap: toonGrad });
+  const trimMat = new THREE.MeshToonMaterial({ color: 0xd97706, gradientMap: toonGrad });
 
-  for (let i = 0; i < 12; i++) {
-    const angle = (i / 12) * Math.PI * 2;
-    const dist = ARENA_RADIUS + 1.8;
-    const height = 5 + (i % 3) * 3.5;
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(2.1, height, 2.1), pillarMat);
+  for (let i = 0; i < 10; i++) {
+    const angle = (i / 10) * Math.PI * 2 + 0.15;
+    const dist = ARENA_RADIUS + 2.4;
+    const height = 5.5 + (i % 3) * 3.2;
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, height, 10), pillarMat);
     pillar.position.set(Math.cos(angle) * dist, height / 2 - 0.5, Math.sin(angle) * dist);
-    pillar.rotation.y = -angle;
     pillar.castShadow = true;
     pillar.receiveShadow = true;
     scene.add(pillar);
 
-    // Glowing rune band near top of pillar
-    const band = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.24, 2.22), glowMat);
-    band.position.set(pillar.position.x, height - 1.4, pillar.position.z);
-    band.rotation.y = -angle;
-    scene.add(band);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 2.4), trimMat);
+    cap.position.set(pillar.position.x, height - 0.45, pillar.position.z);
+    cap.rotation.y = -angle;
+    scene.add(cap);
   }
 
-  // Floating background monoliths & stars for Storm-arena epic atmosphere
-  const starGeo = new THREE.BufferGeometry();
-  const starCount = 450;
-  const starPos = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(Math.random() * 0.85 + 0.1);
-    const r = 95 + Math.random() * 40;
-    starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-    starPos[i * 3 + 1] = r * Math.cos(phi) + 10;
-    starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  // EPIC BACKGROUND COLOSSAL TOWER (nod to classic Battle Arena Toshinden / anime tournament arenas!)
+  const towerGroup = new THREE.Group();
+  const towerStone = new THREE.MeshToonMaterial({ color: 0x5c4742, gradientMap: toonGrad });
+  const towerDark = new THREE.MeshBasicMaterial({ color: 0x1a1218 });
+  const towerBody = new THREE.Mesh(new THREE.CylinderGeometry(9, 15, 68, 20), towerStone);
+  towerBody.position.y = 26;
+  towerGroup.add(towerBody);
+
+  // Rows of arched tower windows
+  for (let row = 0; row < 5; row++) {
+    const y = 10 + row * 10;
+    const r = 13.8 - row * 0.9;
+    for (let w = 0; w < 10; w++) {
+      const a = (w / 10) * Math.PI * 2;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.6, 0.6), towerDark);
+      win.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+      win.lookAt(0, y, 0);
+      towerGroup.add(win);
+    }
   }
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const stars = new THREE.Points(
-    starGeo,
-    new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.7, transparent: true, opacity: 0.85 })
-  );
-  scene.add(stars);
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(10.5, 16, 16), trimMat);
+  spire.position.y = 68;
+  towerGroup.add(spire);
+  towerGroup.position.set(-24, -10, -76);
+  scene.add(towerGroup);
+
+  // Distant floating rocky islands / cliff silhouettes
+  const rockMat = new THREE.MeshToonMaterial({ color: 0x3b4259, gradientMap: toonGrad });
+  const islandPositions = [
+    [54, 4, -68, 12],
+    [-68, 8, -42, 10],
+    [62, -2, 34, 11],
+  ];
+  for (const [x, y, z, r] of islandPositions) {
+    const isl = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), rockMat);
+    isl.scale.set(1.3, 0.55, 1.1);
+    isl.position.set(x, y, z);
+    scene.add(isl);
+  }
 }

@@ -75,7 +75,7 @@ export type ActionState =
   | 'awakening'
   | 'ultimate';
 
-export type MatchMode = 'ai' | 'online_host' | 'online_guest';
+export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
 export interface MatchConfig {
   p1: FighterId;

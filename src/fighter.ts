@@ -10,6 +10,7 @@ export type ComboRoute = 'neutral' | 'up' | 'down';
 export interface CombatCallbacks {
   onHit: (attacker: Fighter, defender: Fighter, damage: number, isHeavy: boolean, blocked: boolean, parried: boolean) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate') => void;
+  onFinisherZoom: (attacker: Fighter, defender: Fighter) => void;
   onShake: (amount: number) => void;
   onHitstop: (duration: number) => void;
   onToast: (text: string, color?: string) => void;
@@ -36,10 +37,11 @@ export class Fighter {
   public state: ActionState = 'idle';
   public stateTimer = 0;
   public onGround = true;
-  public jumpsRemaining = 2;
+  public jumpsRemaining = 1;
 
-  // Sparking Zero / Storm 4 Combo, Frame Data & Cancel System
+  // Storm 4 / Demon Slayer Combo, Air Combo, Frame Data & Cancel System
   public comboStep = 0;
+  public airComboHits = 0;
   public comboRoute: ComboRoute = 'neutral';
   public comboResetTimer = 0;
   public attackHitDone = false;
@@ -168,33 +170,43 @@ export class Fighter {
 
   public move(moveDir: THREE.Vector3, dt: number, opponent: Fighter, lockedOn: boolean) {
     if (!this.canAct() || this.isBlocking) return;
+    // Grounded movement (Storm 4 / Demon Slayer): committed jump arc with minimal air drift!
+    if (!this.onGround) {
+      if (moveDir.lengthSq() > 0.001) {
+        moveDir.normalize();
+        const airSpeed = this.config.moveSpeed * 0.25;
+        this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, moveDir.x * airSpeed, Math.min(1, dt * 2.2));
+        this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, moveDir.z * airSpeed, Math.min(1, dt * 2.2));
+      }
+      if (lockedOn) this.faceTarget(opponent);
+      return;
+    }
+
     const speed = this.config.moveSpeed * this.speedMult;
     if (moveDir.lengthSq() > 0.001) {
       moveDir.normalize();
-      const accel = this.onGround ? 18 : 11;
-      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, moveDir.x * speed, Math.min(1, dt * accel));
-      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, moveDir.z * speed, Math.min(1, dt * accel));
+      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, moveDir.x * speed, Math.min(1, dt * 18));
+      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, moveDir.z * speed, Math.min(1, dt * 18));
       if (!lockedOn) {
         this.yaw = Math.atan2(moveDir.x, moveDir.z);
       } else {
         this.faceTarget(opponent);
       }
-      if (this.onGround) this.state = 'move';
+      this.state = 'move';
     } else {
-      const decel = this.onGround ? 16 : 5;
-      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, 0, Math.min(1, dt * decel));
-      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, 0, Math.min(1, dt * decel));
+      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, 0, Math.min(1, dt * 16));
+      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, 0, Math.min(1, dt * 16));
       if (lockedOn) this.faceTarget(opponent);
-      if (this.onGround && this.state === 'move') this.state = 'idle';
+      if (this.state === 'move') this.state = 'idle';
     }
   }
 
   public jump() {
     if ((!this.canAct() && !this.canComboCancel()) || this.isBlocking) return;
-    if (this.jumpsRemaining > 0) {
-      this.velocity.y = this.jumpsRemaining === 2 ? 16.0 : 14.0;
+    if (this.onGround && this.jumpsRemaining > 0) {
+      this.velocity.y = 16.2;
       this.onGround = false;
-      this.jumpsRemaining--;
+      this.jumpsRemaining = 0;
       this.state = 'jump';
       this.stateTimer = 0;
       sound.dash();
@@ -202,39 +214,12 @@ export class Fighter {
   }
 
   /**
-   * Sparking Zero / Storm 4 Dash, Sidestep, Air Chase, Dash-Cancel & Z-Vanish!
+   * Naruto Storm 4 / Demon Slayer Grounded Dash, Sidestep, Dash-Cancel & Launch Air Chase!
+   * (No free flight and no DBZ Z-Vanish teleport.)
    */
-  public dash(dir: THREE.Vector3, opponent: Fighter, vfx: VfxManager, cb?: CombatCallbacks, lateralInput = 0) {
+  public dash(dir: THREE.Vector3, opponent: Fighter, vfx: VfxManager, _cb?: CombatCallbacks, lateralInput = 0) {
     if (this.state === 'ultimate' || this.state === 'awakening') return;
 
-    // 1. Z-VANISH (Substituição / Teleporte de Esquiva) while in hitstun or knockdown!
-    if ((this.state === 'hitstun' || this.state === 'knockdown') && this.vanishCooldown <= 0 && this.stormGauge >= 18) {
-      this.stormGauge -= 18;
-      this.vanishCooldown = 2.2;
-      this.invulnTimer = 0.48;
-      this.hitsTakenInCombo = 0;
-      this.state = 'dash';
-      this.stateTimer = 0.16;
-      this.isBlocking = false;
-      this.airSuspendTimer = 0.25;
-
-      vfx.spawnAfterimage(this.position, this.yaw, 0xffffff);
-      const behind = new THREE.Vector3(Math.sin(opponent.yaw), 0, Math.cos(opponent.yaw)).multiplyScalar(-2.8);
-      this.position.copy(opponent.position).add(behind);
-      this.position.y = Math.max(0, opponent.position.y);
-      this.velocity.set(0, 0, 0);
-      this.clampToArena();
-      this.faceTarget(opponent);
-
-      vfx.spawnShockwave(this.position, 0xffffff, 5.2, 0.3);
-      vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x38bdf8, 12);
-      sound.vanish();
-      cb?.onHitstop(0.05);
-      cb?.onToast('VANISH!', '#38bdf8');
-      return;
-    }
-
-    // 2. Allow Dash Cancel out of attack/skill (costs 10% Storm gauge like Sparking Zero Ki!) or normal dash
     const isCancel = this.canComboCancel();
     if (!this.canAct() && !isCancel) return;
     if (isCancel && this.stormGauge < 10) return;
@@ -253,7 +238,7 @@ export class Fighter {
     const toOpp = opponent.position.clone().sub(this.position);
     const distToOpp = toOpp.length();
 
-    // If holding left/right without forward -> crisp lateral Sidestep Dodge!
+    // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
     if (Math.abs(lateralInput) > 0.5 && dir.lengthSq() > 0.01 && !isCancel) {
       const sideDir = dir.clone().normalize();
       this.velocity.x = sideDir.x * 30 * this.speedMult;
@@ -264,28 +249,28 @@ export class Fighter {
       return;
     }
 
-    // Dragon Dash / Air Chase homing toward opponent
-    if (isCancel || dir.lengthSq() < 0.01 || (opponent.position.y > 1.8 && distToOpp < 24)) {
-      const chaseDir = toOpp.clone().normalize();
+    // Air Chase ONLY when opponent was launched into the air! Otherwise grounded Chakra Dash.
+    const opponentLaunched = opponent.position.y > 2.2 && (opponent.state === 'hitstun' || opponent.state === 'knockdown');
+    if (isCancel || dir.lengthSq() < 0.01 || (opponentLaunched && distToOpp < 24)) {
+      const flatChase = toOpp.clone().setY(0).normalize();
       const chaseSpeed = (isCancel ? 38 : 34) * this.speedMult;
-      this.velocity.x = chaseDir.x * chaseSpeed;
-      this.velocity.z = chaseDir.z * chaseSpeed;
-      if (opponent.position.y > this.position.y + 1.0) {
-        this.velocity.y = Math.min(22, (opponent.position.y - this.position.y) * 4.2 + 6);
+      this.velocity.x = flatChase.x * chaseSpeed;
+      this.velocity.z = flatChase.z * chaseSpeed;
+      if (opponentLaunched && opponent.position.y > this.position.y + 1.0) {
+        this.velocity.y = Math.min(20, (opponent.position.y - this.position.y) * 4.0 + 5);
         this.onGround = false;
         this.airSuspendTimer = 0.35;
       }
       this.faceTarget(opponent);
       if (isCancel) {
-        this.comboStep = 0; // Reset combo counter so you can extend!
+        this.comboStep = 0;
         this.comboResetTimer = 1.2;
       }
     } else {
-      const dashDir = dir.clone().normalize();
+      const dashDir = dir.clone().setY(0).normalize();
       this.yaw = Math.atan2(dashDir.x, dashDir.z);
       this.velocity.x = dashDir.x * 33 * this.speedMult;
       this.velocity.z = dashDir.z * 33 * this.speedMult;
-      if (!this.onGround) this.velocity.y = Math.max(this.velocity.y, 2);
     }
 
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
@@ -332,19 +317,7 @@ export class Fighter {
     this.attackHitDone = false;
     this.attackConnected = false;
 
-    // Air combo suspension (Sparking Zero mid-air combat!)
-    if (!this.onGround) {
-      this.airSuspendTimer = this.attackDuration + 0.2;
-      this.velocity.y = Math.max(this.velocity.y, 1.2);
-    }
-
-    // Visual wind-up telegraph spark for Heavy Brawler (Barba Branca) so you FEEL the weight!
-    if (fd.hasBrawlerArmor) {
-      const chargePos = this.position.clone().add(new THREE.Vector3(0, 2.2, 0));
-      vfx.spawnHitSparks(chargePos, isFinisher ? 0xf59e0b : 0xbae6fd, isFinisher ? 12 : 6);
-    }
-
-    // Heavy Brawler braces firmly during wind-up; lighter fighters step slightly
+    // Do NOT freeze/float in mid-air on whiff — air suspension only triggers when an air hit CONNECTS!
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const step = fd.hasBrawlerArmor ? 1.5 : 4;
     this.velocity.x = forward.x * step;
@@ -403,23 +376,51 @@ export class Fighter {
       ).normalize();
 
       let impulse: THREE.Vector3;
-      if (isFinisher && this.comboRoute === 'up') {
+      // Storm 4 / Demon Slayer Air Combo: after 2 air hits, the 3rd air hit automatically slams enemy to the ground!
+      const isAirGroundFinisher = !this.onGround && this.airComboHits >= 2;
+      if (!this.onGround) {
+        this.airComboHits++;
+      }
+
+      if (isAirGroundFinisher) {
+        impulse = new THREE.Vector3(flatDir.x * 8, -32, flatDir.z * 8);
+        opponent.groundBouncePending = true;
+        this.airSuspendTimer = 0;
+        this.airComboHits = 0;
+        vfx.spawnShockwave(opponent.position, this.config.secondaryHex, 8.5, 0.45);
+        sound.downslam();
+        cb.onFinisherZoom(this, opponent);
+      } else if (isFinisher && this.comboRoute === 'up') {
         impulse = new THREE.Vector3(flatDir.x * 5, 22, flatDir.z * 5);
         opponent.airSuspendTimer = 0.15;
       } else if (isFinisher && this.comboRoute === 'down') {
         impulse = new THREE.Vector3(flatDir.x * 7, -26, flatDir.z * 7);
         opponent.groundBouncePending = true;
         vfx.spawnShockwave(opponent.position, 0xf59e0b, 8.5, 0.45);
+        cb.onFinisherZoom(this, opponent);
       } else if (isFinisher) {
-        impulse = new THREE.Vector3(flatDir.x * 27, 6.5, flatDir.z * 27);
+        // Dramatic M1 Finisher with Storm 4 / Demon Slayer Camera Zoom + Signature Blast!
+        impulse = new THREE.Vector3(flatDir.x * 32, 7.5, flatDir.z * 32);
+        const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
+        if (this.config.id === 'whitebeard') {
+          vfx.spawnQuakeCrack(hitPos, 5.2);
+        } else {
+          vfx.spawnShockwave(hitPos, this.config.secondaryHex, 9.5, 0.45);
+        }
+        vfx.spawnHitSparks(hitPos, this.config.accentHex, 22);
+        cb.onFinisherZoom(this, opponent);
       } else {
-        impulse = new THREE.Vector3(flatDir.x * 4.8, !opponent.onGround ? 3.5 : 0.8, flatDir.z * 4.8);
+        impulse = new THREE.Vector3(flatDir.x * 4.8, !opponent.onGround ? 2.5 : 0.6, flatDir.z * 4.8);
+        if (!this.onGround) {
+          this.airSuspendTimer = 0.26;
+          this.velocity.y = Math.max(this.velocity.y, 0.8);
+        }
         if (!opponent.onGround) {
-          opponent.airSuspendTimer = 0.48;
+          opponent.airSuspendTimer = 0.32;
         }
       }
 
-      opponent.receiveHit(this, dmg, impulse, isFinisher, vfx, cb);
+      opponent.receiveHit(this, dmg, impulse, isFinisher || isAirGroundFinisher, vfx, cb);
 
       // Gojo Awakening Finisher: KOKUSEN (Black Flash!)
       if (this.config.id === 'gojo' && this.awakened && isFinisher && !opponent.isBlocking) {
@@ -504,16 +505,23 @@ export class Fighter {
           vfx.spawnShockwave(opponent.position, 0x38bdf8, 5.2, 0.3);
           vfx.spawnHitSparks(opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x38bdf8, 12);
           if (dist <= skill.range && opponent.invulnTimer <= 0) {
-            const pullVel = targetPos.clone().sub(opponent.position);
-            pullVel.y = Math.max(0, pullVel.y);
-            if (opponent.isBlocking) {
-              opponent.velocity.copy(pullVel.multiplyScalar(1.6));
-              sound.block();
-            } else {
-              opponent.velocity.copy(pullVel.multiplyScalar(4.4));
-              opponent.state = 'hitstun';
-              opponent.stateTimer = 0.34;
-              cb.onToast('AZUL: ATRAÇÃO!', '#38bdf8');
+            const pullVec = targetPos.clone().sub(opponent.position).setY(0);
+            const pullDist = pullVec.length();
+            if (pullDist > 0.2) {
+              pullVec.normalize();
+              const pullSpeed = Math.min(24, pullDist * 2.4);
+              if (opponent.isBlocking) {
+                opponent.velocity.x = pullVec.x * (pullSpeed * 0.4);
+                opponent.velocity.z = pullVec.z * (pullSpeed * 0.4);
+                sound.block();
+              } else {
+                opponent.velocity.x = pullVec.x * pullSpeed;
+                opponent.velocity.z = pullVec.z * pullSpeed;
+                opponent.velocity.y = 0;
+                opponent.state = 'hitstun';
+                opponent.stateTimer = 0.34;
+                cb.onToast('AZUL: ATRAÇÃO!', '#38bdf8');
+              }
             }
           }
         }
@@ -1112,9 +1120,10 @@ export class Fighter {
       }
     }
 
-    // Hold-to-block auto-engage as soon as fighter can act!
+    // Hold-to-block auto-engage only when NOT in hitstun/knockdown (prevents blocking mid-combo!)
     if (this.wantBlock && !this.isBlocking && this.canAct() && this.guard > 6) {
-      this.blockStartTime = this.elapsed;
+      // Holding block out of hitstun raises standard guard (no free auto-parry!)
+      this.blockStartTime = this.elapsed - 1.0;
       this.isBlocking = true;
       this.state = 'block';
     } else if (!this.wantBlock && this.isBlocking) {
@@ -1239,9 +1248,14 @@ export class Fighter {
       }
     }
 
-    // Physics integration with Sparking Zero air-combo gravity softening!
+    // Guarantee gravity ALWAYS applies whenever above ground (fixes walking on invisible sky floor!)
+    if (this.position.y > 0.01) {
+      this.onGround = false;
+    }
+
+    // Physics integration: natural gravity, only briefly softened during connected air combos
     if (!this.onGround) {
-      const gravMult = this.airSuspendTimer > 0 ? 0.12 : 1.0;
+      const gravMult = this.airSuspendTimer > 0 ? 0.35 : 1.0;
       this.velocity.y += GRAVITY * gravMult * dt;
     }
     this.position.addScaledVector(this.velocity, dt);
@@ -1266,7 +1280,8 @@ export class Fighter {
         this.velocity.y = 0;
         if (!this.onGround) {
           this.onGround = true;
-          this.jumpsRemaining = 2;
+          this.jumpsRemaining = 1;
+          this.airComboHits = 0;
           if (this.state === 'jump') this.state = 'idle';
         }
       }
@@ -1292,70 +1307,160 @@ export class Fighter {
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 
+  /** Smooth 60fps animation & guard shield sync for Online Guest rendering (fixes T-pose!). */
+  public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
+    this.elapsed += dt;
+    this.position.lerp(targetPos, Math.min(1, dt * 18));
+    // Shortest-angle yaw lerp
+    let diff = targetYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.yaw += diff * Math.min(1, dt * 18);
+
+    this.guardShield.visible = this.isBlocking;
+    if (this.isBlocking) {
+      const mat = this.guardShield.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(this.guard / this.maxGuard > 0.35 ? 0x38bdf8 : 0xef4444);
+      mat.opacity = 0.28;
+      this.guardShield.rotation.y += dt * 3;
+    }
+
+    this.rig.root.position.copy(this.position);
+    this.rig.root.rotation.y = this.yaw;
+    this.animateRig(dt);
+    this.rig.updateVisuals(dt, this.elapsed, this.awakened);
+  }
+
   private animateRig(dt: number) {
     const t = this.elapsed;
-    const lerp = Math.min(1, dt * 18);
-    const { body, leftArm, rightArm, leftLeg, rightLeg } = this.rig;
+    const lerp = Math.min(1, dt * 16);
+    const {
+      body,
+      leftArm,
+      leftForearm,
+      rightArm,
+      rightForearm,
+      leftLeg,
+      leftShin,
+      rightLeg,
+      rightShin,
+    } = this.rig;
 
     const targetBodyY = this.config.id === 'gojo' && this.awakened ? 0.35 + Math.sin(t * 4) * 0.12 : 0;
 
     if (this.state === 'move') {
-      const swing = Math.sin(t * 15) * 0.78;
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY + Math.abs(Math.sin(t * 15)) * 0.1, lerp);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.18, lerp);
+      const swing = Math.sin(t * 14) * 0.85;
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.06 + Math.abs(Math.sin(t * 14)) * 0.12, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.24, lerp);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0, lerp);
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.7;
-      rightArm.rotation.x = swing * 0.7;
+      // Natural running knee bend!
+      leftShin.rotation.x = Math.max(0.15, -swing * 0.9 + 0.35);
+      rightShin.rotation.x = Math.max(0.15, swing * 0.9 + 0.35);
+      leftArm.rotation.x = -swing * 0.75;
+      rightArm.rotation.x = swing * 0.75;
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.15, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.15, lerp);
     } else if (this.state === 'dash') {
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.42, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.85, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.85, lerp);
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.12, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.48, lerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.95, lerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.95, lerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.35, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.35, lerp);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.45, lerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.85, lerp);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.55, lerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.6, lerp);
     } else if (this.state === 'attack') {
       const dir = this.comboStep % 2 === 0 ? -1 : 1;
       const inStartup = this.attackElapsed < this.attackStartup;
       const isHeavyBrawler = !!this.config.frameData.hasBrawlerArmor;
+      const isKick = this.comboStep === 3 && !isHeavyBrawler;
+
       if (inStartup) {
-        // Progressive wind-up from 0 -> 1 over Startup frames so slow heavy attacks look genuinely heavy!
         const windProgress = Math.min(1, this.attackElapsed / Math.max(0.05, this.attackStartup));
-        const windupAmt = isHeavyBrawler ? 1.45 : 0.75;
+        const windupAmt = isHeavyBrawler ? 1.45 : 0.78;
         body.rotation.y = -dir * windupAmt * windProgress;
-        body.rotation.x = -0.28 * windProgress;
-        rightArm.rotation.x = THREE.MathUtils.lerp(-0.25, isHeavyBrawler ? -2.95 : -2.4, windProgress);
-        leftArm.rotation.x = THREE.MathUtils.lerp(-0.25, -0.5, windProgress);
+        body.rotation.x = -0.26 * windProgress;
+        rightArm.rotation.x = THREE.MathUtils.lerp(-0.35, isHeavyBrawler ? -2.85 : -2.2, windProgress);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(-0.9, -0.45, windProgress);
+        leftArm.rotation.x = THREE.MathUtils.lerp(-0.35, -0.6, windProgress);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(-0.9, -1.2, windProgress);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.35, lerp);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, lerp);
+      } else if (isKick) {
+        // High martial-arts roundhouse kick on 3rd hit!
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, -0.85, lerp * 1.5);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.22, lerp * 1.5);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, -1.75, lerp * 1.8);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.12, lerp * 1.8);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0.15, lerp);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.25, lerp);
       } else {
-        // Explosive snap forward into heavy follow-through!
         const followLerp = isHeavyBrawler ? Math.min(1, dt * 13) : lerp * 1.6;
-        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * (isHeavyBrawler ? 1.05 : 0.72), followLerp);
-        const tilt = this.comboRoute === 'up' ? -0.22 : this.comboRoute === 'down' ? 0.58 : 0.35;
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, dir * (isHeavyBrawler ? 1.1 : 0.78), followLerp);
+        const tilt = this.comboRoute === 'up' ? -0.22 : this.comboRoute === 'down' ? 0.56 : 0.34;
         body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, tilt, followLerp);
         rightArm.rotation.x = THREE.MathUtils.lerp(
           rightArm.rotation.x,
-          this.comboRoute === 'up' ? -2.3 : this.comboRoute === 'down' ? -0.45 : -1.35,
+          this.comboRoute === 'up' ? -2.3 : this.comboRoute === 'down' ? -0.45 : -1.45,
           followLerp * 1.2
         );
-        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.85, followLerp);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.2, followLerp * 1.4);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.95, followLerp);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.1, followLerp);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.42, followLerp);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.65, followLerp);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.45, followLerp);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.35, followLerp);
       }
     } else if (this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening') {
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.1, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.5, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.5, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.14, lerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.65, lerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.65, lerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.4, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.4, lerp);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.25, lerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.45, lerp);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.3, lerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.4, lerp);
     } else if (this.state === 'block') {
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.08, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.35, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.35, lerp);
+      // Crossed-forearm fighting guard stance with braced knees!
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.14, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.1, lerp);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.25, lerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.15, lerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.15, lerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.45, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.45, lerp);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.45, lerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.85, lerp);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.35, lerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.65, lerp);
     } else if (this.state === 'hitstun' || this.state === 'knockdown') {
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, this.state === 'knockdown' ? -0.85 : -0.4, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.5, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.5, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, this.state === 'knockdown' ? -0.95 : -0.45, lerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.6, lerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.6, lerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.3, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.3, lerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.5, lerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.5, lerp);
     } else {
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY + Math.sin(t * 3.5) * 0.05, lerp);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0, lerp);
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0, lerp);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, 0, lerp);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.25, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.25, lerp);
+      // Fighting Game Idle Combat Stance (bent knees, raised guard elbows, breathing bob!)
+      const bob = Math.sin(t * 3.8) * 0.05;
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08 + bob, lerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.06, lerp);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.32, lerp);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.32, lerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.56, lerp);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.28, lerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.42, lerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.48 + bob, lerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.25, lerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 - bob, lerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.05, lerp);
     }
   }
 }

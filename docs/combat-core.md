@@ -52,10 +52,8 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
 - **Parry Perfeito:**
   - Bloquear dentro dos primeiros **0.28s** de um impacto (incluindo Skills e Ultimates!).
   - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+20%` de barra Storm.
-- **Z-Vanish (Teleporte de Esquiva):**
-  - Pressionar `Shift` / `Q` durante `hitstun` ou `knockdown`.
-  - Custo: `18%` de barra Storm • Cooldown: `2.2s` • Invulnerabilidade: `0.48s`.
-  - Teleporta instantaneamente atrás do oponente e reseta o contador de combo recebido.
+- **Movimentação Terrestre (Naruto Storm 4 / Demon Slayer):** pulo único (`jumpsRemaining = 1`), sem voo livre e sem Z-Vanish. Perseguição aérea só ativa quando o oponente é lançado ao ar; no **3º hit aéreo**, o combo finaliza automaticamente esmagando o oponente de volta pro chão!
+- **Zoom de Finisher no M1:** o 4º golpe do combo M1 ativa um zoom dinâmico rápido de câmera com micro slow-motion e efeito assinatura do lutador arremessando o oponente para longe.
 
 ---
 

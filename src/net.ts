@@ -31,6 +31,14 @@ export type GuestAction =
   | { kind: 'awaken' }
   | { kind: 'ultimate' };
 
+export interface ProjectileSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  color: number;
+}
+
 export type NetMessage =
   | { type: 'lobby_select'; fighter: FighterId }
   | { type: 'start_match'; p1: FighterId; p2: FighterId }
@@ -40,6 +48,7 @@ export type NetMessage =
       matchTime: number;
       p1: FighterSnapshot;
       p2: FighterSnapshot;
+      projectiles?: ProjectileSnapshot[];
     }
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate' }
   | { type: 'event_toast'; text: string; color: string }
