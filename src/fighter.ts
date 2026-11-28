@@ -420,6 +420,17 @@ export class Fighter {
       }
 
       opponent.receiveHit(this, dmg, impulse, isFinisher, vfx, cb);
+
+      // Gojo Awakening Finisher: KOKUSEN (Black Flash!)
+      if (this.config.id === 'gojo' && this.awakened && isFinisher && !opponent.isBlocking) {
+        const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
+        vfx.spawnBlackFlashRays(hitPos);
+        cb.onShake(0.95);
+        cb.onHitstop(0.14);
+        cb.onToast('KOKUSEN! (BLACK FLASH)', '#ef4444');
+        const bonus = Math.round(48 * this.damageMult);
+        opponent.hp = Math.max(0, opponent.hp - bonus);
+      }
     }
   }
 
@@ -462,41 +473,60 @@ export class Fighter {
 
     switch (skill.id) {
       case 'blue': {
-        sound.energyBeam();
-        this.stateTimer = 0.26;
-        // Replace any previous Blue orb from this Gojo
-        vfx.removeProjectilesByTag(this.slotIndex, 'gojo_blue');
-        const blueSpawn = spawnPos.clone();
-        blueSpawn.y = Math.max(2.3, blueSpawn.y);
-        vfx.spawnProjectile({
-          ownerId: this.slotIndex,
-          position: blueSpawn,
-          velocity: toOpponent.clone().setY(0).normalize().multiplyScalar(17),
-          radius: 1.75,
-          damage: dmg,
-          knockback: 2,
-          pullStrength: 16,
-          maxAge: 5.5, // 1.5s controllable in air + 4.0s stationary trap!
-          color: 0x38bdf8,
-          piercing: true,
-          kind: 'orb',
-          tag: 'gojo_blue',
-          controlTime: 1.5,
-        });
-        vfx.spawnShockwave(this.position, 0x38bdf8, 4.5, 0.35);
+        if (this.awakened) {
+          // AWAKENING: Orbe de Azul controlável no ar (permite Fusão Vazio Roxo com o Vermelho!)
+          sound.energyBeam();
+          vfx.removeProjectilesByTag(this.slotIndex, 'gojo_blue');
+          const blueSpawn = spawnPos.clone();
+          blueSpawn.y = Math.max(2.3, blueSpawn.y);
+          vfx.spawnProjectile({
+            ownerId: this.slotIndex,
+            position: blueSpawn,
+            velocity: toOpponent.clone().setY(0).normalize().multiplyScalar(17),
+            radius: 1.75,
+            damage: dmg,
+            knockback: 2,
+            pullStrength: 16,
+            maxAge: 5.5,
+            color: 0x38bdf8,
+            piercing: true,
+            kind: 'orb',
+            tag: 'gojo_blue',
+            controlTime: 1.5,
+          });
+          vfx.spawnShockwave(this.position, 0x38bdf8, 4.5, 0.35);
+        } else {
+          // BASE: Azul (Atração) — puxão gravitacional imediato (0 dano) para abrir combo!
+          sound.energyBeam();
+          const dist = this.position.distanceTo(opponent.position);
+          const targetPos = this.position.clone().addScaledVector(forward, 2.5);
+          vfx.spawnShockwave(this.position, 0x38bdf8, 3.8, 0.25);
+          vfx.spawnShockwave(opponent.position, 0x38bdf8, 5.2, 0.3);
+          vfx.spawnHitSparks(opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x38bdf8, 12);
+          if (dist <= skill.range && opponent.invulnTimer <= 0) {
+            const pullVel = targetPos.clone().sub(opponent.position);
+            pullVel.y = Math.max(0, pullVel.y);
+            if (opponent.isBlocking) {
+              opponent.velocity.copy(pullVel.multiplyScalar(1.6));
+              sound.block();
+            } else {
+              opponent.velocity.copy(pullVel.multiplyScalar(4.4));
+              opponent.state = 'hitstun';
+              opponent.stateTimer = 0.34;
+              cb.onToast('AZUL: ATRAÇÃO!', '#38bdf8');
+            }
+          }
+        }
         break;
       }
       case 'red': {
         sound.energyBeam();
-        this.stateTimer = 0.32;
-        // If Gojo has an active Blue orb, gently aim Red toward Blue if opponent is near it or if player is facing Blue
         const activeBlue = vfx.projectiles.find(
           (p) => p.ownerId === this.slotIndex && p.tag === 'gojo_blue'
         );
         let redDir = toOpponent.clone();
         if (activeBlue) {
           const toBlue = activeBlue.position.clone().sub(spawnPos).normalize();
-          // Lock onto Blue if Blue is within reasonable angle (~55 deg) OR close to the enemy!
           if (toBlue.dot(toOpponent) > 0.55 || activeBlue.position.distanceTo(opponent.position) < 9.5) {
             redDir = toBlue;
           }
@@ -518,38 +548,85 @@ export class Fighter {
       }
       case 'teleport': {
         sound.vanish();
-        this.stateTimer = 0.24;
         vfx.spawnAfterimage(this.position, this.yaw, 0x38bdf8);
-        const behind = new THREE.Vector3(Math.sin(opponent.yaw), 0, Math.cos(opponent.yaw)).multiplyScalar(-2.4);
-        this.position.copy(opponent.position).add(behind);
-        this.position.y = Math.max(0, opponent.position.y);
-        this.clampToArena();
-        this.faceTarget(opponent);
-        vfx.spawnShockwave(this.position, 0x818cf8, 5, 0.35);
-        if (this.position.distanceTo(opponent.position) < 5.0) {
-          const dir = opponent.position.clone().sub(this.position).normalize();
-          dir.y = 0.42;
-          opponent.receiveHit(this, dmg, dir.multiplyScalar(11.5), false, vfx, cb);
+        const isTargetAirborne = !opponent.onGround || opponent.position.y > 1.8;
+
+        if (isTargetAirborne) {
+          // VARIAÇÃO AÉREA: Teleporte acima + Vermelho à Queima-Roupa (Downslam)!
+          this.onGround = false;
+          const forwardOpp = new THREE.Vector3(Math.sin(opponent.yaw), 0, Math.cos(opponent.yaw));
+          this.position.copy(opponent.position).add(new THREE.Vector3(0, 1.8, 0)).addScaledVector(forwardOpp, -1.2);
+          this.velocity.set(0, 0, 0);
+          this.clampToArena();
+          this.faceTarget(opponent);
+
+          const blastPos = opponent.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+          vfx.spawnShockwave(blastPos, 0xf43f5e, 7.5, 0.4);
+          vfx.spawnHitSparks(blastPos, 0xf43f5e, 22);
+          sound.downslam();
+          cb.onShake(0.7);
+          cb.onHitstop(0.08);
+          cb.onToast('VERMELHO À QUEIMA-ROUPA!', '#f43f5e');
+
+          const slamDmg = Math.round(dmg * 1.25);
+          opponent.groundBouncePending = true;
+          opponent.receiveHit(this, slamDmg, new THREE.Vector3(0, -28, 0), true, vfx, cb);
+        } else {
+          // VARIAÇÃO TERRESTRE: Teleporte nas costas com golpe extensor
+          const behind = new THREE.Vector3(Math.sin(opponent.yaw), 0, Math.cos(opponent.yaw)).multiplyScalar(-2.4);
+          this.position.copy(opponent.position).add(behind);
+          this.position.y = Math.max(0, opponent.position.y);
+          this.clampToArena();
+          this.faceTarget(opponent);
+          vfx.spawnShockwave(this.position, 0x818cf8, 5, 0.35);
+          if (this.position.distanceTo(opponent.position) < 5.0) {
+            const dir = opponent.position.clone().sub(this.position).normalize();
+            dir.y = 0.42;
+            opponent.receiveHit(this, dmg, dir.multiplyScalar(11.5), false, vfx, cb);
+          }
         }
         break;
       }
       case 'purple': {
-        sound.ultimate();
-        this.stateTimer = 0.48;
-        vfx.spawnShockwave(this.position, 0xa855f7, 7, 0.5);
-        vfx.spawnProjectile({
-          ownerId: this.slotIndex,
-          position: spawnPos,
-          velocity: toOpponent.multiplyScalar(31),
-          radius: 2.6,
-          damage: dmg,
-          knockback: 32,
-          maxAge: 1.8,
-          color: 0xa855f7,
-          piercing: true,
-          kind: 'beam',
-        });
-        cb.onShake(0.65);
+        if (this.awakened) {
+          // AWAKENING: Vazio Roxo (Laser estilo Toji — instantâneo após startup de 0.85s!)
+          sound.ultimate();
+          cb.onShake(1.1);
+          cb.onHitstop(0.09);
+          const shootDir = toOpponent.clone().normalize();
+          const beamRange = 55;
+          vfx.spawnPurpleErasureTrail(spawnPos, shootDir, beamRange, 0.85);
+          cb.onToast('KYOSHIKI: MURASAKI!', '#d8b4fe');
+
+          const targetPos = opponent.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+          const toEnemy = targetPos.clone().sub(spawnPos);
+          const projDist = toEnemy.dot(shootDir);
+          if (projDist > 0 && projDist <= beamRange) {
+            const closest = spawnPos.clone().addScaledVector(shootDir, projDist);
+            if (targetPos.distanceTo(closest) <= 2.7) {
+              const knock = shootDir.clone();
+              knock.y = 0.35;
+              opponent.receiveHit(this, dmg, knock.multiplyScalar(36), true, vfx, cb);
+            }
+          }
+        } else {
+          // BASE: Vazio Roxo esférico clássico
+          sound.ultimate();
+          vfx.spawnShockwave(this.position, 0xa855f7, 7, 0.5);
+          vfx.spawnProjectile({
+            ownerId: this.slotIndex,
+            position: spawnPos,
+            velocity: toOpponent.multiplyScalar(31),
+            radius: 2.6,
+            damage: dmg,
+            knockback: 32,
+            maxAge: 1.8,
+            color: 0xa855f7,
+            piercing: true,
+            kind: 'beam',
+          });
+          cb.onShake(0.65);
+        }
         break;
       }
       case 'gura_orb': {

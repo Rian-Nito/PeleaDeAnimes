@@ -617,6 +617,84 @@ export class VfxManager {
     });
   }
 
+  public spawnBlackFlashRays(pos: THREE.Vector3) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    const rays: THREE.Mesh[] = [];
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xef4444 : 0x05050a,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const ray = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 5.2), mat);
+      const dir = new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        (Math.random() - 0.3) * 2,
+        (Math.random() - 0.5) * 2
+      ).normalize();
+      ray.lookAt(dir);
+      ray.position.copy(dir.multiplyScalar(1.6));
+      group.add(ray);
+      rays.push(ray);
+    }
+    this.scene.add(group);
+    this.spawnShockwave(pos, 0xef4444, 10, 0.42);
+    this.spawnHitSparks(pos, 0xef4444, 28);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.45,
+      update: (dt, t) => {
+        rays.forEach((r) => {
+          r.scale.z = 1 + t * 1.5;
+          r.rotation.z += dt * 10;
+          (r.material as THREE.MeshBasicMaterial).opacity = 1 - t;
+        });
+      },
+    });
+  }
+
+  public spawnPurpleErasureTrail(start: THREE.Vector3, dir: THREE.Vector3, length = 55, duration = 0.85) {
+    const group = new THREE.Group();
+    const mid = start.clone().addScaledVector(dir, length * 0.5);
+    group.position.copy(mid);
+    group.lookAt(start.clone().addScaledVector(dir, length));
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+    });
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, length, 12), coreMat);
+    core.rotation.x = Math.PI / 2;
+    const outer = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, length, 14), outerMat);
+    outer.rotation.x = Math.PI / 2;
+    group.add(core, outer);
+    this.scene.add(group);
+
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: duration,
+      update: (_dt, t) => {
+        const s = 1 + t * 0.6;
+        outer.scale.set(s, 1, s);
+        coreMat.opacity = Math.max(0, 1 - t * 1.15);
+        outerMat.opacity = Math.max(0, (1 - t) * 0.72);
+      },
+    });
+  }
+
   public spawnHollowPurpleExplosion(pos: THREE.Vector3) {
     const group = new THREE.Group();
     group.position.copy(pos);
