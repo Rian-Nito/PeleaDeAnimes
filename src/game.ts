@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { MatchConfig, MatchMode } from './types';
+import { MatchConfig, MatchMode, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
-import { FighterSnapshot, GuestAction, NetManager, NetMessage } from './net';
+import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot } from './net';
 import { createAnimeComposer } from './techArt';
 
 const HP_PER_BAR = 800;
@@ -33,6 +33,9 @@ export class BattleGame {
   private net: NetManager | null = null;
   private matchMode: MatchMode = 'ai';
   private netSyncAccum = 0;
+  private pingAccum = 0;
+  private netSeq = 0;
+  private lastSyncSeq = -1;
   private remoteMoveVec = new THREE.Vector3();
   private remoteBlocking = false;
   private guestP1TargetPos = new THREE.Vector3(-8, 0, 8);
@@ -40,6 +43,24 @@ export class BattleGame {
   private guestP1TargetYaw = 0;
   private guestP2TargetYaw = 0;
   private guestProjMeshes: THREE.Mesh[] = [];
+  private guestProjStates: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean }[] = [];
+
+  // P2 combo tracking (for Online Guest HUD)
+  private p2ComboCount = 0;
+  private p2ComboDamage = 0;
+  private p2ComboTimer = 0;
+
+  // Training Mode state
+  private dummyMode: TrainingDummyMode = 'stand';
+  private trainingInfStorm = true;
+  private trainingZeroCd = false;
+  private trainingAutoHp = true;
+  private trainingPanelVisible = true;
+  private trainingMaxComboDmg = 0;
+  private trainingLastHitText = '—';
+  private trainingFrameDataText = '—';
+  private dummyActionTimer = 0;
+  private dummyWasInHitstun = false;
 
   private keys = new Set<string>();
   private lockedOn = true;
@@ -107,13 +128,62 @@ export class BattleGame {
     };
 
     this.bindEvents();
+    this.bindTrainingUi();
     this.loop();
   }
 
-  private sendGuestAction(action: GuestAction) {
+  private bindTrainingUi() {
+    document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.dummy as TrainingDummyMode;
+        if (!mode) return;
+        this.dummyMode = mode;
+        this.dummyActionTimer = 0.35;
+        document.querySelectorAll('#training-panel .tp-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (this.p2) this.p2.setBlocking(mode === 'block');
+        sound.select();
+      });
+    });
+
+    const toggleBtn = (id: string, getter: () => boolean, setter: (v: boolean) => void) => {
+      const el = document.getElementById(id);
+      el?.addEventListener('click', () => {
+        const next = !getter();
+        setter(next);
+        el.classList.toggle('active', next);
+        sound.select();
+      });
+    };
+    toggleBtn('tp-inf-storm', () => this.trainingInfStorm, (v) => (this.trainingInfStorm = v));
+    toggleBtn('tp-zero-cd', () => this.trainingZeroCd, (v) => (this.trainingZeroCd = v));
+    toggleBtn('tp-auto-hp', () => this.trainingAutoHp, (v) => (this.trainingAutoHp = v));
+
+    document.getElementById('tp-reset-btn')?.addEventListener('click', () => {
+      this.resetTrainingPositions();
+    });
+  }
+
+  private resetTrainingPositions() {
+    if (this.matchMode !== 'training' || !this.p1 || !this.p2) return;
+    this.vfx.clear();
+    this.p1.resetForTraining(new THREE.Vector3(-8, 0, 8), this.p2);
+    this.p2.resetForTraining(new THREE.Vector3(8, 0, -8), this.p1);
+    if (this.trainingInfStorm && !this.p1.awakened) this.p1.stormGauge = 100;
+    this.p2.setBlocking(this.dummyMode === 'block');
+    this.comboCount = 0;
+    this.comboDamage = 0;
+    this.comboTimer = 0;
+    this.p1HpTrail = this.p1.maxHp;
+    this.p2HpTrail = this.p2.maxHp;
+    this.showToast('POSIÇÕES RESETADAS', '#38bdf8');
+    sound.select();
+  }
+
+  private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction) {
     if (this.matchMode !== 'online_guest' || !this.net) return;
     const mv = this.getMoveVector();
-    const blocking = this.keys.has('KeyF');
+    const blocking = blockingOverride ?? this.keys.has('KeyF');
     this.net.send({
       type: 'guest_input',
       moveX: mv.x,
@@ -121,6 +191,10 @@ export class BattleGame {
       blocking,
       action,
     });
+  }
+
+  private sendGuestAction(action: GuestAction) {
+    this.sendGuestInputNow(undefined, action);
   }
 
   public handleNetMessage(msg: NetMessage) {
@@ -144,10 +218,29 @@ export class BattleGame {
 
     if (this.matchMode === 'online_guest') {
       if (msg.type === 'state_sync') {
+        if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
+        this.lastSyncSeq = msg.seq;
         this.matchTime = msg.matchTime;
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
+        if (msg.p2ComboCount !== undefined && msg.p2ComboCount >= 2) {
+          this.comboCount = msg.p2ComboCount;
+          this.comboDamage = msg.p2ComboDamage ?? 0;
+          this.comboTimer = 2.0;
+        }
         this.syncGuestProjectiles(msg.projectiles ?? []);
+      } else if (msg.type === 'event_feel') {
+        if (msg.shake) this.shakeIntensity = Math.max(this.shakeIntensity, msg.shake);
+        if (msg.hitstop) this.hitstopTimer = Math.max(this.hitstopTimer, msg.hitstop);
+        if (msg.fovKick) this.fovKick = Math.max(this.fovKick, msg.fovKick);
+        if (msg.impactFrame) {
+          this.impactFrameTimer = Math.max(this.impactFrameTimer, msg.impactFrame);
+          document.getElementById('impact-frame')?.classList.remove('hidden');
+        }
+        if (msg.finisherSlot !== undefined) {
+          this.finisherZoomTimer = 0.42;
+          this.finisherZoomFocus = msg.finisherSlot === 0 ? this.p1 : this.p2;
+        }
       } else if (msg.type === 'event_cinematic') {
         const f = msg.slot === 0 ? this.p1 : this.p2;
         this.triggerCinematic(f, msg.mode);
@@ -201,6 +294,9 @@ export class BattleGame {
       comboRoute: f.comboRoute,
       attackElapsed: f.attackElapsed,
       attackStartup: f.attackStartup,
+      attackDuration: f.attackDuration,
+      onGround: f.onGround,
+      bisentoSpinning: f.isBisentoSpinning(),
       skillCooldowns: [
         f.skillCooldowns[0],
         f.skillCooldowns[1],
@@ -210,24 +306,32 @@ export class BattleGame {
     };
   }
 
-  private syncGuestProjectiles(list: { x: number; y: number; z: number; radius: number; color: number }[]) {
+  private syncGuestProjectiles(list: ProjectileSnapshot[]) {
     while (this.guestProjMeshes.length < list.length) {
       const m = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 14, 14),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+        new THREE.SphereGeometry(1, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
       );
       this.scene.add(m);
       this.guestProjMeshes.push(m);
+      this.guestProjStates.push({ pos: new THREE.Vector3(), vel: new THREE.Vector3(), active: false });
     }
     for (let i = 0; i < this.guestProjMeshes.length; i++) {
       const m = this.guestProjMeshes[i];
+      const st = this.guestProjStates[i];
       if (i < list.length) {
         const p = list[i];
+        if (!st.active || m.position.distanceToSquared(new THREE.Vector3(p.x, p.y, p.z)) > 64) {
+          m.position.set(p.x, p.y, p.z);
+        }
+        st.pos.set(p.x, p.y, p.z);
+        st.vel.set(p.vx, p.vy, p.vz);
+        st.active = true;
         m.visible = true;
-        m.position.set(p.x, p.y, p.z);
         m.scale.setScalar(Math.max(0.5, p.radius));
         (m.material as THREE.MeshBasicMaterial).color.setHex(p.color);
       } else {
+        st.active = false;
         m.visible = false;
       }
     }
@@ -241,11 +345,15 @@ export class BattleGame {
       this.guestP2TargetPos.set(s.x, s.y, s.z);
       this.guestP2TargetYaw = s.yaw;
     }
+    const prevState = f.state;
+    const prevComboStep = f.comboStep;
     f.velocity.set(s.vx, s.vy, s.vz);
     f.hp = s.hp;
     f.guard = s.guard;
     f.stormGauge = s.stormGauge;
     f.state = s.state;
+    f.onGround = s.onGround;
+    f.guestBisentoSpinning = s.bisentoSpinning;
     if (f.awakened !== s.awakened) {
       f.awakened = s.awakened;
       f.rig.setAwakened(s.awakened);
@@ -255,8 +363,12 @@ export class BattleGame {
     f.wantBlock = s.isBlocking;
     f.comboStep = s.comboStep;
     f.comboRoute = s.comboRoute;
-    f.attackElapsed = s.attackElapsed;
     f.attackStartup = s.attackStartup;
+    f.attackDuration = s.attackDuration || 0.36;
+    // Avoid micro-stutter: only snap attackElapsed when entering a new attack/step or drift > 80ms
+    if (prevState !== 'attack' || prevComboStep !== s.comboStep || Math.abs(f.attackElapsed - s.attackElapsed) > 0.08) {
+      f.attackElapsed = s.attackElapsed;
+    }
     f.skillCooldowns = [...s.skillCooldowns];
   }
 
@@ -300,7 +412,14 @@ export class BattleGame {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
         else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
       } else if (code === 'KeyF') {
-        if (this.matchMode !== 'online_guest') this.p1.setBlocking(true);
+        if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
+        else this.p1.setBlocking(true);
+      } else if (code === 'KeyT' && this.matchMode === 'training') {
+        this.trainingPanelVisible = !this.trainingPanelVisible;
+        document.getElementById('training-panel')?.classList.toggle('hidden', !this.trainingPanelVisible);
+      } else if (code === 'Backspace' && this.matchMode === 'training') {
+        e.preventDefault();
+        this.resetTrainingPositions();
       } else if (code === 'Digit1') {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
         else this.p1.useSkill(0, this.p2, this.vfx, this.callbacks());
@@ -324,8 +443,9 @@ export class BattleGame {
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (e.code === 'KeyF' && this.p1 && this.matchMode !== 'online_guest') {
-        this.p1.setBlocking(false);
+      if (e.code === 'KeyF' && this.p1) {
+        if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
+        else this.p1.setBlocking(false);
       }
     });
 
@@ -335,15 +455,19 @@ export class BattleGame {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
         else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
       } else if (e.button === 2) {
-        if (this.matchMode === 'online_guest') this.keys.add('KeyF');
-        else this.p1.setBlocking(true);
+        if (this.matchMode === 'online_guest') {
+          this.keys.add('KeyF');
+          this.sendGuestInputNow(true);
+        } else this.p1.setBlocking(true);
       }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 2 && this.p1) {
-        if (this.matchMode === 'online_guest') this.keys.delete('KeyF');
-        else this.p1.setBlocking(false);
+        if (this.matchMode === 'online_guest') {
+          this.keys.delete('KeyF');
+          this.sendGuestInputNow(false);
+        } else this.p1.setBlocking(false);
       }
     });
 
@@ -351,12 +475,32 @@ export class BattleGame {
   }
 
   private callbacks(): CombatCallbacks {
+    const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1 }) => {
+      if (this.matchMode === 'online_host' && this.net) {
+        this.net.send({ type: 'event_feel', ...feel });
+      }
+    };
     return {
-      onHit: (attacker, defender, damage, _isHeavy, blocked, parried) => {
+      onHit: (attacker, defender, damage, isHeavy, blocked, parried) => {
         if (attacker === this.p1 && !parried && damage > 0) {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
+          if (this.comboDamage > this.trainingMaxComboDmg) {
+            this.trainingMaxComboDmg = this.comboDamage;
+          }
+        } else if (attacker === this.p2 && !parried && damage > 0) {
+          this.p2ComboCount++;
+          this.p2ComboDamage += damage;
+          this.p2ComboTimer = 2.6;
+        }
+        if (this.matchMode === 'training' && attacker === this.p1) {
+          const tag = parried ? 'PARRY' : blocked ? 'BLOCK' : isHeavy ? 'HEAVY' : 'HIT';
+          this.trainingLastHitText = `${damage} DMG (${tag})`;
+          const fd = attacker.config.frameData;
+          const stF = Math.round((isHeavy ? fd.heavyStartup : fd.lightStartup) * 60);
+          const totF = Math.round((isHeavy ? fd.heavyTotal : fd.lightTotal) * 60);
+          this.trainingFrameDataText = `${stF}f / ${totF}f`;
         }
         if (defender.hp <= 0 && !this.matchEnded) {
           if (this.matchMode === 'training') {
@@ -376,19 +520,24 @@ export class BattleGame {
         this.finisherZoomTimer = 0.42;
         this.finisherZoomFocus = attacker;
         this.fovKick = Math.max(this.fovKick, 12);
+        emitFeel({ fovKick: 12, finisherSlot: attacker.slotIndex as 0 | 1 });
       },
       onImpactFrame: (duration = 0.07) => {
         this.impactFrameTimer = Math.max(this.impactFrameTimer, duration);
         document.getElementById('impact-frame')?.classList.remove('hidden');
+        emitFeel({ impactFrame: duration });
       },
       onFovKick: (amount) => {
         this.fovKick = Math.max(this.fovKick, amount);
+        emitFeel({ fovKick: amount });
       },
       onShake: (amount) => {
         this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+        emitFeel({ shake: amount });
       },
       onHitstop: (duration) => {
         this.hitstopTimer = Math.max(this.hitstopTimer, duration);
+        emitFeel({ hitstop: duration });
       },
       onToast: (text, color = '#38bdf8') => {
         this.showToast(text, color);
@@ -445,12 +594,16 @@ export class BattleGame {
     this.guestP1TargetYaw = this.p1.yaw;
     this.guestP2TargetYaw = this.p2.yaw;
     this.guestProjMeshes.forEach((m) => (m.visible = false));
+    this.guestProjStates.forEach((s) => (s.active = false));
 
     this.matchMode = config.mode ?? 'ai';
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
     this.remoteMoveVec.set(0, 0, 0);
     this.remoteBlocking = false;
     this.netSyncAccum = 0;
+    this.pingAccum = 0;
+    this.netSeq = 0;
+    this.lastSyncSeq = -1;
     this.matchTime = 180;
     this.matchEnded = false;
     this.running = true;
@@ -458,16 +611,30 @@ export class BattleGame {
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
+    this.p2ComboCount = 0;
+    this.p2ComboDamage = 0;
+    this.p2ComboTimer = 0;
+    this.trainingMaxComboDmg = 0;
+    this.trainingLastHitText = '—';
+    this.trainingFrameDataText = '—';
+    this.dummyActionTimer = 0.5;
+    this.dummyWasInHitstun = false;
     this.p1HpTrail = c1.maxHp;
     this.p2HpTrail = c2.maxHp;
     this.p1LastBarCount = -1;
     this.p2LastBarCount = -1;
     this.cinematicTimer = 0;
 
-    // Populate HUD labels
+    // Populate HUD labels & toggle Training / Ping overlays
     this.setupHudStatic(c1, c2);
     const lockEl = document.getElementById('lockon-indicator');
     if (lockEl) lockEl.textContent = 'LOCK-ON: ON';
+    const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest';
+    document.getElementById('net-ping-pill')?.classList.toggle('hidden', !isOnline);
+    document.getElementById('training-panel')?.classList.toggle('hidden', this.matchMode !== 'training' || !this.trainingPanelVisible);
+    if (this.matchMode === 'training') {
+      this.p2.setBlocking(this.dummyMode === 'block');
+    }
     document.getElementById('cinematic-banner')?.classList.add('hidden');
     document.getElementById('combo-display')?.classList.add('hidden');
   }
@@ -475,6 +642,8 @@ export class BattleGame {
   public stopMatch() {
     this.running = false;
     document.getElementById('cinematic-banner')?.classList.add('hidden');
+    document.getElementById('training-panel')?.classList.add('hidden');
+    document.getElementById('net-ping-pill')?.classList.add('hidden');
   }
 
   private clearFighters() {
@@ -596,12 +765,13 @@ export class BattleGame {
           p.position.y = THREE.MathUtils.lerp(p.position.y, Math.max(2.3, target.position.y + 1.8), Math.min(1, dt * 5));
         }
 
-        // Gravitational pull + periodic tick damage without destroying Blue!
+        // Gravitational pull + periodic tick damage without destroying Blue (respects invulnTimer & arena bounds!)
         const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
         const dist = p.position.distanceTo(targetCenter);
-        if (dist < p.radius + 8.5 && dist > 1.3) {
+        if (target.invulnTimer <= 0 && dist < p.radius + 8.5 && dist > 1.3) {
           const pullDir = p.position.clone().sub(targetCenter).normalize();
           target.position.addScaledVector(pullDir, p.pullStrength * dt);
+          target.clampToArena();
         }
         if (dist <= p.radius + 1.35 && (!p.tickCooldown || p.tickCooldown <= 0)) {
           p.tickCooldown = 0.55;
@@ -657,9 +827,10 @@ export class BattleGame {
       const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
       const dist = p.position.distanceTo(targetCenter);
 
-      if (p.pullStrength > 0 && dist < p.radius + 7.5 && dist > 1.2) {
+      if (p.pullStrength > 0 && target.invulnTimer <= 0 && dist < p.radius + 7.5 && dist > 1.2) {
         const pullDir = p.position.clone().sub(targetCenter).normalize();
         target.position.addScaledVector(pullDir, p.pullStrength * dt);
+        target.clampToArena();
       }
 
       if (dist <= p.radius + 1.15 && (!p.hitOnce || !p.piercing)) {
@@ -919,6 +1090,69 @@ export class BattleGame {
         document.getElementById('status-toast')?.classList.add('hidden');
       }
     }
+
+    // Online Ping Telemetry
+    if ((this.matchMode === 'online_host' || this.matchMode === 'online_guest') && this.net) {
+      const pingEl = document.getElementById('net-ping-pill');
+      if (pingEl) {
+        const rtt = this.net.rttMs;
+        pingEl.textContent = rtt > 0 ? `PING: ${rtt}ms` : 'PING: --ms';
+        pingEl.style.color = rtt > 130 ? '#ef4444' : rtt > 65 ? '#facc15' : '#4ade80';
+      }
+    }
+
+    // Training Mode Live Telemetry
+    if (this.matchMode === 'training') {
+      setText('tp-last-hit', this.trainingLastHitText);
+      setText('tp-frame-data', this.trainingFrameDataText);
+      setText('tp-max-combo', `${this.trainingMaxComboDmg} DMG`);
+      setText('tp-dummy-state', this.p2.state.toUpperCase());
+    }
+  }
+
+  private updateTrainingMode(dt: number, cb: CombatCallbacks) {
+    if (!this.p1 || !this.p2) return;
+    if (this.trainingInfStorm && !this.p1.awakened) {
+      this.p1.stormGauge = 100;
+    }
+    for (let i = 0; i < 4; i++) {
+      if (this.p1.skillCooldowns[i] > 0) {
+        this.p1.skillCooldowns[i] = this.trainingZeroCd ? 0 : Math.max(0, this.p1.skillCooldowns[i] - dt);
+      }
+    }
+    if (this.trainingAutoHp && this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && (this.p2.state === 'idle' || this.p2.state === 'block')) {
+      this.p2.hp = Math.min(this.p2.maxHp, this.p2.hp + dt * 1100);
+    }
+
+    // Configurable Dummy Behavior
+    const p2InStun = this.p2.state === 'hitstun' || this.p2.state === 'knockdown';
+    if (this.dummyMode === 'block') {
+      this.p2.setBlocking(true);
+      this.p2.faceTarget(this.p1);
+    } else if (this.dummyMode === 'counter') {
+      this.p2.setBlocking(false);
+      if (p2InStun) {
+        this.dummyWasInHitstun = true;
+      } else if (this.dummyWasInHitstun && this.p2.canAct()) {
+        // Instantly retaliate on first actionable frame to test true-combo gaps!
+        this.dummyWasInHitstun = false;
+        this.p2.attackM1(this.p1, this.vfx, cb, 'neutral');
+      }
+    } else if (this.dummyMode === 'attack') {
+      this.p2.setBlocking(false);
+      this.dummyActionTimer -= dt;
+      const dist = this.p2.position.distanceTo(this.p1.position);
+      if (dist > 4.2 && this.p2.canAct()) {
+        const toP1 = this.p1.position.clone().sub(this.p2.position).setY(0).normalize();
+        this.p2.move(toP1, dt, this.p1, true);
+      } else if (this.dummyActionTimer <= 0 && this.p2.canAct()) {
+        this.dummyActionTimer = 1.25;
+        this.p2.attackM1(this.p1, this.vfx, cb, 'neutral');
+      }
+    } else {
+      this.p2.setBlocking(false);
+      this.p2.faceTarget(this.p1);
+    }
   }
 
   private loop = () => {
@@ -957,23 +1191,42 @@ export class BattleGame {
     }
 
     if (this.running && this.p1 && this.p2 && !this.matchEnded) {
+      if ((this.matchMode === 'online_host' || this.matchMode === 'online_guest') && this.net) {
+        this.pingAccum += dt;
+        if (this.pingAccum >= 1.0) {
+          this.pingAccum = 0;
+          this.net.sendPing();
+        }
+      }
+
       if (this.matchMode === 'online_guest') {
-        // Guest streams movement & block to Host at ~30Hz and renders synced state
+        // Guest streams movement & block to Host at ~30Hz and renders smoothly interpolated state
         this.netSyncAccum += dt;
         if (this.netSyncAccum >= 0.033 && this.net) {
           this.netSyncAccum = 0;
-          const mv = this.getMoveVector();
-          this.net.send({
-            type: 'guest_input',
-            moveX: mv.x,
-            moveZ: mv.z,
-            blocking: this.keys.has('KeyF'),
-          });
+          this.sendGuestInputNow();
         }
         this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
         this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+        // Smooth dead-reckoning for Guest projectiles at 60fps
+        const pAlpha = 1 - Math.exp(-20 * dt);
+        for (let i = 0; i < this.guestProjMeshes.length; i++) {
+          const st = this.guestProjStates[i];
+          if (st && st.active) {
+            st.pos.addScaledVector(st.vel, dt);
+            this.guestProjMeshes[i].position.lerp(st.pos, pAlpha);
+          }
+        }
         this.updateHud(dt);
       } else {
+        if (this.p2ComboTimer > 0) {
+          this.p2ComboTimer -= dt;
+          if (this.p2ComboTimer <= 0) {
+            this.p2ComboCount = 0;
+            this.p2ComboDamage = 0;
+          }
+        }
+        const cb = this.callbacks();
         if (this.matchMode !== 'training') {
           this.matchTime = Math.max(0, this.matchTime - dt);
           if (this.matchTime <= 0) {
@@ -982,19 +1235,9 @@ export class BattleGame {
             this.finishMatch(winner, loser, 'Tempo esgotado!');
           }
         } else {
-          // Training Mode: instant Storm gauge, 2x faster cooldowns & auto-heal dummy when idle!
-          if (!this.p1.awakened) this.p1.stormGauge = 100;
-          for (let i = 0; i < 4; i++) {
-            if (this.p1.skillCooldowns[i] > 0) {
-              this.p1.skillCooldowns[i] = Math.max(0, this.p1.skillCooldowns[i] - dt);
-            }
-          }
-          if (this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && this.p2.state === 'idle') {
-            this.p2.hp = Math.min(this.p2.maxHp, this.p2.hp + dt * 900);
-          }
+          this.updateTrainingMode(dt, cb);
         }
 
-        const cb = this.callbacks();
         this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
         if (this.matchMode === 'ai') {
           this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
@@ -1008,20 +1251,26 @@ export class BattleGame {
         this.resolveProjectiles(dt);
         this.updateHud(dt);
 
-        // Host broadcasts authoritative state snapshot at ~30Hz
+        // Host broadcasts authoritative state snapshot at ~30Hz with sequence number & projectile velocities
         if (this.matchMode === 'online_host' && this.net) {
           this.netSyncAccum += dt;
           if (this.netSyncAccum >= 0.033) {
             this.netSyncAccum = 0;
             this.net.send({
               type: 'state_sync',
+              seq: ++this.netSeq,
               matchTime: this.matchTime,
               p1: this.captureSnapshot(this.p1),
               p2: this.captureSnapshot(this.p2),
+              p2ComboCount: this.p2ComboCount,
+              p2ComboDamage: this.p2ComboDamage,
               projectiles: this.vfx.projectiles.map((p) => ({
                 x: p.position.x,
                 y: p.position.y,
                 z: p.position.z,
+                vx: p.velocity.x,
+                vy: p.velocity.y,
+                vz: p.velocity.z,
                 radius: p.radius,
                 color: p.color,
               })),

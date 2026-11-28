@@ -77,6 +77,8 @@ export type ActionState =
 
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
+export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack';
+
 export interface MatchConfig {
   p1: FighterId;
   p2: FighterId;

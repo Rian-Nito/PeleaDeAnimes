@@ -23,6 +23,9 @@ export interface FighterSnapshot {
   comboRoute: ComboRoute;
   attackElapsed: number;
   attackStartup: number;
+  attackDuration: number;
+  onGround: boolean;
+  bisentoSpinning: boolean;
   skillCooldowns: [number, number, number, number];
 }
 
@@ -38,6 +41,9 @@ export interface ProjectileSnapshot {
   x: number;
   y: number;
   z: number;
+  vx: number;
+  vy: number;
+  vz: number;
   radius: number;
   color: number;
 }
@@ -77,11 +83,24 @@ export type NetMessage =
   | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; action?: GuestAction }
   | {
       type: 'state_sync';
+      seq: number;
       matchTime: number;
       p1: FighterSnapshot;
       p2: FighterSnapshot;
+      p2ComboCount?: number;
+      p2ComboDamage?: number;
       projectiles?: ProjectileSnapshot[];
     }
+  | {
+      type: 'event_feel';
+      shake?: number;
+      hitstop?: number;
+      impactFrame?: number;
+      fovKick?: number;
+      finisherSlot?: 0 | 1;
+    }
+  | { type: 'ping'; t: number }
+  | { type: 'pong'; t: number }
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate' }
   | { type: 'event_toast'; text: string; color: string }
   | { type: 'event_ko'; winner: string; subtitle: string }
@@ -105,10 +124,21 @@ export class NetManager {
   public role: NetRole = 'none';
   public roomCode = '';
   public connected = false;
+  public rttMs = 0;
+  public simulatedLatencyMs = 0;
 
   public onStatus: (text: string, isReady?: boolean) => void = () => {};
   public onMessage: (msg: NetMessage) => void = () => {};
   public onDisconnect: () => void = () => {};
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const lag = Number(new URLSearchParams(window.location.search).get('lag') || '0');
+      if (Number.isFinite(lag) && lag > 0) {
+        this.simulatedLatencyMs = Math.min(500, lag);
+      }
+    }
+  }
 
   public createRoom() {
     this.disconnect();
@@ -175,22 +205,47 @@ export class NetManager {
 
     conn.on('data', (data) => {
       if (data && typeof data === 'object' && 'type' in data) {
-        this.onMessage(data as NetMessage);
+        const msg = data as NetMessage;
+        if (msg.type === 'ping') {
+          this.sendRaw({ type: 'pong', t: msg.t });
+          return;
+        }
+        if (msg.type === 'pong') {
+          const sample = Math.max(0, Math.round(performance.now() - msg.t));
+          this.rttMs = this.rttMs === 0 ? sample : Math.round(this.rttMs * 0.7 + sample * 0.3);
+          return;
+        }
+        this.onMessage(msg);
       }
     });
 
     conn.on('close', () => {
       this.connected = false;
       this.conn = null;
+      this.rttMs = 0;
       this.onStatus('Conexão encerrada.', false);
       this.onDisconnect();
     });
   }
 
-  public send(msg: NetMessage) {
-    if (this.conn && this.connected) {
+  public sendPing() {
+    this.sendRaw({ type: 'ping', t: performance.now() });
+  }
+
+  private sendRaw(msg: NetMessage) {
+    if (!this.conn || !this.connected) return;
+    if (this.simulatedLatencyMs > 0) {
+      const delay = this.simulatedLatencyMs * 0.5;
+      setTimeout(() => {
+        if (this.conn && this.connected) this.conn.send(msg);
+      }, delay);
+    } else {
       this.conn.send(msg);
     }
+  }
+
+  public send(msg: NetMessage) {
+    this.sendRaw(msg);
   }
 
   public disconnect() {

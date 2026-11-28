@@ -14,6 +14,8 @@
 | `G` | Awakening |
 | `R` | Ultimate |
 | `Tab` | Alternar Câmera Lock-On (ligada por padrão) |
+| `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
+| `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
 | `Esc` | Voltar ao Menu de Seleção |
 
 ## 2. Regras da Câmera Dinâmica (`src/game.ts`)

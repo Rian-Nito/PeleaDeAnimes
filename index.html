@@ -119,6 +119,7 @@
           <div class="center-hud">
             <div class="timer-box" id="match-timer">180</div>
             <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
+            <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
             <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
           </div>
 
@@ -160,6 +161,38 @@
 
         <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
         <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
+
+        <!-- Training Mode Control Panel (visible only in Training Mode) -->
+        <div id="training-panel" class="training-panel hidden">
+          <div class="tp-header">
+            <span>MODO TREINO</span>
+            <span class="tp-hint">[T] Ocultar</span>
+          </div>
+          <div class="tp-section">
+            <div class="tp-label">DUMMY (P2)</div>
+            <div class="tp-grid">
+              <button class="tp-btn active" data-dummy="stand">PARADO</button>
+              <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
+              <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
+              <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
+            </div>
+          </div>
+          <div class="tp-section">
+            <div class="tp-label">RECURSOS</div>
+            <div class="tp-toggles">
+              <button class="tp-toggle active" id="tp-inf-storm">STORM 100%</button>
+              <button class="tp-toggle" id="tp-zero-cd">CD ZERO</button>
+              <button class="tp-toggle active" id="tp-auto-hp">AUTO-HP</button>
+            </div>
+          </div>
+          <div class="tp-telemetry">
+            <div class="tp-stat-row"><span>ÚLTIMO GOLPE</span><strong id="tp-last-hit">—</strong></div>
+            <div class="tp-stat-row"><span>FRAME DATA</span><strong id="tp-frame-data">—</strong></div>
+            <div class="tp-stat-row"><span>COMBO MÁX.</span><strong id="tp-max-combo">0 DMG</strong></div>
+            <div class="tp-stat-row"><span>DUMMY STATE</span><strong id="tp-dummy-state">IDLE</strong></div>
+          </div>
+          <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
+        </div>
 
         <!-- Bottom Battlegrounds Hotbar -->
         <div class="hotbar-container">

@@ -83,7 +83,53 @@ export class Fighter {
   private pendingBisentoQuakeTarget: Fighter | null = null;
   private bisentoSpinTimer = 0;
   private bisentoTickTimer = 0;
+  public guestBisentoSpinning = false;
   private elapsed = 0;
+
+  public isBisentoSpinning(): boolean {
+    return this.bisentoSpinTimer > 0;
+  }
+
+  public resetForTraining(startPos: THREE.Vector3, opponent: Fighter) {
+    this.position.copy(startPos);
+    this.velocity.set(0, 0, 0);
+    this.hp = this.maxHp;
+    this.guard = this.maxGuard;
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.onGround = true;
+    this.jumpsRemaining = 1;
+    this.comboStep = 0;
+    this.airComboHits = 0;
+    this.comboResetTimer = 0;
+    this.attackHitDone = false;
+    this.attackConnected = false;
+    this.attackElapsed = 0;
+    this.airSuspendTimer = 0;
+    this.groundBouncePending = false;
+    this.dashCooldown = 0;
+    this.vanishCooldown = 0;
+    this.invulnTimer = 0;
+    this.globalSkillLock = 0;
+    this.hitsTakenInCombo = 0;
+    this.comboRecoveryResetTimer = 0;
+    this.isBlocking = false;
+    this.wantBlock = false;
+    this.skillCooldowns = [0, 0, 0, 0];
+    this.pendingSkillSlot = -1;
+    this.pendingSkillTimer = 0;
+    this.pendingUltTimer = 0;
+    this.pendingUltTarget = null;
+    this.pendingGrabTimer = 0;
+    this.pendingGrabTarget = null;
+    this.pendingBisentoQuakeTimer = 0;
+    this.pendingBisentoQuakeTarget = null;
+    this.bisentoSpinTimer = 0;
+    this.rig.body.rotation.y = 0;
+    this.faceTarget(opponent);
+    this.rig.root.position.copy(this.position);
+    this.rig.root.rotation.y = this.yaw;
+  }
 
   constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3) {
     this.slotIndex = slotIndex;
@@ -423,10 +469,10 @@ export class Fighter {
         }
       }
 
-      opponent.receiveHit(this, dmg, impulse, isFinisher || isAirGroundFinisher, vfx, cb);
+      const hitResult = opponent.receiveHit(this, dmg, impulse, isFinisher || isAirGroundFinisher, vfx, cb);
 
-      // Gojo Awakening Finisher: KOKUSEN (Black Flash!)
-      if (this.config.id === 'gojo' && this.awakened && isFinisher && !opponent.isBlocking) {
+      // Gojo Awakening Finisher: KOKUSEN (Black Flash!) — only on clean unblocked/unparried hit!
+      if (this.config.id === 'gojo' && this.awakened && isFinisher && hitResult === 'hit') {
         const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
         vfx.spawnBlackFlashRays(hitPos);
         cb.onImpactFrame(0.075);
@@ -436,6 +482,7 @@ export class Fighter {
         cb.onToast('KOKUSEN! (BLACK FLASH)', '#ef4444');
         const bonus = Math.round(48 * this.damageMult);
         opponent.hp = Math.max(0, opponent.hp - bonus);
+        cb.onHit(this, opponent, bonus, true, false, false);
       }
     }
   }
@@ -705,11 +752,10 @@ export class Fighter {
         if (this.position.distanceTo(opponent.position) <= skill.range) {
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = 0.12;
-          const wasBlocking = opponent.isBlocking;
-          opponent.receiveHit(this, dmg, dir.multiplyScalar(7), false, vfx, cb);
-          if (!wasBlocking) {
+          const hitResult = opponent.receiveHit(this, dmg, dir.multiplyScalar(7), false, vfx, cb);
+          if (hitResult === 'hit') {
             opponent.state = 'hitstun';
-            opponent.stateTimer = 1.05; // Stun equilibrado do Haki do Rei!
+            opponent.stateTimer = 1.05; // Stun equilibrado do Haki do Rei (respeita Block, Parry e Invuln!)
             opponent.velocity.set(0, 0, 0);
             vfx.spawnStunHalo(opponent.position, 1.05);
             cb.onToast('HAKI DO REI! (STUN)', '#ef4444');
@@ -756,7 +802,10 @@ export class Fighter {
           this.faceTarget(opponent);
           this.velocity.set(0, 0, 0);
 
-          if (opponent.isBlocking) {
+          if (opponent.invulnTimer > 0) {
+            // Respect wakeup/recovery invulnerability — cannot OTG-loop!
+            break;
+          } else if (opponent.isBlocking) {
             // Respect block / parry rules!
             vfx.spawnQuakeCrack(opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 4.5);
             opponent.receiveHit(this, dmg, forward.clone().multiplyScalar(18), true, vfx, cb);
@@ -861,9 +910,9 @@ export class Fighter {
       // === SIMON AWAKENING SKILLS (TENGEN TOPPA / ARC-GURREN) ===
       case 'lagann_impact': {
         sound.drill();
-        this.velocity.x = forward.x * 42;
-        this.velocity.z = forward.z * 42;
-        this.invulnTimer = 0.28;
+        this.velocity.x = forward.x * 40;
+        this.velocity.z = forward.z * 40;
+        this.invulnTimer = 0.16;
         vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
         vfx.spawnShockwave(this.position, 0x34d399, 8.5, 0.45);
         vfx.spawnCraterDecal(this.position, 6.0, 4.0);
@@ -872,12 +921,12 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: toOpponent.multiplyScalar(36),
-          radius: 1.85,
+          radius: 1.75,
           damage: dmg,
           knockback: 24,
           maxAge: 0.85,
           color: 0x10b981,
-          piercing: true,
+          piercing: false,
           kind: 'drill',
         });
         break;
@@ -885,13 +934,13 @@ export class Fighter {
       case 'spiral_boomerang': {
         sound.drill();
         for (const side of [-1, 1]) {
-          const arcDir = toOpponent.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), side * 0.2);
+          const arcDir = toOpponent.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), side * 0.22);
           vfx.spawnProjectile({
             ownerId: this.slotIndex,
             position: spawnPos,
-            velocity: arcDir.multiplyScalar(35),
-            radius: 1.5,
-            damage: Math.round(dmg * 0.62),
+            velocity: arcDir.multiplyScalar(34),
+            radius: 1.4,
+            damage: Math.round(dmg * 0.55),
             knockback: 16,
             maxAge: 1.25,
             color: 0xf43f5e,
@@ -973,8 +1022,8 @@ export class Fighter {
 
     if (this.config.id === 'gojo') {
       vfx.spawnUnlimitedVoid(this.position, 4.5);
-      // Only freeze opponent if they are not blocking!
-      if (!opponent.isBlocking) {
+      // Only freeze opponent if they are not blocking and not invulnerable!
+      if (!opponent.isBlocking && opponent.invulnTimer <= 0) {
         opponent.state = 'hitstun';
         opponent.stateTimer = 1.8;
         opponent.velocity.set(0, 0, 0);
@@ -1031,9 +1080,9 @@ export class Fighter {
     vfx: VfxManager,
     cb: CombatCallbacks,
     unblockable = false
-  ) {
-    if (this.invulnTimer > 0 && !unblockable) return;
-    if (this.hp <= 0) return;
+  ): 'hit' | 'blocked' | 'parried' | 'ignored' {
+    if (this.invulnTimer > 0 && !unblockable) return 'ignored';
+    if (this.hp <= 0) return 'ignored';
 
     // Check Perfect Parry (blocking within 0.28s of impact — super crisp & rewarding!)
     if (this.isBlocking && !unblockable) {
@@ -1054,7 +1103,7 @@ export class Fighter {
         cb.onShake(0.35);
         cb.onToast('PARRY PERFEITO!', '#facc15');
         cb.onHit(attacker, this, 0, false, true, true);
-        return;
+        return 'parried';
       }
 
       // Standard Hold Block (uses attacker's Frame Data guard pressure!)
@@ -1077,7 +1126,7 @@ export class Fighter {
         cb.onShake(0.55);
       }
       cb.onHit(attacker, this, chip, false, true, false);
-      return;
+      return 'blocked';
     }
 
     // Brawler Super Armor (e.g. Barba Branca): powers through light M1 pokes during heavy swing!
@@ -1094,7 +1143,7 @@ export class Fighter {
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 0xfbbf24, 10);
       sound.block();
       cb.onHit(attacker, this, armoredDmg, false, false, false);
-      return;
+      return 'hit';
     }
 
     // Direct Hit with Sparking! Zero Combo Damage Scaling & Anti-Infinite Protection!
@@ -1164,6 +1213,7 @@ export class Fighter {
     }
     sound.punch(isHeavy);
     cb.onHit(attacker, this, finalDamage, isHeavy, false, false);
+    return 'hit';
   }
 
   public clampToArena() {
@@ -1385,30 +1435,46 @@ export class Fighter {
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 
-  /** Smooth 60fps animation & guard shield sync for Online Guest rendering (fixes T-pose & frozen attacks!). */
+  /** Smooth 60fps dead-reckoning interpolation, animation & guard shield sync for Online Guest rendering. */
   public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
     this.elapsed += dt;
     if (this.state === 'attack') {
-      this.attackElapsed += dt;
+      this.attackElapsed = Math.min(this.attackDuration, this.attackElapsed + dt);
     }
-    this.position.lerp(targetPos, Math.min(1, dt * 18));
-    // Shortest-angle yaw lerp
+
+    // Dead-reckoning prediction between 30Hz snapshots + instant snap on long teleports (e.g. Gojo Teleport)
+    const dist = this.position.distanceTo(targetPos);
+    if (dist > 6.5) {
+      this.position.copy(targetPos);
+    } else {
+      const predicted = targetPos.clone().addScaledVector(this.velocity, Math.min(0.045, dt));
+      const alpha = 1 - Math.exp(-22 * dt);
+      this.position.lerp(predicted, alpha);
+    }
+    if (this.position.y < 0) this.position.y = 0;
+
+    // Frame-rate independent shortest-angle yaw lerp
     let diff = targetYaw - this.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.yaw += diff * Math.min(1, dt * 18);
+    this.yaw += diff * (1 - Math.exp(-24 * dt));
 
     this.guardShield.visible = this.isBlocking;
     if (this.isBlocking) {
+      const guardPct = this.guard / this.maxGuard;
       const mat = this.guardShield.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(this.guard / this.maxGuard > 0.35 ? 0x38bdf8 : 0xef4444);
+      mat.color.setHex(guardPct > 0.35 ? 0x38bdf8 : 0xef4444);
       mat.opacity = 0.28;
       this.guardShield.rotation.y += dt * 3;
+      this.guardShield.scale.setScalar(0.85 + guardPct * 0.25);
     }
 
     this.rig.root.position.copy(this.position);
     this.rig.root.rotation.y = this.yaw;
     this.animateRig(dt);
+    if (this.guestBisentoSpinning) {
+      this.rig.body.rotation.y += dt * 11;
+    }
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 
