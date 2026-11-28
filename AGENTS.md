@@ -1,4 +1,4 @@
-# Regras Globais do Projeto — Anime Battlegrounds 3D (Always-On)
+# Regras Globais do Projeto — Pelea De Animes (Always-On)
 
 Este projeto é um **Arena Fighter 3D Crossover** em **TypeScript + Three.js + Vite**, com feeling de **Dragon Ball: Sparking! Zero** e **Naruto Shippuden: Ultimate Ninja Storm 4** (e elenco crossover estilo *Jump Force*).
 
