@@ -1,4 +1,4 @@
-export type FighterId = 'gojo' | 'whitebeard' | 'simon';
+export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 

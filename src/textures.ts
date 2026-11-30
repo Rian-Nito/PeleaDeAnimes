@@ -98,6 +98,67 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(cx - 48, eyeY + 116, 96, 12);
+  } else if (id === 'itadori') {
+    // Sharp determined dark brows
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath();
+    ctx.moveTo(cx - 122, eyeY - 48);
+    ctx.lineTo(cx - 26, eyeY - 30);
+    ctx.lineTo(cx - 30, eyeY - 16);
+    ctx.lineTo(cx - 122, eyeY - 34);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(cx + 122, eyeY - 48);
+    ctx.lineTo(cx + 26, eyeY - 30);
+    ctx.lineTo(cx + 30, eyeY - 16);
+    ctx.lineTo(cx + 122, eyeY - 34);
+    ctx.fill();
+
+    // Iconic under-eye Sukuna eye slits
+    ctx.strokeStyle = '#3f2e26';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 105, eyeY + 32);
+    ctx.quadraticCurveTo(cx - 75, eyeY + 42, cx - 45, eyeY + 30);
+    ctx.moveTo(cx + 45, eyeY + 30);
+    ctx.quadraticCurveTo(cx + 75, eyeY + 42, cx + 105, eyeY + 32);
+    ctx.stroke();
+
+    // Shibuya scar across nose bridge/forehead + lip corner scar
+    ctx.fillStyle = '#991b1b';
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, eyeY - 22);
+    ctx.lineTo(cx + 10, eyeY - 38);
+    ctx.lineTo(cx - 4, eyeY + 38);
+    ctx.lineTo(cx - 18, eyeY + 26);
+    ctx.closePath();
+    ctx.fill();
+
+    // Nose
+    ctx.fillStyle = 'rgba(130, 70, 50, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(cx, eyeY + 28);
+    ctx.lineTo(cx - 9, eyeY + 58);
+    ctx.lineTo(cx + 7, eyeY + 60);
+    ctx.closePath();
+    ctx.fill();
+
+    // Serious determined mouth + small mouth corner scar
+    ctx.strokeStyle = '#4a251d';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 42, eyeY + 112);
+    ctx.quadraticCurveTo(cx, eyeY + 106, cx + 44, eyeY + 112);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 34, eyeY + 98);
+    ctx.lineTo(cx + 46, eyeY + 122);
+    ctx.stroke();
   } else {
     // Simon: energetic anime brows + heroic grin
     ctx.fillStyle = '#1e3a8a';

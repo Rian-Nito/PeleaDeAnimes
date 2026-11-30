@@ -36,8 +36,19 @@ function toonMat(
   color: number,
   emissive = 0x000000,
   emissiveIntensity = 0,
-  side: THREE.Side = THREE.FrontSide
+  side: THREE.Side = THREE.FrontSide,
+  flatShading = false
 ) {
+  if (flatShading) {
+    return new THREE.MeshPhongMaterial({
+      color,
+      emissive,
+      emissiveIntensity,
+      side,
+      flatShading: true,
+      shininess: 8,
+    });
+  }
   return new THREE.MeshToonMaterial({
     color,
     emissive,
@@ -48,8 +59,8 @@ function toonMat(
 }
 
 /**
- * E + G: Builds a 2-bone articulated limb with merged segment geometries + sculpted 4-finger/thumb hand or boot.
- * Keeps draw calls ultra-low (~4 draw calls per limb including normal-extruded outlines!).
+- E + G: Builds a 2-bone articulated limb with merged segment geometries + sculpted 4-finger/thumb hand or boot.
+- Keeps draw calls ultra-low (~4 draw calls per limb including normal-extruded outlines!).
  */
 function buildArticulatedLimb(
   upperMat: THREE.Material,
@@ -109,27 +120,96 @@ function buildArticulatedLimb(
 }
 
 /**
- * D: Builds a sculpted anime head with a curved 512x512 face decal plane + separate 3D eye meshes!
+ * Retro PS1/PS2 Tekken-style angular low-poly limb (6-sided faceted segments + sharp silhouette).
+ * Returns the groups AND the individual meshes so forms (Itadori -> Sukuna) can swap cleanly.
+ */
+function buildTekkenLimb(
+  upperMat: THREE.Material,
+  lowerMat: THREE.Material,
+  endMat: THREE.Material,
+  rTop: number,
+  rMid: number,
+  rBot: number,
+  len: number,
+  isLeg: boolean,
+  isRight: boolean
+): {
+  upperGroup: THREE.Group;
+  lowerGroup: THREE.Group;
+  upperMesh: THREE.Object3D;
+  lowerMesh: THREE.Object3D;
+  endMesh: THREE.Object3D;
+} {
+  const upperGroup = new THREE.Group();
+  const half = len * 0.5;
+
+  // Faceted deltoid/hip + tapered hexagonal segment (classic Tekken 3 / PS2 silhouette)
+  const upperGeo = mergeParts([
+    { geo: new THREE.OctahedronGeometry(rTop * 1.08, 0), pos: [0, 0.01, 0], scale: [1.05, 0.95, 1.0] },
+    { geo: new THREE.CylinderGeometry(rTop * 1.04, rMid * 0.96, half, 6), pos: [0, -half * 0.5, 0] },
+  ]);
+  const upperMesh = addNormalOutline(new THREE.Mesh(upperGeo, upperMat), 0.018);
+  upperMesh.castShadow = true;
+  upperGroup.add(upperMesh);
+
+  const lowerGroup = new THREE.Group();
+  lowerGroup.position.y = -half;
+  upperGroup.add(lowerGroup);
+
+  const lowerGeo = mergeParts([
+    { geo: new THREE.OctahedronGeometry(rMid * 0.98, 0), pos: [0, 0, 0] },
+    { geo: new THREE.CylinderGeometry(rMid * 1.05, rBot, half * 0.88, 6), pos: [0, -half * 0.44, 0] },
+  ]);
+  const lowerMesh = addNormalOutline(new THREE.Mesh(lowerGeo, lowerMat), 0.018);
+  lowerMesh.castShadow = true;
+  lowerGroup.add(lowerMesh);
+
+  let endMesh: THREE.Object3D;
+  if (isLeg) {
+    // Angular fighting-game sneaker / foot
+    const shoeGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(rBot * 2.1, 0.13, 0.34), pos: [0, -half * 0.91, 0.09] },
+      { geo: new THREE.CylinderGeometry(rBot * 1.15, rBot * 1.08, 0.14, 6), pos: [0, -half * 0.76, 0] },
+    ]);
+    endMesh = addNormalOutline(new THREE.Mesh(shoeGeo, endMat), 0.018);
+    endMesh.castShadow = true;
+    lowerGroup.add(endMesh);
+  } else {
+    const handScale = rBot / 0.092;
+    const handGeo = createSculptedHandGeometry(handScale, isRight);
+    const hand = new THREE.Mesh(handGeo, endMat);
+    hand.position.y = -half * 0.88;
+    hand.castShadow = true;
+    endMesh = addNormalOutline(hand, 0.015);
+    lowerGroup.add(endMesh);
+  }
+
+  return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh };
+}
+
+/**
+- D: Builds a sculpted anime head with a curved 512x512 face decal plane + separate 3D eye meshes!
  */
 function buildAnimeHead(
   id: FighterId,
   skinMat: THREE.Material,
   irisColor: number,
-  radius = 0.3
+  radius = 0.3,
+  angular = false
 ): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
   const headGroup = new THREE.Group();
 
   // Sculpted head + jawline using LatheGeometry (narrower chin, fuller cranium!)
   const headPts = [
     new THREE.Vector2(0.0, -radius * 0.98),
-    new THREE.Vector2(radius * 0.48, -radius * 0.85),
-    new THREE.Vector2(radius * 0.82, -radius * 0.45),
-    new THREE.Vector2(radius * 0.96, 0.05),
-    new THREE.Vector2(radius * 0.94, radius * 0.55),
+    new THREE.Vector2(radius * 0.44, -radius * 0.85),
+    new THREE.Vector2(radius * 0.8, -radius * 0.45),
+    new THREE.Vector2(radius * 0.95, 0.05),
+    new THREE.Vector2(radius * 0.93, radius * 0.55),
     new THREE.Vector2(radius * 0.65, radius * 0.92),
     new THREE.Vector2(0.0, radius * 1.02),
   ];
-  const skullGeo = new THREE.LatheGeometry(headPts, 18);
+  const skullGeo = new THREE.LatheGeometry(headPts, angular ? 10 : 18);
   const skull = new THREE.Mesh(skullGeo, skinMat);
   skull.castShadow = true;
   headGroup.add(addNormalOutline(skull, 0.02));
@@ -189,9 +269,19 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
   const auraGroup = new THREE.Group();
   const awakeningExtras: THREE.Object3D[] = [];
   const springs: SpringBone[] = [];
+  const baseFormParts: THREE.Object3D[] = [];
+  const awakenedFormParts: THREE.Object3D[] = [];
   root.add(auraGroup);
 
-  const auraColor = id === 'gojo' ? 0x38bdf8 : id === 'whitebeard' ? 0xf59e0b : 0x10b981;
+  const auraColor =
+    id === 'gojo'
+      ? 0x38bdf8
+      : id === 'whitebeard'
+        ? 0xf59e0b
+        : id === 'itadori'
+          ? 0xdc2626
+          : 0x10b981;
+
   const auraRing = new THREE.Mesh(
     new THREE.RingGeometry(0.95, 1.8, 36),
     new THREE.MeshBasicMaterial({
@@ -222,7 +312,13 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
   auraGroup.add(auraShell);
   auraGroup.visible = false;
 
-  const skinMat = toonMat(id === 'whitebeard' ? 0xeab692 : id === 'gojo' ? 0xfae0cf : 0xf4c5a3);
+  const skinMat = toonMat(
+    id === 'whitebeard' ? 0xeab692 : id === 'gojo' ? 0xfae0cf : id === 'itadori' ? 0xf7c9a6 : 0xf4c5a3,
+    0x000000,
+    0,
+    THREE.FrontSide,
+    id === 'itadori'
+  );
   const bootMat = toonMat(0x111827);
 
   let head!: THREE.Group;
@@ -506,6 +602,266 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
     leftLeg.position.set(-0.27, 0.98, 0);
     rightLeg.position.set(0.27, 0.98, 0);
     body.add(leftLeg, rightLeg);
+  } else if (id === 'itadori') {
+    // =========================================================================
+    // ITADORI YUJI (BASE) -> RYOMEN SUKUNA (AWAKENING)
+    // Retro 3D Fighting Game (Tekken 3 / PS2) Angular Low-Poly Aesthetic
+    // =========================================================================
+    const hoodieMat = toonMat(0x1b1d24, 0x090a0f, 0.08, THREE.FrontSide, true);
+    const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
+    const zipperMat = toonMat(0x9ca3af, 0x374151, 0.15, THREE.FrontSide, true);
+    const redAccentMat = toonMat(0xdc2626, 0x7f1d1d, 0.25, THREE.FrontSide, true);
+    const pantsMat = toonMat(0x14161c, 0x000000, 0, THREE.FrontSide, true);
+    const sneakerMat = toonMat(0xdc2626, 0x450a0a, 0.1, THREE.FrontSide, true);
+    const pinkHairMat = toonMat(0xf29ca3, 0x9d174d, 0.12, THREE.FrontSide, true);
+    const undercutMat = toonMat(0x18181b, 0x000000, 0, THREE.FrontSide, true);
+
+    // Sukuna Materials
+    const kimonoMat = toonMat(0xeef2f6, 0x334155, 0.06, THREE.DoubleSide, true);
+    const navyTrimMat = toonMat(0x171d2e, 0x090d16, 0.12, THREE.DoubleSide, true);
+    const tattooMat = new THREE.MeshBasicMaterial({ color: 0x09090b });
+    const sukunaEyeMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const clawMat = toonMat(0x0f0f12, 0x450a0a, 0.2, THREE.FrontSide, true);
+
+    // --- 1. TORSO: ITADORI BLACK ZIP-UP HOODIE (Angular V-Taper) ---
+    const itadoriTorsoGroup = new THREE.Group();
+    const hoodiePts = [
+      new THREE.Vector2(0.0, 1.02),
+      new THREE.Vector2(0.36, 1.02),
+      new THREE.Vector2(0.33, 1.32),
+      new THREE.Vector2(0.46, 1.9),
+      new THREE.Vector2(0.42, 2.02),
+      new THREE.Vector2(0.22, 2.08),
+      new THREE.Vector2(0.0, 2.08),
+    ];
+    const hoodieGeo = new THREE.LatheGeometry(hoodiePts, 8);
+    hoodieGeo.scale(1.06, 1.0, 0.66);
+    const hoodieMesh = new THREE.Mesh(hoodieGeo, hoodieMat);
+    hoodieMesh.castShadow = true;
+    itadoriTorsoGroup.add(addNormalOutline(hoodieMesh, 0.02));
+
+    // Grey center zipper line
+    const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.96, 0.04), zipperMat);
+    zipper.position.set(0, 1.54, 0.295);
+    itadoriTorsoGroup.add(zipper);
+
+    // Structured open hood around neck (black outer + grey inner + red drawstring loops)
+    const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, 0.28, 8, 1, true);
+    hoodOuterGeo.scale(1.12, 1.0, 0.92);
+    const hoodOuter = new THREE.Mesh(hoodOuterGeo, hoodieMat);
+    hoodOuter.position.set(0, 2.12, -0.04);
+    const hoodInner = new THREE.Mesh(hoodOuterGeo, hoodieInnerMat);
+    hoodInner.scale.set(0.94, 0.96, 0.94);
+    hoodInner.position.set(0, 2.12, -0.04);
+    const drawstringsGeo = mergeParts([
+      { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [-0.1, 1.98, 0.27] },
+      { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [0.1, 1.98, 0.27] },
+    ]);
+    itadoriTorsoGroup.add(
+      addNormalOutline(hoodOuter, 0.018),
+      hoodInner,
+      new THREE.Mesh(drawstringsGeo, redAccentMat)
+    );
+    body.add(itadoriTorsoGroup);
+    baseFormParts.push(itadoriTorsoGroup);
+
+    // --- 2. TORSO: SUKUNA WHITE KIMONO + NAVY SCARF + OBI SASH ---
+    const sukunaTorsoGroup = new THREE.Group();
+    const kimonoGeo = new THREE.LatheGeometry(hoodiePts, 8);
+    kimonoGeo.scale(1.09, 1.0, 0.68);
+    const kimonoMesh = new THREE.Mesh(kimonoGeo, kimonoMat);
+    kimonoMesh.castShadow = true;
+    sukunaTorsoGroup.add(addNormalOutline(kimonoMesh, 0.02));
+
+    // Diagonal navy kimono lapel + dark obi waist sash
+    const lapelGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(0.11, 0.95, 0.08), pos: [0.06, 1.58, 0.28], rot: [0, 0, -0.34] },
+      { geo: new THREE.CylinderGeometry(0.38, 0.39, 0.24, 8), pos: [0, 1.15, 0], scale: [1.1, 1, 0.72] },
+    ]);
+    sukunaTorsoGroup.add(addNormalOutline(new THREE.Mesh(lapelGeo, navyTrimMat), 0.018));
+
+    // Chunky folded dark navy scarf around Sukuna's neck
+    const scarfGeo = mergeParts([
+      { geo: new THREE.TorusGeometry(0.28, 0.085, 6, 8), pos: [0, 2.08, 0], rot: [Math.PI / 2, 0, 0] },
+      { geo: new THREE.TorusGeometry(0.25, 0.075, 6, 8), pos: [0, 2.18, -0.01], rot: [Math.PI / 2, 0, 0.1] },
+    ]);
+    sukunaTorsoGroup.add(addNormalOutline(new THREE.Mesh(scarfGeo, navyTrimMat), 0.018));
+
+    // Flowing white kimono lower skirt + hanging navy sash tail on SpringBone
+    const kimonoSkirtPivot = new THREE.Group();
+    kimonoSkirtPivot.position.set(0, 1.08, 0);
+    const kimonoSkirtGeo = new THREE.CylinderGeometry(0.38, 0.56, 0.92, 8, 1, true);
+    kimonoSkirtGeo.scale(1.08, 1.0, 0.7);
+    const kimonoSkirtMesh = new THREE.Mesh(kimonoSkirtGeo, kimonoMat);
+    kimonoSkirtMesh.position.y = -0.45;
+    kimonoSkirtMesh.castShadow = true;
+
+    const sashTail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 0.04), navyTrimMat);
+    sashTail.position.set(-0.08, -0.44, 0.34);
+    sashTail.rotation.z = 0.08;
+    kimonoSkirtPivot.add(addNormalOutline(kimonoSkirtMesh, 0.02), addNormalOutline(sashTail, 0.014));
+    sukunaTorsoGroup.add(kimonoSkirtPivot);
+    springs.push(
+      new SpringBone(kimonoSkirtPivot, { axis: 'x', restAngle: 0.04, stiffness: 65, damping: 9, minAngle: -0.25, maxAngle: 0.4 })
+    );
+
+    sukunaTorsoGroup.visible = false;
+    body.add(sukunaTorsoGroup);
+    awakenedFormParts.push(sukunaTorsoGroup);
+
+    // --- 3. HEAD: SHARED ANGULAR SKULL + ITADORI HAIR vs SUKUNA SWEPT HAIR & TATTOOS ---
+    const { headGroup } = buildAnimeHead('itadori', skinMat, 0x92400e, 0.295, true);
+    head = headGroup;
+    head.position.set(0, 2.44, 0);
+    body.add(head);
+
+    // Dark undercut cap shared by both forms
+    const undercut = new THREE.Mesh(
+      new THREE.SphereGeometry(0.298, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      undercutMat
+    );
+    undercut.position.set(0, 0.05, -0.02);
+    head.add(undercut);
+
+    // Itadori Spiky Forward-Leaning Pink Hair
+    const itadoriHairParts: Parameters<typeof mergeParts>[0] = [
+      { geo: new THREE.SphereGeometry(0.312, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.44), pos: [0, 0.11, -0.01] },
+    ];
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      itadoriHairParts.push({
+        geo: new THREE.ConeGeometry(0.11, 0.34, 4),
+        pos: [Math.cos(angle) * 0.19, 0.3 + (i % 2) * 0.05, Math.sin(angle) * 0.19 - 0.01],
+        rot: [Math.sin(angle) * 0.58, 0, -Math.cos(angle) * 0.58],
+      });
+    }
+    const itadoriHair = addNormalOutline(new THREE.Mesh(mergeParts(itadoriHairParts), pinkHairMat), 0.016);
+    itadoriHair.castShadow = true;
+    head.add(itadoriHair);
+    baseFormParts.push(itadoriHair);
+
+    // Sukuna Swept-Back Sharp Pink Hair + Facial Tattoos + Extra Red Eyes
+    const sukunaHeadGroup = new THREE.Group();
+    const sukunaHairParts: Parameters<typeof mergeParts>[0] = [
+      { geo: new THREE.SphereGeometry(0.31, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), pos: [0, 0.12, -0.03] },
+    ];
+    for (let i = 0; i < 11; i++) {
+      const spread = ((i / 10) - 0.5) * 2.2;
+      sukunaHairParts.push({
+        geo: new THREE.ConeGeometry(0.115, 0.42, 4),
+        pos: [Math.sin(spread) * 0.22, 0.33 + (1 - Math.abs(spread) * 0.3) * 0.08, -0.08 - Math.cos(spread) * 0.12],
+        rot: [-0.85, 0, -spread * 0.45], // Swept sharply backwards!
+      });
+    }
+    const sukunaHair = addNormalOutline(new THREE.Mesh(mergeParts(sukunaHairParts), pinkHairMat), 0.016);
+    sukunaHair.castShadow = true;
+    sukunaHeadGroup.add(sukunaHair);
+
+    // 3D Black Sukuna Facial Marks (forehead, nose bridge, cheeks) + 2nd pair of glowing red eyes
+    const marksGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(0.18, 0.025, 0.02), pos: [0, 0.13, 0.285] },
+      { geo: new THREE.BoxGeometry(0.14, 0.022, 0.02), pos: [0, 0.03, 0.295] },
+      { geo: new THREE.BoxGeometry(0.14, 0.022, 0.02), pos: [-0.15, -0.06, 0.25], rot: [0, -0.45, -0.25] },
+      { geo: new THREE.BoxGeometry(0.14, 0.022, 0.02), pos: [0.15, -0.06, 0.25], rot: [0, 0.45, 0.25] },
+    ]);
+    const extraEyesGeo = mergeParts([
+      { geo: new THREE.SphereGeometry(0.028, 6, 6), pos: [-0.11, -0.045, 0.285], scale: [1.3, 0.55, 0.4] },
+      { geo: new THREE.SphereGeometry(0.028, 6, 6), pos: [0.11, -0.045, 0.285], scale: [1.3, 0.55, 0.4] },
+    ]);
+    sukunaHeadGroup.add(new THREE.Mesh(marksGeo, tattooMat), new THREE.Mesh(extraEyesGeo, sukunaEyeMat));
+    sukunaHeadGroup.visible = false;
+    head.add(sukunaHeadGroup);
+    awakenedFormParts.push(sukunaHeadGroup);
+
+    // --- 4. ARMS: ITADORI ROLLED-UP HOODIE SLEEVES vs SUKUNA WIDE KIMONO SLEEVES ---
+    // Base limbs (black upper hoodie sleeve, bare forearm, skin hand)
+    const lA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, false);
+    const rA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, true);
+    leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
+    rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
+    leftArm.position.set(-0.49, 1.94, 0);
+    rightArm.position.set(0.49, 1.94, 0);
+    body.add(leftArm, rightArm);
+    baseFormParts.push(lA.upperMesh, rA.upperMesh);
+
+    // Sukuna Wide Kimono Sleeves + Dark Wrist Rings + Sharp Claws
+    const makeSukunaSleeve = (armGroup: THREE.Group, forearmGroup: THREE.Group) => {
+      const upperSleeve = addNormalOutline(
+        new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 0.48, 6), kimonoMat),
+        0.018
+      );
+      upperSleeve.position.y = -0.23;
+      upperSleeve.castShadow = true;
+      upperSleeve.visible = false;
+      armGroup.add(upperSleeve);
+      awakenedFormParts.push(upperSleeve);
+
+      const wideCuff = addNormalOutline(
+        new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.3, 6, 1, true), kimonoMat),
+        0.016
+      );
+      wideCuff.position.y = -0.14;
+      wideCuff.visible = false;
+      forearmGroup.add(wideCuff);
+      awakenedFormParts.push(wideCuff);
+
+      const wristMark = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.016, 5, 8), tattooMat);
+      wristMark.rotation.x = Math.PI / 2;
+      wristMark.position.y = -0.34;
+      wristMark.visible = false;
+      forearmGroup.add(wristMark);
+      awakenedFormParts.push(wristMark);
+
+      // Subtle cursed claw tips on Sukuna's hands
+      const clawMesh = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 5), clawMat);
+      clawMesh.rotation.x = Math.PI;
+      clawMesh.position.set(0, -0.5, 0.02);
+      clawMesh.visible = false;
+      forearmGroup.add(clawMesh);
+      awakenedFormParts.push(clawMesh);
+    };
+    makeSukunaSleeve(leftArm, leftForearm);
+    makeSukunaSleeve(rightArm, rightForearm);
+
+    // --- 5. LEGS: ITADORI BAGGY PANTS & RED SNEAKERS vs SUKUNA TABI & SANDALS ---
+    const lL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, false);
+    const rL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, true);
+    leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
+    rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
+    leftLeg.position.set(-0.2, 0.96, 0);
+    rightLeg.position.set(0.2, 0.96, 0);
+    body.add(leftLeg, rightLeg);
+    baseFormParts.push(lL.endMesh, rL.endMesh);
+
+    const makeSukunaSandal = (shinGroup: THREE.Group) => {
+      const sandalGeo = mergeParts([
+        { geo: new THREE.BoxGeometry(0.22, 0.06, 0.34), pos: [0, -0.45, 0.08] },
+        { geo: new THREE.CylinderGeometry(0.11, 0.1, 0.14, 6), pos: [0, -0.36, 0] },
+      ]);
+      const sandal = addNormalOutline(new THREE.Mesh(sandalGeo, navyTrimMat), 0.016);
+      sandal.visible = false;
+      shinGroup.add(sandal);
+      awakenedFormParts.push(sandal);
+    };
+    makeSukunaSandal(leftShin);
+    makeSukunaSandal(rightShin);
+
+    // --- 6. SUKUNA AWAKENING AURA EXTRAS (Malevolent Crimson & Black Slashing Rings) ---
+    for (let i = 0; i < 2; i++) {
+      const slashRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.32 + i * 0.28, 0.045, 6, 20),
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? 0xef4444 : 0x18181b,
+          transparent: true,
+          opacity: 0.85,
+          blending: i === 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
+        })
+      );
+      slashRing.position.y = 1.55;
+      slashRing.rotation.x = Math.PI / 2.6 + i * 0.85;
+      auraGroup.add(slashRing);
+      awakeningExtras.push(slashRing);
+    }
   } else {
     // SIMON (Tengen Toppa Gurren Lagann)
     const jacketMat = toonMat(0x2563eb, 0x1e3a8a, 0.14);
@@ -676,6 +1032,9 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
       if (spiralDrill) {
         spiralDrill.scale.setScalar(active ? 1.55 : 1.0);
       }
+      // Form swap (Itadori -> Sukuna)
+      for (const p of baseFormParts) p.visible = !active;
+      for (const p of awakenedFormParts) p.visible = active;
     },
     updateVisuals(dt: number, elapsed: number, awakened: boolean) {
       // C. Update Secondary Spring Physics (cape, coat, tassel, mustache, hair)
@@ -710,7 +1069,7 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
           );
           awakeningExtras[2].rotation.z += dt * 3;
         }
-        if (id === 'simon') {
+        if (id === 'simon' || id === 'itadori') {
           awakeningExtras.forEach((ring, i) => {
             ring.rotation.z += dt * (4.5 + i * 2);
             ring.rotation.y += dt * (2.5 - i);

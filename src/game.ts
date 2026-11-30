@@ -22,6 +22,60 @@ const HP_BAR_GRADIENTS = [
 ];
 const HP_PIP_COLORS = ['#ef4444', '#facc15', '#4ade80', '#38bdf8', '#c084fc'];
 
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+interface HudCache {
+  lockonIndicator: HTMLElement | null;
+  impactFrame: HTMLElement | null;
+  speedlinesOverlay: HTMLElement | null;
+  cinematicBanner: HTMLElement | null;
+  cineStripe: HTMLElement | null;
+  cineTag: HTMLElement | null;
+  cineTitle: HTMLElement | null;
+  cineQuote: HTMLElement | null;
+  statusToast: HTMLElement | null;
+  netPingPill: HTMLElement | null;
+  trainingPanel: HTMLElement | null;
+  comboDisplay: HTMLElement | null;
+  comboNum: HTMLElement | null;
+  comboDmg: HTMLElement | null;
+  matchTimer: HTMLElement | null;
+  hotbarContainer: HTMLElement | null;
+  slotAwaken: HTMLElement | null;
+  slotUlt: HTMLElement | null;
+  ultSlotName: HTMLElement | null;
+  p1Name: HTMLElement | null;
+  p1Title: HTMLElement | null;
+  p1Portrait: HTMLElement | null;
+  p1HpFill: HTMLElement | null;
+  p1HpUnder: HTMLElement | null;
+  p1HpTrail: HTMLElement | null;
+  p1HpText: HTMLElement | null;
+  p1HpPips: HTMLElement | null;
+  p1GuardFill: HTMLElement | null;
+  p1StormFill: HTMLElement | null;
+  p1StormText: HTMLElement | null;
+  p1AwakenBadge: HTMLElement | null;
+  p2Name: HTMLElement | null;
+  p2Title: HTMLElement | null;
+  p2Portrait: HTMLElement | null;
+  p2HpFill: HTMLElement | null;
+  p2HpUnder: HTMLElement | null;
+  p2HpTrail: HTMLElement | null;
+  p2HpText: HTMLElement | null;
+  p2HpPips: HTMLElement | null;
+  p2GuardFill: HTMLElement | null;
+  p2StormFill: HTMLElement | null;
+  p2StormText: HTMLElement | null;
+  p2AwakenBadge: HTMLElement | null;
+  skillNames: (HTMLElement | null)[];
+  skillCds: (HTMLElement | null)[];
+  tpLastHit: HTMLElement | null;
+  tpFrameData: HTMLElement | null;
+  tpMaxCombo: HTMLElement | null;
+  tpDummyState: HTMLElement | null;
+}
+
 export class BattleGame {
   private canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
@@ -29,6 +83,35 @@ export class BattleGame {
   private camera: THREE.PerspectiveCamera;
   private postFx: ReturnType<typeof createAnimeComposer>;
   private vfx: VfxManager;
+  private abortController = new AbortController();
+  private combatCallbacks: CombatCallbacks;
+  private hud: HudCache;
+
+  // Scratch vectors to avoid per-frame GC allocations
+  private _camForward = new THREE.Vector3();
+  private _camRight = new THREE.Vector3();
+  private _moveDir = new THREE.Vector3();
+  private _remoteMoveCopy = new THREE.Vector3();
+  private _v1 = new THREE.Vector3();
+  private _v2 = new THREE.Vector3();
+  private _v3 = new THREE.Vector3();
+  private _v4 = new THREE.Vector3();
+  private _desiredPos = new THREE.Vector3();
+  private _lookTarget = new THREE.Vector3();
+
+  // HUD dirty-check cache
+  private lastTimerText = '';
+  private lastSpeedlinesVisible = false;
+  private lastSkillNames = ['', '', '', ''];
+  private lastSkillCdTexts = ['', '', '', ''];
+  private lastUltSlotName = '';
+  private lastPingText = '';
+  private lastP1StormText = '';
+  private lastP2StormText = '';
+  private lastTpLastHit = '';
+  private lastTpFrameData = '';
+  private lastTpMaxCombo = '';
+  private lastTpDummyState = '';
 
   private p1: Fighter | null = null;
   private p2: Fighter | null = null;
@@ -45,6 +128,7 @@ export class BattleGame {
   private guestP2TargetPos = new THREE.Vector3(8, 0, -8);
   private guestP1TargetYaw = 0;
   private guestP2TargetYaw = 0;
+  private guestProjGeo = new THREE.SphereGeometry(1, 16, 16);
   private guestProjMeshes: THREE.Mesh[] = [];
   private guestProjStates: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean }[] = [];
 
@@ -126,6 +210,9 @@ export class BattleGame {
     this.onBackToMenuCallback = onBackToMenu;
     this.net = net ?? null;
 
+    this.hud = this.cacheHudElements();
+    this.combatCallbacks = this.createCombatCallbacks();
+
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -151,6 +238,61 @@ export class BattleGame {
     this.bindEvents();
     this.bindTrainingUi();
     this.loop();
+  }
+
+  private cacheHudElements(): HudCache {
+    const byId = (id: string) => document.getElementById(id);
+    return {
+      lockonIndicator: byId('lockon-indicator'),
+      impactFrame: byId('impact-frame'),
+      speedlinesOverlay: byId('speedlines-overlay'),
+      cinematicBanner: byId('cinematic-banner'),
+      cineStripe: byId('cine-stripe'),
+      cineTag: byId('cine-tag'),
+      cineTitle: byId('cine-title'),
+      cineQuote: byId('cine-quote'),
+      statusToast: byId('status-toast'),
+      netPingPill: byId('net-ping-pill'),
+      trainingPanel: byId('training-panel'),
+      comboDisplay: byId('combo-display'),
+      comboNum: byId('combo-num'),
+      comboDmg: byId('combo-dmg'),
+      matchTimer: byId('match-timer'),
+      hotbarContainer: document.querySelector('.hotbar-container'),
+      slotAwaken: byId('slot-awaken'),
+      slotUlt: byId('slot-ult'),
+      ultSlotName: byId('ult-slot-name'),
+      p1Name: byId('p1-name'),
+      p1Title: byId('p1-title'),
+      p1Portrait: byId('p1-portrait'),
+      p1HpFill: byId('p1-hp-fill'),
+      p1HpUnder: byId('p1-hp-under'),
+      p1HpTrail: byId('p1-hp-trail'),
+      p1HpText: byId('p1-hp-text'),
+      p1HpPips: byId('p1-hp-pips'),
+      p1GuardFill: byId('p1-guard-fill'),
+      p1StormFill: byId('p1-storm-fill'),
+      p1StormText: byId('p1-storm-text'),
+      p1AwakenBadge: byId('p1-awaken-badge'),
+      p2Name: byId('p2-name'),
+      p2Title: byId('p2-title'),
+      p2Portrait: byId('p2-portrait'),
+      p2HpFill: byId('p2-hp-fill'),
+      p2HpUnder: byId('p2-hp-under'),
+      p2HpTrail: byId('p2-hp-trail'),
+      p2HpText: byId('p2-hp-text'),
+      p2HpPips: byId('p2-hp-pips'),
+      p2GuardFill: byId('p2-guard-fill'),
+      p2StormFill: byId('p2-storm-fill'),
+      p2StormText: byId('p2-storm-text'),
+      p2AwakenBadge: byId('p2-awaken-badge'),
+      skillNames: [byId('skill-name-0'), byId('skill-name-1'), byId('skill-name-2'), byId('skill-name-3')],
+      skillCds: [byId('skill-cd-0'), byId('skill-cd-1'), byId('skill-cd-2'), byId('skill-cd-3')],
+      tpLastHit: byId('tp-last-hit'),
+      tpFrameData: byId('tp-frame-data'),
+      tpMaxCombo: byId('tp-max-combo'),
+      tpDummyState: byId('tp-dummy-state'),
+    };
   }
 
   /** Builds glowing P1/P2 floor pedestals for the live 3D Character Select stage! */
@@ -294,35 +436,49 @@ export class BattleGame {
   }
 
   private bindTrainingUi() {
-    document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.dummy as TrainingDummyMode;
-        if (!mode) return;
-        this.dummyMode = mode;
-        this.dummyActionTimer = 0.35;
-        document.querySelectorAll('#training-panel .tp-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        if (this.p2) this.p2.setBlocking(mode === 'block');
-        sound.select();
-      });
+    const { signal } = this.abortController;
+    const dummyBtns = document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn');
+    dummyBtns.forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        () => {
+          const mode = btn.dataset.dummy as TrainingDummyMode;
+          if (!mode) return;
+          this.dummyMode = mode;
+          this.dummyActionTimer = 0.35;
+          dummyBtns.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          if (this.p2) this.p2.setBlocking(mode === 'block');
+          sound.select();
+        },
+        { signal }
+      );
     });
 
     const toggleBtn = (id: string, getter: () => boolean, setter: (v: boolean) => void) => {
       const el = document.getElementById(id);
-      el?.addEventListener('click', () => {
-        const next = !getter();
-        setter(next);
-        el.classList.toggle('active', next);
-        sound.select();
-      });
+      el?.addEventListener(
+        'click',
+        () => {
+          const next = !getter();
+          setter(next);
+          el.classList.toggle('active', next);
+          sound.select();
+        },
+        { signal }
+      );
     };
     toggleBtn('tp-inf-storm', () => this.trainingInfStorm, (v) => (this.trainingInfStorm = v));
     toggleBtn('tp-zero-cd', () => this.trainingZeroCd, (v) => (this.trainingZeroCd = v));
     toggleBtn('tp-auto-hp', () => this.trainingAutoHp, (v) => (this.trainingAutoHp = v));
 
-    document.getElementById('tp-reset-btn')?.addEventListener('click', () => {
-      this.resetTrainingPositions();
-    });
+    document.getElementById('tp-reset-btn')?.addEventListener(
+      'click',
+      () => {
+        this.resetTrainingPositions();
+      },
+      { signal }
+    );
   }
 
   private resetTrainingPositions() {
@@ -365,10 +521,10 @@ export class BattleGame {
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteBlocking = msg.blocking;
       if (msg.action && !this.matchEnded) {
-        const cb = this.callbacks();
+        const cb = this.combatCallbacks;
         const a = msg.action;
         if (a.kind === 'jump') this.p2.jump();
-        else if (a.kind === 'dash') this.p2.dash(new THREE.Vector3(a.dirX, 0, a.dirZ), this.p1, this.vfx, cb, a.lateral);
+        else if (a.kind === 'dash') this.p2.dash(this._v1.set(a.dirX, 0, a.dirZ), this.p1, this.vfx, cb, a.lateral);
         else if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
         else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
         else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
@@ -396,7 +552,7 @@ export class BattleGame {
         if (msg.fovKick) this.fovKick = Math.max(this.fovKick, msg.fovKick);
         if (msg.impactFrame) {
           this.impactFrameTimer = Math.max(this.impactFrameTimer, msg.impactFrame);
-          document.getElementById('impact-frame')?.classList.remove('hidden');
+          this.hud.impactFrame?.classList.remove('hidden');
         }
         if (msg.finisherSlot !== undefined) {
           this.finisherZoomTimer = 0.42;
@@ -490,7 +646,7 @@ export class BattleGame {
   private syncGuestProjectiles(list: ProjectileSnapshot[]) {
     while (this.guestProjMeshes.length < list.length) {
       const m = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 16, 16),
+        this.guestProjGeo,
         new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
       );
       this.scene.add(m);
@@ -502,10 +658,11 @@ export class BattleGame {
       const st = this.guestProjStates[i];
       if (i < list.length) {
         const p = list[i];
-        if (!st.active || m.position.distanceToSquared(new THREE.Vector3(p.x, p.y, p.z)) > 64) {
-          m.position.set(p.x, p.y, p.z);
+        this._v1.set(p.x, p.y, p.z);
+        if (!st.active || m.position.distanceToSquared(this._v1) > 64) {
+          m.position.copy(this._v1);
         }
-        st.pos.set(p.x, p.y, p.z);
+        st.pos.copy(this._v1);
         st.vel.set(p.vx, p.vy, p.vz);
         st.active = true;
         m.visible = true;
@@ -556,112 +713,136 @@ export class BattleGame {
     if (prevState !== s.state || prevSkillId !== s.activeSkillId || Math.abs(f.skillElapsed - s.skillElapsed) > 0.08) {
       f.skillElapsed = s.skillElapsed ?? 0;
     }
-    f.skillCooldowns = [...s.skillCooldowns];
+    f.skillCooldowns[0] = s.skillCooldowns[0];
+    f.skillCooldowns[1] = s.skillCooldowns[1];
+    f.skillCooldowns[2] = s.skillCooldowns[2];
+    f.skillCooldowns[3] = s.skillCooldowns[3];
   }
 
   private bindEvents() {
-    window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
-      this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this.postFx.resize(window.innerWidth, window.innerHeight);
-    });
+    const { signal } = this.abortController;
 
-    window.addEventListener('keydown', (e) => {
-      const code = e.code;
-      this.keys.add(code);
-      if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+    window.addEventListener(
+      'resize',
+      () => {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.postFx.resize(window.innerWidth, window.innerHeight);
+      },
+      { signal }
+    );
 
-      if (code === 'Tab') {
-        e.preventDefault();
-        this.lockedOn = !this.lockedOn;
-        const el = document.getElementById('lockon-indicator');
-        if (el) el.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
-      } else if (code === 'Escape') {
-        this.stopMatch();
-        this.onBackToMenuCallback();
-      } else if (code === 'Space') {
-        e.preventDefault();
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
-        else this.p1.jump();
-      } else if (code === 'ShiftLeft' || code === 'KeyQ') {
-        const lateral =
-          (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
-          (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
-        const forwardHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-        const mv = this.getMoveVector();
-        if (this.matchMode === 'online_guest') {
-          this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardHeld ? 0 : lateral });
-        } else {
-          this.p1.dash(mv, this.p2, this.vfx, this.callbacks(), forwardHeld ? 0 : lateral);
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        const code = e.code;
+        this.keys.add(code);
+        if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+
+        if (code === 'Tab') {
+          e.preventDefault();
+          this.lockedOn = !this.lockedOn;
+          if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
+        } else if (code === 'Escape') {
+          this.stopMatch();
+          this.onBackToMenuCallback();
+        } else if (code === 'Space') {
+          e.preventDefault();
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
+          else this.p1.jump();
+        } else if (code === 'ShiftLeft' || code === 'KeyQ') {
+          const lateral =
+            (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+            (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+          const forwardHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
+          const mv = this.getMoveVector();
+          if (this.matchMode === 'online_guest') {
+            this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardHeld ? 0 : lateral });
+          } else {
+            this.p1.dash(mv, this.p2, this.vfx, this.combatCallbacks, forwardHeld ? 0 : lateral);
+          }
+        } else if (code === 'KeyJ') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
+          else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
+        } else if (code === 'KeyF') {
+          if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
+          else this.p1.setBlocking(true);
+        } else if (code === 'KeyT' && this.matchMode === 'training') {
+          this.trainingPanelVisible = !this.trainingPanelVisible;
+          this.hud.trainingPanel?.classList.toggle('hidden', !this.trainingPanelVisible);
+        } else if (code === 'Backspace' && this.matchMode === 'training') {
+          e.preventDefault();
+          this.resetTrainingPositions();
+        } else if (code === 'Digit1') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
+          else this.p1.useSkill(0, this.p2, this.vfx, this.combatCallbacks);
+        } else if (code === 'Digit2') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 1 });
+          else this.p1.useSkill(1, this.p2, this.vfx, this.combatCallbacks);
+        } else if (code === 'Digit3') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 2 });
+          else this.p1.useSkill(2, this.p2, this.vfx, this.combatCallbacks);
+        } else if (code === 'Digit4') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 3 });
+          else this.p1.useSkill(3, this.p2, this.vfx, this.combatCallbacks);
+        } else if (code === 'KeyG') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
+          else this.p1.activateAwakening(this.vfx, this.combatCallbacks);
+        } else if (code === 'KeyR') {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
+          else this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
         }
-      } else if (code === 'KeyJ') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
-        else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
-      } else if (code === 'KeyF') {
-        if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
-        else this.p1.setBlocking(true);
-      } else if (code === 'KeyT' && this.matchMode === 'training') {
-        this.trainingPanelVisible = !this.trainingPanelVisible;
-        document.getElementById('training-panel')?.classList.toggle('hidden', !this.trainingPanelVisible);
-      } else if (code === 'Backspace' && this.matchMode === 'training') {
-        e.preventDefault();
-        this.resetTrainingPositions();
-      } else if (code === 'Digit1') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
-        else this.p1.useSkill(0, this.p2, this.vfx, this.callbacks());
-      } else if (code === 'Digit2') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 1 });
-        else this.p1.useSkill(1, this.p2, this.vfx, this.callbacks());
-      } else if (code === 'Digit3') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 2 });
-        else this.p1.useSkill(2, this.p2, this.vfx, this.callbacks());
-      } else if (code === 'Digit4') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 3 });
-        else this.p1.useSkill(3, this.p2, this.vfx, this.callbacks());
-      } else if (code === 'KeyG') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
-        else this.p1.activateAwakening(this.vfx, this.callbacks());
-      } else if (code === 'KeyR') {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
-        else this.p1.activateUltimate(this.p2, this.vfx, this.callbacks());
-      }
-    });
+      },
+      { signal }
+    );
 
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-      if (e.code === 'KeyF' && this.p1) {
-        if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
-        else this.p1.setBlocking(false);
-      }
-    });
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        this.keys.delete(e.code);
+        if (e.code === 'KeyF' && this.p1) {
+          if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
+          else this.p1.setBlocking(false);
+        }
+      },
+      { signal }
+    );
 
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
-      if (e.button === 0) {
-        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
-        else this.p1.attackM1(this.p2, this.vfx, this.callbacks(), this.getComboRoute());
-      } else if (e.button === 2) {
-        if (this.matchMode === 'online_guest') {
-          this.keys.add('KeyF');
-          this.sendGuestInputNow(true);
-        } else this.p1.setBlocking(true);
-      }
-    });
+    this.canvas.addEventListener(
+      'mousedown',
+      (e) => {
+        if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+        if (e.button === 0) {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
+          else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
+        } else if (e.button === 2) {
+          if (this.matchMode === 'online_guest') {
+            this.keys.add('KeyF');
+            this.sendGuestInputNow(true);
+          } else this.p1.setBlocking(true);
+        }
+      },
+      { signal }
+    );
 
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 2 && this.p1) {
-        if (this.matchMode === 'online_guest') {
-          this.keys.delete('KeyF');
-          this.sendGuestInputNow(false);
-        } else this.p1.setBlocking(false);
-      }
-    });
+    window.addEventListener(
+      'mouseup',
+      (e) => {
+        if (e.button === 2 && this.p1) {
+          if (this.matchMode === 'online_guest') {
+            this.keys.delete('KeyF');
+            this.sendGuestInputNow(false);
+          } else this.p1.setBlocking(false);
+        }
+      },
+      { signal }
+    );
 
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
   }
 
-  private callbacks(): CombatCallbacks {
+  private createCombatCallbacks(): CombatCallbacks {
     const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1 }) => {
       if (this.matchMode === 'online_host' && this.net) {
         this.net.send({ type: 'event_feel', ...feel });
@@ -711,7 +892,7 @@ export class BattleGame {
       },
       onImpactFrame: (duration = 0.07) => {
         this.impactFrameTimer = Math.max(this.impactFrameTimer, duration);
-        document.getElementById('impact-frame')?.classList.remove('hidden');
+        this.hud.impactFrame?.classList.remove('hidden');
         emitFeel({ impactFrame: duration });
       },
       onFovKick: (amount) => {
@@ -741,12 +922,7 @@ export class BattleGame {
     this.cinematicMode = mode;
     this.cinematicFocus = fighter;
 
-    const banner = document.getElementById('cinematic-banner');
-    const stripe = document.getElementById('cine-stripe');
-    const tag = document.getElementById('cine-tag');
-    const title = document.getElementById('cine-title');
-    const quote = document.getElementById('cine-quote');
-
+    const { cinematicBanner: banner, cineStripe: stripe, cineTag: tag, cineTitle: title, cineQuote: quote } = this.hud;
     if (banner && stripe && tag && title && quote) {
       banner.classList.remove('hidden');
       stripe.style.borderColor = fighter.config.primaryColor;
@@ -759,7 +935,7 @@ export class BattleGame {
   }
 
   private showToast(text: string, color: string) {
-    const el = document.getElementById('status-toast');
+    const el = this.hud.statusToast;
     if (!el) return;
     el.textContent = text;
     el.style.color = color;
@@ -817,18 +993,31 @@ export class BattleGame {
     this.camSmoothedAirY = 0;
     this.camLookTarget.set(0, 2, 0);
 
+    // Reset HUD dirty-check cache
+    this.lastTimerText = '';
+    this.lastSpeedlinesVisible = false;
+    this.lastSkillNames.fill('');
+    this.lastSkillCdTexts.fill('');
+    this.lastUltSlotName = '';
+    this.lastPingText = '';
+    this.lastP1StormText = '';
+    this.lastP2StormText = '';
+    this.lastTpLastHit = '';
+    this.lastTpFrameData = '';
+    this.lastTpMaxCombo = '';
+    this.lastTpDummyState = '';
+
     // Populate HUD labels & toggle Training / Ping overlays
     this.setupHudStatic(c1, c2);
-    const lockEl = document.getElementById('lockon-indicator');
-    if (lockEl) lockEl.textContent = 'LOCK-ON: ON';
+    if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = 'LOCK-ON: ON';
     const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest';
-    document.getElementById('net-ping-pill')?.classList.toggle('hidden', !isOnline);
-    document.getElementById('training-panel')?.classList.toggle('hidden', this.matchMode !== 'training' || !this.trainingPanelVisible);
+    this.hud.netPingPill?.classList.toggle('hidden', !isOnline);
+    this.hud.trainingPanel?.classList.toggle('hidden', this.matchMode !== 'training' || !this.trainingPanelVisible);
     if (this.matchMode === 'training') {
       this.p2.setBlocking(this.dummyMode === 'block');
     }
-    document.getElementById('cinematic-banner')?.classList.add('hidden');
-    document.getElementById('combo-display')?.classList.add('hidden');
+    this.hud.cinematicBanner?.classList.add('hidden');
+    this.hud.comboDisplay?.classList.add('hidden');
   }
 
   public stopMatch() {
@@ -836,47 +1025,46 @@ export class BattleGame {
     this.clearFighters();
     this.vfx.clear();
     this.showcaseGroup.visible = true;
-    document.getElementById('cinematic-banner')?.classList.add('hidden');
-    document.getElementById('training-panel')?.classList.add('hidden');
-    document.getElementById('net-ping-pill')?.classList.add('hidden');
+    this.hud.cinematicBanner?.classList.add('hidden');
+    this.hud.trainingPanel?.classList.add('hidden');
+    this.hud.netPingPill?.classList.add('hidden');
   }
 
   private clearFighters() {
     if (this.p1) {
       this.scene.remove(this.p1.rig.root);
+      disposeObject3D(this.p1.rig.root);
       this.p1 = null;
     }
     if (this.p2) {
       this.scene.remove(this.p2.rig.root);
+      disposeObject3D(this.p2.rig.root);
       this.p2 = null;
     }
   }
 
   private setupHudStatic(c1: (typeof FIGHTER_CONFIGS)['gojo'], c2: (typeof FIGHTER_CONFIGS)['gojo']) {
-    const setText = (id: string, txt: string) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = txt;
-    };
-    setText('p1-name', c1.name);
-    setText('p1-title', c1.title);
-    setText('p2-name', c2.name);
-    setText('p2-title', c2.title);
+    if (this.hud.p1Name) this.hud.p1Name.textContent = c1.name;
+    if (this.hud.p1Title) this.hud.p1Title.textContent = c1.title;
+    if (this.hud.p2Name) this.hud.p2Name.textContent = c2.name;
+    if (this.hud.p2Title) this.hud.p2Title.textContent = c2.title;
 
-    const p1Port = document.getElementById('p1-portrait');
-    if (p1Port) {
-      p1Port.style.background = `linear-gradient(135deg, ${c1.primaryColor}, ${c1.secondaryColor})`;
-      p1Port.textContent = c1.name.slice(0, 2);
+    if (this.hud.p1Portrait) {
+      this.hud.p1Portrait.style.background = `linear-gradient(135deg, ${c1.primaryColor}, ${c1.secondaryColor})`;
+      this.hud.p1Portrait.textContent = c1.name.slice(0, 2);
     }
-    const p2Port = document.getElementById('p2-portrait');
-    if (p2Port) {
-      p2Port.style.background = `linear-gradient(135deg, ${c2.primaryColor}, ${c2.secondaryColor})`;
-      p2Port.textContent = c2.name.slice(0, 2);
+    if (this.hud.p2Portrait) {
+      this.hud.p2Portrait.style.background = `linear-gradient(135deg, ${c2.primaryColor}, ${c2.secondaryColor})`;
+      this.hud.p2Portrait.textContent = c2.name.slice(0, 2);
     }
 
     c1.skills.forEach((s, i) => {
-      setText(`skill-name-${i}`, s.name);
+      const el = this.hud.skillNames[i];
+      if (el) el.textContent = s.name;
+      this.lastSkillNames[i] = s.name;
     });
-    setText('ult-slot-name', c1.ultimate.shortName);
+    if (this.hud.ultSlotName) this.hud.ultSlotName.textContent = c1.ultimate.shortName;
+    this.lastUltSlotName = c1.ultimate.shortName;
   }
 
   private getComboRoute(): ComboRoute {
@@ -886,18 +1074,17 @@ export class BattleGame {
   }
 
   private getMoveVector(): THREE.Vector3 {
-    const forward = new THREE.Vector3();
-    this.camera.getWorldDirection(forward);
-    forward.y = 0;
-    forward.normalize();
-    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    this.camera.getWorldDirection(this._camForward);
+    this._camForward.y = 0;
+    this._camForward.normalize();
+    this._camRight.crossVectors(this._camForward, WORLD_UP).normalize();
 
-    const dir = new THREE.Vector3();
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dir.add(forward);
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dir.sub(forward);
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir.add(right);
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir.sub(right);
-    return dir;
+    this._moveDir.set(0, 0, 0);
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this._moveDir.add(this._camForward);
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this._moveDir.sub(this._camForward);
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this._moveDir.add(this._camRight);
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this._moveDir.sub(this._camRight);
+    return this._moveDir;
   }
 
   private finishMatch(winner: Fighter, _loser: Fighter, subtitle: string) {
@@ -924,7 +1111,7 @@ export class BattleGame {
 
   private resolveProjectiles(dt: number) {
     if (!this.p1 || !this.p2) return;
-    const cb = this.callbacks();
+    const cb = this.combatCallbacks;
 
     for (let i = this.vfx.projectiles.length - 1; i >= 0; i--) {
       const p = this.vfx.projectiles[i];
@@ -939,22 +1126,22 @@ export class BattleGame {
           if (p.ownerId === 0) {
             const steer = this.getMoveVector();
             if (steer.lengthSq() > 0.01) {
-              steer.normalize().multiplyScalar(steerSpeed);
-              p.velocity.lerp(steer, Math.min(1, dt * 8));
+              this._v1.copy(steer).normalize().multiplyScalar(steerSpeed);
+              p.velocity.lerp(this._v1, Math.min(1, dt * 8));
             } else {
               // Gentle homing toward target if player isn't steering manually
-              const toT = target.position.clone().add(new THREE.Vector3(0, 2.2, 0)).sub(p.position);
-              if (toT.length() > 1.5) {
-                toT.normalize().multiplyScalar(14);
-                p.velocity.lerp(toT, Math.min(1, dt * 4));
+              this._v1.set(target.position.x, target.position.y + 2.2, target.position.z).sub(p.position);
+              if (this._v1.lengthSq() > 2.25) {
+                this._v1.normalize().multiplyScalar(14);
+                p.velocity.lerp(this._v1, Math.min(1, dt * 4));
               }
             }
           } else {
             // AI smoothly steers Blue toward P1
-            const toT = target.position.clone().add(new THREE.Vector3(0, 2.2, 0)).sub(p.position);
-            if (toT.length() > 1.5) {
-              toT.normalize().multiplyScalar(15);
-              p.velocity.lerp(toT, Math.min(1, dt * 5));
+            this._v1.set(target.position.x, target.position.y + 2.2, target.position.z).sub(p.position);
+            if (this._v1.lengthSq() > 2.25) {
+              this._v1.normalize().multiplyScalar(15);
+              p.velocity.lerp(this._v1, Math.min(1, dt * 5));
             }
           }
           // Keep Blue hovering nicely in mid-air
@@ -962,17 +1149,17 @@ export class BattleGame {
         }
 
         // Gravitational pull + periodic tick damage without destroying Blue (respects invulnTimer & arena bounds!)
-        const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-        const dist = p.position.distanceTo(targetCenter);
+        this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
+        const dist = p.position.distanceTo(this._v2);
         if (target.invulnTimer <= 0 && dist < p.radius + 8.5 && dist > 1.3) {
-          const pullDir = p.position.clone().sub(targetCenter).normalize();
-          target.position.addScaledVector(pullDir, p.pullStrength * dt);
+          this._v3.subVectors(p.position, this._v2).normalize();
+          target.position.addScaledVector(this._v3, p.pullStrength * dt);
           target.clampToArena();
         }
         if (dist <= p.radius + 1.35 && (!p.tickCooldown || p.tickCooldown <= 0)) {
           p.tickCooldown = 0.55;
-          const pullImpulse = p.position.clone().sub(targetCenter).normalize().multiplyScalar(4);
-          target.receiveHit(attacker, p.damage, pullImpulse, false, this.vfx, cb);
+          this._v3.subVectors(p.position, this._v2).normalize().multiplyScalar(4);
+          target.receiveHit(attacker, p.damage, this._v3, false, this.vfx, cb);
           this.vfx.spawnShockwave(p.position, 0x38bdf8, 4.2, 0.25);
         }
         continue;
@@ -1007,32 +1194,32 @@ export class BattleGame {
             cb.onHitstop(0.12);
             cb.onToast('VAZIO ROXO ILIMITADO! (FUSÃO)', '#a855f7');
 
-            const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-            const blastDist = fusionPos.distanceTo(targetCenter);
+            this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
+            const blastDist = fusionPos.distanceTo(this._v2);
             if (blastDist <= 14.5) {
               const dmg = Math.round(185 * attacker.damageMult);
-              const blastDir = targetCenter.clone().sub(fusionPos).normalize();
-              blastDir.y = 0.55;
-              target.receiveHit(attacker, dmg, blastDir.multiplyScalar(34), true, this.vfx, cb);
+              this._v3.subVectors(this._v2, fusionPos).normalize();
+              this._v3.y = 0.55;
+              target.receiveHit(attacker, dmg, this._v3.multiplyScalar(34), true, this.vfx, cb);
             }
             continue;
           }
         }
       }
 
-      const targetCenter = target.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-      const dist = p.position.distanceTo(targetCenter);
+      this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
+      const dist = p.position.distanceTo(this._v2);
 
       if (p.pullStrength > 0 && target.invulnTimer <= 0 && dist < p.radius + 7.5 && dist > 1.2) {
-        const pullDir = p.position.clone().sub(targetCenter).normalize();
-        target.position.addScaledVector(pullDir, p.pullStrength * dt);
+        this._v3.subVectors(p.position, this._v2).normalize();
+        target.position.addScaledVector(this._v3, p.pullStrength * dt);
         target.clampToArena();
       }
 
       if (dist <= p.radius + 1.15 && (!p.hitOnce || !p.piercing)) {
-        const pushDir = p.velocity.clone().normalize();
-        pushDir.y = 0.28;
-        target.receiveHit(attacker, p.damage, pushDir.multiplyScalar(p.knockback), p.damage >= 90, this.vfx, cb);
+        this._v3.copy(p.velocity).normalize();
+        this._v3.y = 0.28;
+        target.receiveHit(attacker, p.damage, this._v3.multiplyScalar(p.knockback), p.damage >= 90, this.vfx, cb);
         this.vfx.spawnShockwave(p.position, p.color, p.radius * 3.2, 0.35);
 
         if (p.piercing) {
@@ -1065,12 +1252,12 @@ export class BattleGame {
     if (!this.running || !this.p1 || !this.p2) {
       // Heroic Storm 4 / Sparking! Zero Character Select 3D Face-Off Camera!
       const t = performance.now() * 0.001;
-      const targetCam = new THREE.Vector3(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
+      this._desiredPos.set(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
       if (Math.abs(this.camera.fov - 52) > 0.1) {
         this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 52, 1 - Math.exp(-8 * dt));
         this.camera.updateProjectionMatrix();
       }
-      this.camera.position.lerp(targetCam, 1 - Math.exp(-6 * dt));
+      this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-6 * dt));
       this.camera.lookAt(0, 1.92, 3.5);
       return;
     }
@@ -1080,51 +1267,53 @@ export class BattleGame {
       const f = this.cinematicFocus;
       const opp = f === this.p1 ? this.p2 : this.p1;
       const progress = 1 - Math.max(0, Math.min(1, this.cinematicTimer / Math.max(0.1, this.cinematicDuration)));
-      const forward = new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
-      const side = new THREE.Vector3(forward.z, 0, -forward.x);
-
-      let desiredPos: THREE.Vector3;
-      let cineLook: THREE.Vector3;
+      const forward = this._v1.set(Math.sin(f.yaw), 0, Math.cos(f.yaw));
+      const side = this._v2.set(forward.z, 0, -forward.x);
 
       if (this.cinematicMode === 'ultimate' && f.config.id === 'gojo') {
         // GOJO UNLIMITED VOID: Low Six-Eyes close-up -> Wide upward sweep framing the Cosmic Black Hole!
         const dist = THREE.MathUtils.lerp(4.2, 9.8, progress);
         const sideAmt = THREE.MathUtils.lerp(1.4, -2.6, progress);
         const height = THREE.MathUtils.lerp(2.3, 3.8, progress);
-        desiredPos = f.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
-        cineLook = f.position.clone().lerp(opp.position, progress * 0.35).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.3, 3.6, progress), 0));
+        this._desiredPos.copy(f.position).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
+        this._desiredPos.y += height;
+        this._lookTarget.copy(f.position).lerp(opp.position, progress * 0.35);
+        this._lookTarget.y += THREE.MathUtils.lerp(2.3, 3.6, progress);
       } else if (this.cinematicMode === 'ultimate' && f.config.id === 'whitebeard') {
         // BARBA BRANCA CATACLISMO: Ultra-low Titan hero shot -> High wide panorama framing the Twin Tsunamis!
         const dist = THREE.MathUtils.lerp(5.2, 14.5, progress);
         const sideAmt = THREE.MathUtils.lerp(2.4, 5.5, progress);
         const height = THREE.MathUtils.lerp(1.75, 7.6, progress);
-        desiredPos = f.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
-        cineLook = f.position.clone().lerp(opp.position, progress * 0.55).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.7, 3.2, progress), 0));
+        this._desiredPos.copy(f.position).addScaledVector(forward, dist).addScaledVector(side, sideAmt);
+        this._desiredPos.y += height;
+        this._lookTarget.copy(f.position).lerp(opp.position, progress * 0.55);
+        this._lookTarget.y += THREE.MathUtils.lerp(2.7, 3.2, progress);
       } else if (this.cinematicMode === 'ultimate' && f.config.id === 'simon') {
         // SIMON GIGA DRILL BREAK: Spiraling orbit around Kamina glasses -> Dramatic diagonal shot of towering Giga Drill!
         const orbitAngle = progress * 1.35;
         const dist = THREE.MathUtils.lerp(4.6, 13.8, progress);
         const height = THREE.MathUtils.lerp(2.2, 5.8, progress);
-        desiredPos = f.position
-          .clone()
-          .add(new THREE.Vector3(0, height, 0))
+        this._desiredPos
+          .copy(f.position)
           .addScaledVector(forward, Math.cos(orbitAngle) * dist)
           .addScaledVector(side, Math.sin(orbitAngle) * dist + 2.5);
-        cineLook = f.position.clone().lerp(opp.position, progress * 0.45).add(new THREE.Vector3(0, THREE.MathUtils.lerp(2.2, 5.2, progress), 0));
+        this._desiredPos.y += height;
+        this._lookTarget.copy(f.position).lerp(opp.position, progress * 0.45);
+        this._lookTarget.y += THREE.MathUtils.lerp(2.2, 5.2, progress);
       } else {
         // AWAKENING: Heroic low-angle power-up orbit!
         const orbit = progress * 0.65;
-        desiredPos = f.position
-          .clone()
-          .add(new THREE.Vector3(0, 2.2 + progress * 0.9, 0))
+        this._desiredPos
+          .copy(f.position)
           .addScaledVector(forward, Math.cos(orbit) * 5.4)
           .addScaledVector(side, Math.sin(orbit) * 3.2 + 1.8);
-        cineLook = f.position.clone().add(new THREE.Vector3(0, 2.1, 0));
+        this._desiredPos.y += 2.2 + progress * 0.9;
+        this._lookTarget.set(f.position.x, f.position.y + 2.1, f.position.z);
       }
 
-      this.clampCameraToArena(desiredPos);
-      this.camera.position.lerp(desiredPos, 1 - Math.exp(-10 * dt));
-      this.camLookTarget.lerp(cineLook, 1 - Math.exp(-14 * dt));
+      this.clampCameraToArena(this._desiredPos);
+      this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-10 * dt));
+      this.camLookTarget.lerp(this._lookTarget, 1 - Math.exp(-14 * dt));
       this.camera.lookAt(this.camLookTarget);
       return;
     }
@@ -1132,17 +1321,14 @@ export class BattleGame {
     // Dramatic M1 Finisher Camera Zoom (Storm 4 / Demon Slayer punchy knockback angle!)
     if (this.finisherZoomTimer > 0 && this.finisherZoomFocus) {
       const f = this.finisherZoomFocus;
-      const forward = new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
-      const side = new THREE.Vector3(forward.z, 0, -forward.x);
-      const desiredPos = f.position
-        .clone()
-        .add(new THREE.Vector3(0, 2.2, 0))
-        .addScaledVector(forward, 3.8)
-        .addScaledVector(side, 3.2);
-      this.clampCameraToArena(desiredPos);
-      this.camera.position.lerp(desiredPos, 1 - Math.exp(-14 * dt));
-      const finLook = new THREE.Vector3(f.position.x + forward.x * 1.5, f.position.y + 1.8, f.position.z + forward.z * 1.5);
-      this.camLookTarget.lerp(finLook, 1 - Math.exp(-18 * dt));
+      const forward = this._v1.set(Math.sin(f.yaw), 0, Math.cos(f.yaw));
+      const side = this._v2.set(forward.z, 0, -forward.x);
+      this._desiredPos.copy(f.position).addScaledVector(forward, 3.8).addScaledVector(side, 3.2);
+      this._desiredPos.y += 2.2;
+      this.clampCameraToArena(this._desiredPos);
+      this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-14 * dt));
+      this._lookTarget.set(f.position.x + forward.x * 1.5, f.position.y + 1.8, f.position.z + forward.z * 1.5);
+      this.camLookTarget.lerp(this._lookTarget, 1 - Math.exp(-18 * dt));
       this.camera.lookAt(this.camLookTarget);
       return;
     }
@@ -1150,46 +1336,41 @@ export class BattleGame {
     // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera (adapts to P2 when Online Guest!)
     const myFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     const oppFighter = this.matchMode === 'online_guest' ? this.p1 : this.p2;
-    let desiredPos: THREE.Vector3;
-    let lookTarget: THREE.Vector3;
     let wallCompression = 0;
 
     if (this.lockedOn) {
-      const meToOpp = oppFighter.position.clone().sub(myFighter.position);
+      const meToOpp = this._v1.subVectors(oppFighter.position, myFighter.position);
       const flatDist = Math.max(3.5, Math.hypot(meToOpp.x, meToOpp.z));
       const verticalGap = Math.abs(myFighter.position.y - oppFighter.position.y);
-      const dir = meToOpp.clone().setY(0).normalize();
-      if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
+      const dir = this._v2.set(meToOpp.x, 0, meToOpp.z);
+      if (dir.lengthSq() < 0.000001) dir.set(0, 0, 1);
+      else dir.normalize();
 
       // Smoothly track airborne elevation (faster ascent on launches, gentle descent on landings!)
       const rawAvgY = (myFighter.position.y + oppFighter.position.y) * 0.5;
       const airRate = rawAvgY > this.camSmoothedAirY ? 8.5 : 5.5;
       this.camSmoothedAirY += (rawAvgY - this.camSmoothedAirY) * (1 - Math.exp(-airRate * dt));
 
-      const right = new THREE.Vector3(-dir.z, 0, dir.x);
+      const right = this._v3.set(-dir.z, 0, dir.x);
       // Pull back automatically when vertical gap is huge (e.g. sky-high launch) so airborne target stays in frame!
       const camBack = 9.4 + Math.min(5.2, flatDist * 0.15) + Math.min(4.2, verticalGap * 0.36);
-      desiredPos = myFighter.position
-        .clone()
+      this._desiredPos
+        .copy(myFighter.position)
         .addScaledVector(dir, -camBack)
-        .addScaledVector(right, 2.35)
-        .add(new THREE.Vector3(0, 4.9 + this.camSmoothedAirY * 0.65, 0));
+        .addScaledVector(right, 2.35);
+      this._desiredPos.y += 4.9 + this.camSmoothedAirY * 0.65;
 
-      lookTarget = myFighter.position
-        .clone()
-        .lerp(oppFighter.position, 0.62);
-      lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82;
+      this._lookTarget.copy(myFighter.position).lerp(oppFighter.position, 0.62);
+      this._lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82;
     } else {
-      const back = new THREE.Vector3(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
-      desiredPos = myFighter.position
-        .clone()
-        .addScaledVector(back, 11)
-        .add(new THREE.Vector3(0, 6, 0));
-      lookTarget = myFighter.position.clone().add(new THREE.Vector3(0, 2, 0));
+      const back = this._v1.set(Math.sin(this.camYaw), 0, Math.cos(this.camYaw));
+      this._desiredPos.copy(myFighter.position).addScaledVector(back, 11);
+      this._desiredPos.y += 6;
+      this._lookTarget.set(myFighter.position.x, myFighter.position.y + 2, myFighter.position.z);
     }
 
-    wallCompression = this.clampCameraToArena(desiredPos);
-    this.camera.position.lerp(desiredPos, 1 - Math.exp(-9.5 * dt));
+    wallCompression = this.clampCameraToArena(this._desiredPos);
+    this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-9.5 * dt));
     this.clampCameraToArena(this.camera.position);
 
     // Apply camera shake (never allowing y below floor safe margin)
@@ -1212,11 +1393,14 @@ export class BattleGame {
     const showSpeedlines =
       this.cinematicTimer > 0 ||
       this.finisherZoomTimer > 0 ||
-      (localF && (localF.state === 'dash' || localF.state === 'ultimate'));
-    document.getElementById('speedlines-overlay')?.classList.toggle('hidden', !showSpeedlines);
+      Boolean(localF && (localF.state === 'dash' || localF.state === 'ultimate'));
+    if (showSpeedlines !== this.lastSpeedlinesVisible) {
+      this.lastSpeedlinesVisible = showSpeedlines;
+      this.hud.speedlinesOverlay?.classList.toggle('hidden', !showSpeedlines);
+    }
 
     // Smoothly damp camera lookTarget so instant teleports / air launches whip-pan cleanly without 1-frame snap!
-    this.camLookTarget.lerp(lookTarget, 1 - Math.exp(-15 * dt));
+    this.camLookTarget.lerp(this._lookTarget, 1 - Math.exp(-15 * dt));
     this.camera.lookAt(this.camLookTarget);
   }
 
@@ -1237,10 +1421,11 @@ export class BattleGame {
         ? fillPct
         : Math.min(100, ((trailHp - barMin) / HP_PER_BAR) * 100);
 
-    const fillEl = document.getElementById(`${prefix}-hp-fill`);
-    const underEl = document.getElementById(`${prefix}-hp-under`);
-    const trailEl = document.getElementById(`${prefix}-hp-trail`);
-    const textEl = document.getElementById(`${prefix}-hp-text`);
+    const isP1 = prefix === 'p1';
+    const fillEl = isP1 ? this.hud.p1HpFill : this.hud.p2HpFill;
+    const underEl = isP1 ? this.hud.p1HpUnder : this.hud.p2HpUnder;
+    const trailEl = isP1 ? this.hud.p1HpTrail : this.hud.p2HpTrail;
+    const textEl = isP1 ? this.hud.p1HpText : this.hud.p2HpText;
 
     if (fillEl) {
       fillEl.style.width = `${Math.max(0, fillPct)}%`;
@@ -1263,7 +1448,7 @@ export class BattleGame {
 
     // Only rebuild stock pips DOM when bar count changes
     if (remainingBars !== lastBarCount) {
-      const pipsEl = document.getElementById(`${prefix}-hp-pips`);
+      const pipsEl = isP1 ? this.hud.p1HpPips : this.hud.p2HpPips;
       if (pipsEl) {
         pipsEl.innerHTML = '';
         for (let b = 0; b < remainingBars; b++) {
@@ -1285,67 +1470,83 @@ export class BattleGame {
     this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, this.p1.hp, Math.min(1, dt * 4.5));
     this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, this.p2.hp, Math.min(1, dt * 4.5));
 
-    const setWidth = (id: string, pct: number) => {
-      const el = document.getElementById(id);
+    const setWidth = (el: HTMLElement | null, pct: number) => {
       if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    };
-    const setText = (id: string, txt: string) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = txt;
     };
 
     this.p1LastBarCount = this.updateMultiBarHp('p1', this.p1.hp, this.p1.maxHp, this.p1HpTrail, this.p1LastBarCount);
-    setWidth('p1-guard-fill', (this.p1.guard / this.p1.maxGuard) * 100);
-    setWidth('p1-storm-fill', this.p1.awakened ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
-    setText(
-      'p1-storm-text',
-      this.p1.awakened
-        ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s`
-        : this.p1.stormGauge >= 100
-          ? 'PRONTO! [G] / [R]'
-          : `STORM ${Math.floor(this.p1.stormGauge)}%`
-    );
+    setWidth(this.hud.p1GuardFill, (this.p1.guard / this.p1.maxGuard) * 100);
+    setWidth(this.hud.p1StormFill, this.p1.awakened ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
+    const p1StormTxt = this.p1.awakened
+      ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s`
+      : this.p1.stormGauge >= 100
+        ? 'PRONTO! [G] / [R]'
+        : `STORM ${Math.floor(this.p1.stormGauge)}%`;
+    if (p1StormTxt !== this.lastP1StormText) {
+      this.lastP1StormText = p1StormTxt;
+      if (this.hud.p1StormText) this.hud.p1StormText.textContent = p1StormTxt;
+    }
 
     this.p2LastBarCount = this.updateMultiBarHp('p2', this.p2.hp, this.p2.maxHp, this.p2HpTrail, this.p2LastBarCount);
-    setWidth('p2-guard-fill', (this.p2.guard / this.p2.maxGuard) * 100);
-    setWidth('p2-storm-fill', this.p2.awakened ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
-    setText(
-      'p2-storm-text',
-      this.p2.awakened ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s` : `STORM ${Math.floor(this.p2.stormGauge)}%`
-    );
+    setWidth(this.hud.p2GuardFill, (this.p2.guard / this.p2.maxGuard) * 100);
+    setWidth(this.hud.p2StormFill, this.p2.awakened ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
+    const p2StormTxt = this.p2.awakened
+      ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s`
+      : `STORM ${Math.floor(this.p2.stormGauge)}%`;
+    if (p2StormTxt !== this.lastP2StormText) {
+      this.lastP2StormText = p2StormTxt;
+      if (this.hud.p2StormText) this.hud.p2StormText.textContent = p2StormTxt;
+    }
 
-    document.getElementById('p1-awaken-badge')?.classList.toggle('hidden', !this.p1.awakened);
-    document.getElementById('p2-awaken-badge')?.classList.toggle('hidden', !this.p2.awakened);
+    this.hud.p1AwakenBadge?.classList.toggle('hidden', !this.p1.awakened);
+    this.hud.p2AwakenBadge?.classList.toggle('hidden', !this.p2.awakened);
 
-    setText('match-timer', this.matchMode === 'training' ? '∞' : String(Math.ceil(this.matchTime)));
+    const timerText = this.matchMode === 'training' ? '∞' : String(Math.ceil(this.matchTime));
+    if (timerText !== this.lastTimerText) {
+      this.lastTimerText = timerText;
+      if (this.hud.matchTimer) this.hud.matchTimer.textContent = timerText;
+    }
 
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
-    document.querySelector('.hotbar-container')?.classList.toggle('awakened-active', localFighter.awakened);
+    this.hud.hotbarContainer?.classList.toggle('awakened-active', localFighter.awakened);
     for (let i = 0; i < 4; i++) {
-      setText(`skill-name-${i}`, localFighter.activeSkills[i].name);
+      const skillName = localFighter.activeSkills[i].name;
+      if (skillName !== this.lastSkillNames[i]) {
+        this.lastSkillNames[i] = skillName;
+        const nameEl = this.hud.skillNames[i];
+        if (nameEl) nameEl.textContent = skillName;
+      }
       const cd = localFighter.skillCooldowns[i];
-      const cdEl = document.getElementById(`skill-cd-${i}`);
-      if (cdEl) {
-        cdEl.textContent = cd > 0 ? cd.toFixed(1) : '';
-        cdEl.style.opacity = cd > 0 ? '1' : '0';
+      const cdText = cd > 0 ? cd.toFixed(1) : '';
+      if (cdText !== this.lastSkillCdTexts[i]) {
+        this.lastSkillCdTexts[i] = cdText;
+        const cdEl = this.hud.skillCds[i];
+        if (cdEl) {
+          cdEl.textContent = cdText;
+          cdEl.style.opacity = cd > 0 ? '1' : '0';
+        }
       }
     }
 
     const awakenReady = !localFighter.awakened && localFighter.stormGauge >= 100;
     const ultReady = localFighter.awakened || localFighter.stormGauge >= 100;
-    document.getElementById('slot-awaken')?.classList.toggle('ready', awakenReady);
-    document.getElementById('slot-ult')?.classList.toggle('ready', ultReady);
-    setText('ult-slot-name', localFighter.config.ultimate.shortName);
+    this.hud.slotAwaken?.classList.toggle('ready', awakenReady);
+    this.hud.slotUlt?.classList.toggle('ready', ultReady);
+    const ultName = localFighter.config.ultimate.shortName;
+    if (ultName !== this.lastUltSlotName) {
+      this.lastUltSlotName = ultName;
+      if (this.hud.ultSlotName) this.hud.ultSlotName.textContent = ultName;
+    }
 
     // Combo counter
-    const comboEl = document.getElementById('combo-display');
+    const comboEl = this.hud.comboDisplay;
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (comboEl && this.comboCount >= 2) {
         comboEl.classList.remove('hidden');
-        setText('combo-num', String(this.comboCount));
-        setText('combo-dmg', `${this.comboDamage} DMG`);
+        if (this.hud.comboNum) this.hud.comboNum.textContent = String(this.comboCount);
+        if (this.hud.comboDmg) this.hud.comboDmg.textContent = `${this.comboDamage} DMG`;
       }
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
@@ -1358,26 +1559,44 @@ export class BattleGame {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
-        document.getElementById('status-toast')?.classList.add('hidden');
+        this.hud.statusToast?.classList.add('hidden');
       }
     }
 
     // Online Ping Telemetry
     if ((this.matchMode === 'online_host' || this.matchMode === 'online_guest') && this.net) {
-      const pingEl = document.getElementById('net-ping-pill');
+      const pingEl = this.hud.netPingPill;
       if (pingEl) {
         const rtt = this.net.rttMs;
-        pingEl.textContent = rtt > 0 ? `PING: ${rtt}ms` : 'PING: --ms';
-        pingEl.style.color = rtt > 130 ? '#ef4444' : rtt > 65 ? '#facc15' : '#4ade80';
+        const pingTxt = rtt > 0 ? `PING: ${rtt}ms` : 'PING: --ms';
+        if (pingTxt !== this.lastPingText) {
+          this.lastPingText = pingTxt;
+          pingEl.textContent = pingTxt;
+          pingEl.style.color = rtt > 130 ? '#ef4444' : rtt > 65 ? '#facc15' : '#4ade80';
+        }
       }
     }
 
     // Training Mode Live Telemetry
     if (this.matchMode === 'training') {
-      setText('tp-last-hit', this.trainingLastHitText);
-      setText('tp-frame-data', this.trainingFrameDataText);
-      setText('tp-max-combo', `${this.trainingMaxComboDmg} DMG`);
-      setText('tp-dummy-state', this.p2.state.toUpperCase());
+      if (this.trainingLastHitText !== this.lastTpLastHit) {
+        this.lastTpLastHit = this.trainingLastHitText;
+        if (this.hud.tpLastHit) this.hud.tpLastHit.textContent = this.trainingLastHitText;
+      }
+      if (this.trainingFrameDataText !== this.lastTpFrameData) {
+        this.lastTpFrameData = this.trainingFrameDataText;
+        if (this.hud.tpFrameData) this.hud.tpFrameData.textContent = this.trainingFrameDataText;
+      }
+      const maxComboTxt = `${this.trainingMaxComboDmg} DMG`;
+      if (maxComboTxt !== this.lastTpMaxCombo) {
+        this.lastTpMaxCombo = maxComboTxt;
+        if (this.hud.tpMaxCombo) this.hud.tpMaxCombo.textContent = maxComboTxt;
+      }
+      const dummyStateTxt = this.p2.state.toUpperCase();
+      if (dummyStateTxt !== this.lastTpDummyState) {
+        this.lastTpDummyState = dummyStateTxt;
+        if (this.hud.tpDummyState) this.hud.tpDummyState.textContent = dummyStateTxt;
+      }
     }
   }
 
@@ -1414,8 +1633,8 @@ export class BattleGame {
       this.dummyActionTimer -= dt;
       const dist = this.p2.position.distanceTo(this.p1.position);
       if (dist > 4.2 && this.p2.canAct()) {
-        const toP1 = this.p1.position.clone().sub(this.p2.position).setY(0).normalize();
-        this.p2.move(toP1, dt, this.p1, true);
+        this._v1.subVectors(this.p1.position, this.p2.position).setY(0).normalize();
+        this.p2.move(this._v1, dt, this.p1, true);
       } else if (this.dummyActionTimer <= 0 && this.p2.canAct()) {
         this.dummyActionTimer = 1.25;
         this.p2.attackM1(this.p1, this.vfx, cb, 'neutral');
@@ -1436,14 +1655,14 @@ export class BattleGame {
     if (this.impactFrameTimer > 0) {
       this.impactFrameTimer -= dt;
       if (this.impactFrameTimer <= 0) {
-        document.getElementById('impact-frame')?.classList.add('hidden');
+        this.hud.impactFrame?.classList.add('hidden');
       }
     }
 
     if (this.cinematicTimer > 0) {
       this.cinematicTimer -= dt;
       if (this.cinematicTimer <= 0) {
-        document.getElementById('cinematic-banner')?.classList.add('hidden');
+        this.hud.cinematicBanner?.classList.add('hidden');
       }
       dt *= 0.25;
     } else if (this.finisherZoomTimer > 0) {
@@ -1497,7 +1716,7 @@ export class BattleGame {
             this.p2ComboDamage = 0;
           }
         }
-        const cb = this.callbacks();
+        const cb = this.combatCallbacks;
         if (this.matchMode !== 'training') {
           this.matchTime = Math.max(0, this.matchTime - dt);
           if (this.matchTime <= 0) {
@@ -1514,7 +1733,7 @@ export class BattleGame {
           this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
         } else if (this.matchMode === 'online_host') {
           this.p2.setBlocking(this.remoteBlocking);
-          this.p2.move(this.remoteMoveVec.clone(), dt, this.p1, true);
+          this.p2.move(this._remoteMoveCopy.copy(this.remoteMoveVec), dt, this.p1, true);
         }
 
         this.p1.update(dt, this.vfx, cb, this.p2);
@@ -1559,5 +1778,25 @@ export class BattleGame {
 
   public dispose() {
     cancelAnimationFrame(this.rafId);
+    this.abortController.abort();
+    this.clearFighters();
+    this.vfx.clear();
+
+    if (this.showcaseP1Rig) {
+      disposeObject3D(this.showcaseP1Rig.root);
+      this.showcaseP1Rig = null;
+    }
+    if (this.showcaseP2Rig) {
+      disposeObject3D(this.showcaseP2Rig.root);
+      this.showcaseP2Rig = null;
+    }
+    this.guestProjGeo.dispose();
+    this.guestProjMeshes.forEach((m) => {
+      (m.material as THREE.Material).dispose();
+      this.scene.remove(m);
+    });
+    this.guestProjMeshes = [];
+    this.guestProjStates = [];
+    this.renderer.dispose();
   }
 }

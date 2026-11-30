@@ -42,6 +42,7 @@ export function loadProgression(): PlayerProgression {
           gojo: parsed.fighterWins?.gojo ?? 0,
           whitebeard: parsed.fighterWins?.whitebeard ?? 0,
           simon: parsed.fighterWins?.simon ?? 0,
+          itadori: parsed.fighterWins?.itadori ?? 0,
         },
       };
     }
@@ -53,7 +54,7 @@ export function loadProgression(): PlayerProgression {
     totalWins: 0,
     totalMatches: 0,
     bestStreak: 0,
-    fighterWins: { gojo: 0, whitebeard: 0, simon: 0 },
+    fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0 },
   };
 }
 
