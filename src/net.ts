@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, FighterId } from './types';
+import { ActionState, FighterId, FighterSkin } from './types';
 import { ComboRoute } from './fighter';
 
 export type NetRole = 'none' | 'host' | 'guest';
@@ -53,23 +53,23 @@ export interface ProjectileSnapshot {
 
 export type FxEventPayload = {
   fx:
-    | 'shockwave'
-    | 'sparks'
-    | 'slash'
-    | 'quake'
-    | 'afterimage'
-    | 'rocks'
-    | 'tsunamis'
-    | 'pillars'
-    | 'haki'
-    | 'stun'
-    | 'domain'
-    | 'drills'
-    | 'gigadrill'
-    | 'blackflash'
-    | 'laser'
-    | 'purple'
-    | 'wallsplat';
+  | 'shockwave'
+  | 'sparks'
+  | 'slash'
+  | 'quake'
+  | 'afterimage'
+  | 'rocks'
+  | 'tsunamis'
+  | 'pillars'
+  | 'haki'
+  | 'stun'
+  | 'domain'
+  | 'drills'
+  | 'gigadrill'
+  | 'blackflash'
+  | 'laser'
+  | 'purple'
+  | 'wallsplat';
   x: number;
   y: number;
   z: number;
@@ -82,15 +82,19 @@ export type FxEventPayload = {
 };
 
 export type NetMessage =
-  | { type: 'lobby_select'; fighter: FighterId }
+  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin }
   | { type: 'lobby_ready'; ready: boolean }
   | { type: 'lobby_rematch_request' }
-  | { type: 'start_match'; p1: FighterId; p2: FighterId }
+  | { type: 'start_match'; p1: FighterId; p2: FighterId; p1Skin?: FighterSkin; p2Skin?: FighterSkin }
   | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; action?: GuestAction }
   | {
       type: 'state_sync';
       seq: number;
       matchTime: number;
+      roundNumber?: number;
+      p1Rounds?: number;
+      p2Rounds?: number;
+      roundTransition?: boolean;
       p1: FighterSnapshot;
       p2: FighterSnapshot;
       p2ComboCount?: number;
@@ -98,21 +102,38 @@ export type NetMessage =
       projectiles?: ProjectileSnapshot[];
     }
   | {
-      type: 'event_feel';
-      shake?: number;
-      hitstop?: number;
-      impactFrame?: number;
-      fovKick?: number;
-      finisherSlot?: 0 | 1;
-    }
+    type: 'event_feel';
+    shake?: number;
+    hitstop?: number;
+    impactFrame?: number;
+    fovKick?: number;
+    finisherSlot?: 0 | 1;
+  }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate' }
   | { type: 'event_toast'; text: string; color: string }
   | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1 }
+  | {
+      type: 'event_round';
+      text: string;
+      color: string;
+      soundKind?: 'ko' | 'tick' | 'fight';
+    }
   | ({ type: 'event_fx' } & FxEventPayload);
 
 const ROOM_PREFIX = 'ab3d-storm-';
+
+const PEER_OPTIONS = {
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ],
+  },
+};
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -127,6 +148,7 @@ export class NetManager {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private lobbyPingTimer: number | null = null;
+  private connectTimeout: number | null = null;
 
   public role: NetRole = 'none';
   public roomCode = '';
@@ -134,10 +156,10 @@ export class NetManager {
   public rttMs = 0;
   public simulatedLatencyMs = 0;
 
-  public onStatus: (text: string, isReady?: boolean) => void = () => {};
-  public onPingUpdate: (rttMs: number) => void = () => {};
-  public onMessage: (msg: NetMessage) => void = () => {};
-  public onDisconnect: () => void = () => {};
+  public onStatus: (text: string, isReady?: boolean) => void = () => { };
+  public onPingUpdate: (rttMs: number) => void = () => { };
+  public onMessage: (msg: NetMessage) => void = () => { };
+  public onDisconnect: () => void = () => { };
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -148,13 +170,20 @@ export class NetManager {
     }
   }
 
+  private clearConnectTimeout() {
+    if (this.connectTimeout !== null) {
+      window.clearTimeout(this.connectTimeout);
+      this.connectTimeout = null;
+    }
+  }
+
   public createRoom() {
     this.disconnect();
     this.role = 'host';
     this.roomCode = generateRoomCode();
     this.onStatus('Criando sala...', false);
 
-    const peer = new Peer(ROOM_PREFIX + this.roomCode);
+    const peer = new Peer(ROOM_PREFIX + this.roomCode, PEER_OPTIONS);
     this.peer = peer;
 
     peer.on('open', () => {
@@ -167,6 +196,12 @@ export class NetManager {
         return;
       }
       this.setupConnection(conn);
+    });
+
+    peer.on('disconnected', () => {
+      if (this.peer && !this.peer.destroyed) {
+        this.peer.reconnect();
+      }
     });
 
     peer.on('error', (err) => {
@@ -197,8 +232,15 @@ export class NetManager {
     this.roomCode = code;
     this.onStatus(`Conectando à sala ${code}...`, false);
 
-    const peer = new Peer();
+    const peer = new Peer(PEER_OPTIONS);
     this.peer = peer;
+
+    this.connectTimeout = window.setTimeout(() => {
+      if (!this.connected) {
+        this.disconnect();
+        this.onStatus(`Tempo esgotado na sala ${code}. Verifique o código ou a rede (NAT/4G).`, false);
+      }
+    }, 12000);
 
     peer.on('open', () => {
       const conn = peer.connect(ROOM_PREFIX + code, { reliable: true });
@@ -206,13 +248,16 @@ export class NetManager {
     });
 
     peer.on('error', (err) => {
+      this.clearConnectTimeout();
       this.onStatus(`Não foi possível entrar (${err.type}). Confira o código.`, false);
     });
   }
 
   private setupConnection(conn: DataConnection) {
     this.conn = conn;
+
     conn.on('open', () => {
+      this.clearConnectTimeout();
       this.connected = true;
       this.sendPing();
       if (this.lobbyPingTimer !== null) window.clearInterval(this.lobbyPingTimer);
@@ -244,7 +289,13 @@ export class NetManager {
       }
     });
 
+    conn.on('error', (err) => {
+      this.clearConnectTimeout();
+      this.onStatus(`Erro P2P: ${err.message || err.type}`, false);
+    });
+
     conn.on('close', () => {
+      this.clearConnectTimeout();
       this.connected = false;
       this.conn = null;
       this.rttMs = 0;
@@ -278,6 +329,7 @@ export class NetManager {
   }
 
   public disconnect() {
+    this.clearConnectTimeout();
     this.connected = false;
     this.role = 'none';
     this.roomCode = '';

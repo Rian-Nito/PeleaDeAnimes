@@ -12,7 +12,7 @@ import { sound } from './audio';
 import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot } from './net';
 import { createAnimeComposer } from './techArt';
 
-const HP_PER_BAR = 800;
+const HP_PER_BAR = 600;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -156,6 +156,12 @@ export class BattleGame {
   private running = false;
   private matchEnded = false;
   private matchTime = 180;
+  private roundNumber = 1;
+  private p1Rounds = 0;
+  private p2Rounds = 0;
+  private roundTransitionTimer = 0;
+  private lastCountdownStage = '';
+  private roundHudEl: HTMLElement | null = null;
   private hitstopTimer = 0;
   private shakeIntensity = 0;
 
@@ -336,7 +342,7 @@ export class BattleGame {
 
   /** Updates the live 3D P1 & P2 models on the Character Select screen with zero memory leaks! */
   public setMenuShowcase(p1Id: FighterId, p2Id: FighterId, awakenPreview = false, p1Skin: FighterSkin = 'default',
-  p2Skin: FighterSkin = 'default') {
+    p2Skin: FighterSkin = 'default') {
     const p1Changed = this.showcaseP1Id !== p1Id || this.showcaseP1Skin !== p1Skin;
     const p2Changed = this.showcaseP2Id !== p2Id || this.showcaseP2Skin !== p2Skin;
     this.showcaseAwaken = awakenPreview;
@@ -524,16 +530,18 @@ export class BattleGame {
 
     if (this.matchMode === 'online_host' && msg.type === 'guest_input') {
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
-      this.remoteBlocking = msg.blocking;
+      this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
       if (msg.action && !this.matchEnded) {
         const cb = this.combatCallbacks;
         const a = msg.action;
         if (a.kind === 'jump') this.p2.jump();
         else if (a.kind === 'dash') this.p2.dash(this._v1.set(a.dirX, 0, a.dirZ), this.p1, this.vfx, cb, a.lateral);
-        else if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
-        else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
-        else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
-        else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
+        else if (this.roundTransitionTimer <= 0) {
+          if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
+          else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
+          else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
+          else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
+        }
       }
       return;
     }
@@ -543,6 +551,11 @@ export class BattleGame {
         if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
         this.lastSyncSeq = msg.seq;
         this.matchTime = msg.matchTime;
+        if (msg.roundNumber !== undefined) this.roundNumber = msg.roundNumber;
+        if (msg.p1Rounds !== undefined) this.p1Rounds = msg.p1Rounds;
+        if (msg.p2Rounds !== undefined) this.p2Rounds = msg.p2Rounds;
+        this.roundTransitionTimer = msg.roundTransition ? 0.5 : 0;
+        this.updateRoundHud();
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
         if (msg.p2ComboCount !== undefined && msg.p2ComboCount >= 2) {
@@ -570,6 +583,11 @@ export class BattleGame {
         else sound.ultimateStart(f.config.id);
       } else if (msg.type === 'event_toast') {
         this.showToast(msg.text, msg.color);
+      } else if (msg.type === 'event_round') {
+        this.showToast(msg.text, msg.color);
+        if (msg.soundKind === 'ko') sound.ko();
+        else if (msg.soundKind === 'fight') sound.awaken();
+        else if (msg.soundKind === 'tick') sound.select();
       } else if (msg.type === 'event_fx') {
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
         if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, 0.4);
@@ -767,6 +785,8 @@ export class BattleGame {
           } else {
             this.p1.dash(mv, this.p2, this.vfx, this.combatCallbacks, forwardHeld ? 0 : lateral);
           }
+        } else if (this.roundTransitionTimer > 0) {
+          return;
         } else if (code === 'KeyJ') {
           if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
           else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
@@ -817,7 +837,7 @@ export class BattleGame {
     this.canvas.addEventListener(
       'mousedown',
       (e) => {
-        if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+        if (!this.running || this.matchEnded || this.roundTransitionTimer > 0 || !this.p1 || !this.p2) return;
         if (e.button === 0) {
           if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
           else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
@@ -875,11 +895,11 @@ export class BattleGame {
           const totF = Math.round((isHeavy ? fd.heavyTotal : fd.lightTotal) * 60);
           this.trainingFrameDataText = `${stF}f / ${totF}f`;
         }
-        if (defender.hp <= 0 && !this.matchEnded) {
+        if (defender.hp <= 0 && !this.matchEnded && this.roundTransitionTimer <= 0) {
           if (this.matchMode === 'training') {
             defender.hp = defender.maxHp;
           } else {
-            this.finishMatch(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
+            this.handleRoundEnd(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
           }
         }
       },
@@ -934,8 +954,8 @@ export class BattleGame {
       stripe.style.boxShadow = `0 0 40px ${fighter.config.primaryColor}88`;
       tag.style.color = fighter.config.primaryColor;
       tag.textContent = mode === 'ultimate' ? `ULTIMATE • ${fighter.config.name}` : `AWAKENING • ${fighter.config.name}`;
-      title.textContent = mode === 'ultimate' ? fighter.config.ultimate.name : fighter.config.awakening.name;
-      quote.textContent = mode === 'ultimate' ? fighter.config.ultimate.quote : fighter.config.awakening.quote;
+      title.textContent = mode === 'ultimate' ? fighter.activeUltimate.name : fighter.config.awakening.name;
+      quote.textContent = mode === 'ultimate' ? fighter.activeUltimate.quote : fighter.config.awakening.quote;
     }
   }
 
@@ -975,7 +995,13 @@ export class BattleGame {
     this.pingAccum = 0;
     this.netSeq = 0;
     this.lastSyncSeq = -1;
-    this.matchTime = 180;
+    this.matchTime = 99;
+    this.roundNumber = 1;
+    this.p1Rounds = 0;
+    this.p2Rounds = 0;
+    this.roundTransitionTimer = 0;
+    this.lastCountdownStage = '';
+    this.updateRoundHud();
     this.matchEnded = false;
     this.running = true;
     this.lockedOn = true;
@@ -1002,7 +1028,7 @@ export class BattleGame {
     this.lastTimerText = '';
     this.lastSpeedlinesVisible = false;
     this.lastSkillNames.fill('');
-    this.lastSkillCdTexts.fill('');
+    this.lastSkillCdTexts.fill('__dirty__');
     this.lastUltSlotName = '';
     this.lastPingText = '';
     this.lastP1StormText = '';
@@ -1091,7 +1117,106 @@ export class BattleGame {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this._moveDir.sub(this._camRight);
     return this._moveDir;
   }
+  private updateRoundHud() {
+    if (!this.roundHudEl && this.hud.matchTimer?.parentElement) {
+      const el = document.createElement('div');
+      el.id = 'md3-round-hud';
+      el.style.cssText =
+        'margin-top:3px;font-size:11px;font-weight:800;letter-spacing:1.2px;color:#facc15;text-shadow:0 1px 4px rgba(0,0,0,0.85);';
+      this.hud.matchTimer.parentElement.appendChild(el);
+      this.roundHudEl = el;
+    }
+    if (!this.roundHudEl) return;
+    if (this.matchMode === 'training') {
+      this.roundHudEl.style.display = 'none';
+      return;
+    }
+    this.roundHudEl.style.display = 'block';
+    const p1Dots = `${this.p1Rounds >= 1 ? '●' : '○'}${this.p1Rounds >= 2 ? '●' : '○'}`;
+    const p2Dots = `${this.p2Rounds >= 1 ? '●' : '○'}${this.p2Rounds >= 2 ? '●' : '○'}`;
+    this.roundHudEl.textContent = `ROUND ${this.roundNumber} • ${p1Dots}  VS  ${p2Dots}`;
+  }
 
+  private broadcastRoundEvent(text: string, color: string, soundKind?: 'ko' | 'tick' | 'fight') {
+    this.showToast(text, color);
+    if (soundKind === 'ko') sound.ko();
+    else if (soundKind === 'fight') sound.awaken();
+    else if (soundKind === 'tick') sound.select();
+
+    if (this.matchMode === 'online_host' && this.net) {
+      this.net.send({ type: 'event_round', text, color, soundKind });
+    }
+  }
+
+  private handleRoundEnd(winner: Fighter, loser: Fighter, subtitle: string) {
+    if (winner === this.p1) this.p1Rounds++;
+    else this.p2Rounds++;
+    this.updateRoundHud();
+
+    // Melhor de 3: primeiro a fazer 2 rounds vence a partida
+    if (this.p1Rounds >= 2 || this.p2Rounds >= 2) {
+      this.finishMatch(winner, loser, `${subtitle} (${this.p1Rounds} - ${this.p2Rounds})`);
+      return;
+    }
+
+    // Inicia transição dinâmica: perdedor se levanta e abre contagem com movimentação livre
+    this.roundTransitionTimer = 4.2;
+    this.lastCountdownStage = 'ko';
+    this.hitstopTimer = 0.14;
+    this.shakeIntensity = 0.75;
+    this.cinematicTimer = 0;
+    this.hud.cinematicBanner?.classList.add('hidden');
+    this.vfx.clear();
+
+    winner.prepareForRoundTransition(false);
+    loser.prepareForRoundTransition(true);
+    this.p1HpTrail = this.p1!.maxHp;
+    this.p2HpTrail = this.p2!.maxHp;
+    this.comboCount = 0;
+    this.comboDamage = 0;
+    this.comboTimer = 0;
+    this.p2ComboCount = 0;
+    this.p2ComboDamage = 0;
+    this.p2ComboTimer = 0;
+    this.hud.comboDisplay?.classList.add('hidden');
+
+    this.broadcastRoundEvent(
+      `ROUND ${this.roundNumber} K.O.! (${this.p1Rounds} - ${this.p2Rounds})`,
+      winner.config.primaryColor,
+      'ko'
+    );
+  }
+
+  private updateRoundTransition(dt: number) {
+    if (this.roundTransitionTimer <= 0 || !this.p1 || !this.p2) return;
+
+    this.roundTransitionTimer -= dt;
+    this.p1.invulnTimer = 0.25;
+    this.p2.invulnTimer = 0.25;
+
+    const t = this.roundTransitionTimer;
+    if (t <= 0) {
+      this.roundTransitionTimer = 0;
+      this.lastCountdownStage = '';
+      this.roundNumber++;
+      this.matchTime = 99;
+      this.updateRoundHud();
+      this.broadcastRoundEvent(`ROUND ${this.roundNumber} — LUTEM!`, '#4ade80', 'fight');
+    } else if (t <= 0.55 && this.lastCountdownStage !== '1') {
+      this.lastCountdownStage = '1';
+      this.broadcastRoundEvent('1', '#facc15', 'tick');
+    } else if (t <= 1.1 && t > 0.55 && this.lastCountdownStage !== '2') {
+      this.lastCountdownStage = '2';
+      this.broadcastRoundEvent('2', '#facc15', 'tick');
+    } else if (t <= 1.65 && t > 1.1 && this.lastCountdownStage !== '3') {
+      this.lastCountdownStage = '3';
+      this.broadcastRoundEvent('3', '#facc15', 'tick');
+    } else if (t <= 2.7 && t > 1.65 && this.lastCountdownStage !== 'title') {
+      this.lastCountdownStage = 'title';
+      this.broadcastRoundEvent(`ROUND ${this.roundNumber + 1}`, '#38bdf8', 'tick');
+    }
+  }
+  
   private finishMatch(winner: Fighter, _loser: Fighter, subtitle: string) {
     this.matchEnded = true;
     sound.ko();
@@ -1484,9 +1609,13 @@ export class BattleGame {
     setWidth(this.hud.p1StormFill, this.p1.awakened ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
     const p1StormTxt = this.p1.awakened
       ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s`
-      : this.p1.stormGauge >= 100
-        ? 'PRONTO! [G] / [R]'
-        : `STORM ${Math.floor(this.p1.stormGauge)}%`;
+      : this.p1.stormExhaustionTimer > 0
+        ? `EXAUSTO ${this.p1.stormExhaustionTimer.toFixed(1)}s`
+        : this.p1.stormGauge >= 100
+          ? 'PRONTO! [G] / [R]'
+          : this.p1.stormGauge >= 50
+            ? `ULT [R] • ${Math.floor(this.p1.stormGauge)}%`
+            : `STORM ${Math.floor(this.p1.stormGauge)}%`;
     if (p1StormTxt !== this.lastP1StormText) {
       this.lastP1StormText = p1StormTxt;
       if (this.hud.p1StormText) this.hud.p1StormText.textContent = p1StormTxt;
@@ -1497,7 +1626,13 @@ export class BattleGame {
     setWidth(this.hud.p2StormFill, this.p2.awakened ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
     const p2StormTxt = this.p2.awakened
       ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s`
-      : `STORM ${Math.floor(this.p2.stormGauge)}%`;
+      : this.p2.stormExhaustionTimer > 0
+        ? `EXAUSTO ${this.p2.stormExhaustionTimer.toFixed(1)}s`
+        : this.p2.stormGauge >= 100
+          ? 'PRONTO! [G] / [R]'
+          : this.p2.stormGauge >= 50
+            ? `ULT [R] • ${Math.floor(this.p2.stormGauge)}%`
+            : `STORM ${Math.floor(this.p2.stormGauge)}%`;
     if (p2StormTxt !== this.lastP2StormText) {
       this.lastP2StormText = p2StormTxt;
       if (this.hud.p2StormText) this.hud.p2StormText.textContent = p2StormTxt;
@@ -1535,10 +1670,10 @@ export class BattleGame {
     }
 
     const awakenReady = !localFighter.awakened && localFighter.stormGauge >= 100;
-    const ultReady = localFighter.awakened || localFighter.stormGauge >= 100;
+    const ultReady = localFighter.awakened || localFighter.stormGauge >= 50;
     this.hud.slotAwaken?.classList.toggle('ready', awakenReady);
     this.hud.slotUlt?.classList.toggle('ready', ultReady);
-    const ultName = localFighter.config.ultimate.shortName;
+    const ultName = localFighter.activeUltimate.shortName;
     if (ultName !== this.lastUltSlotName) {
       this.lastUltSlotName = ultName;
       if (this.hud.ultSlotName) this.hud.ultSlotName.textContent = ultName;
@@ -1722,12 +1857,16 @@ export class BattleGame {
           }
         }
         const cb = this.combatCallbacks;
-        if (this.matchMode !== 'training') {
+        if (this.roundTransitionTimer > 0) {
+          this.updateRoundTransition(dt);
+        } else if (this.matchMode !== 'training') {
           this.matchTime = Math.max(0, this.matchTime - dt);
           if (this.matchTime <= 0) {
-            const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
+            const p1Pct = this.p1.hp / this.p1.maxHp;
+            const p2Pct = this.p2.hp / this.p2.maxHp;
+            const winner = p1Pct >= p2Pct ? this.p1 : this.p2;
             const loser = winner === this.p1 ? this.p2 : this.p1;
-            this.finishMatch(winner, loser, 'Tempo esgotado!');
+            this.handleRoundEnd(winner, loser, 'Tempo esgotado!');
           }
         } else {
           this.updateTrainingMode(dt, cb);
@@ -1735,12 +1874,22 @@ export class BattleGame {
 
         this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
         if (this.matchMode === 'ai') {
-          this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
+          if (this.roundTransitionTimer > 0) {
+            // IA apenas se reposiciona / circula durante a contagem regressiva
+            const toP1 = this._v1.subVectors(this.p1.position, this.p2.position).setY(0);
+            const d = toP1.length();
+            if (d > 0.01) toP1.divideScalar(d);
+            const strafe = this._v2.set(-toP1.z, 0, toP1.x).multiplyScalar(0.6);
+            if (d > 9) strafe.addScaledVector(toP1, 0.7);
+            else if (d < 5) strafe.addScaledVector(toP1, -0.5);
+            this.p2.move(strafe, dt, this.p1, true);
+          } else {
+            this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
+          }
         } else if (this.matchMode === 'online_host') {
-          this.p2.setBlocking(this.remoteBlocking);
+          this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
           this.p2.move(this._remoteMoveCopy.copy(this.remoteMoveVec), dt, this.p1, true);
         }
-
         this.p1.update(dt, this.vfx, cb, this.p2);
         this.p2.update(dt, this.vfx, cb, this.p1);
         this.resolveProjectiles(dt);
@@ -1755,6 +1904,10 @@ export class BattleGame {
               type: 'state_sync',
               seq: ++this.netSeq,
               matchTime: this.matchTime,
+              roundNumber: this.roundNumber,
+              p1Rounds: this.p1Rounds,
+              p2Rounds: this.p2Rounds,
+              roundTransition: this.roundTransitionTimer > 0,
               p1: this.captureSnapshot(this.p1),
               p2: this.captureSnapshot(this.p2),
               p2ComboCount: this.p2ComboCount,

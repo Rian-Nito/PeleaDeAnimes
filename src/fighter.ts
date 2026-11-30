@@ -36,10 +36,13 @@ export class Fighter {
   public maxHp: number;
   public guard = 100;
   public maxGuard = 100;
-  public stormGauge = 40;
+  public stormGauge = 0;
 
   public state: ActionState = 'idle';
   public stateTimer = 0;
+  public getupElapsed = 0;
+  public readonly getupDuration = 1.1;
+  private pendingGetupAfterKnockdown = false;
   public onGround = true;
   public jumpsRemaining = 1;
 
@@ -75,6 +78,8 @@ export class Fighter {
   public skillCooldowns = [0, 0, 0, 0];
   public awakened = false;
   public awakeningTimer = 0;
+  public stormExhaustionTimer = 0;
+  private pendingUltIsTrue = false;
 
   public activeSkillId = '';
   public skillElapsed = 0;
@@ -135,11 +140,65 @@ export class Fighter {
     this.pendingGrabTarget = null;
     this.pendingBisentoQuakeTimer = 0;
     this.pendingBisentoQuakeTarget = null;
+    this.pendingGetupAfterKnockdown = false;
     this.bisentoSpinTimer = 0;
     this.rig.body.rotation.y = 0;
     this.faceTarget(opponent);
     this.rig.root.position.copy(this.position);
     this.rig.root.rotation.y = this.yaw;
+  }
+
+  public prepareForRoundTransition(isLoser: boolean) {
+    this.hp = this.maxHp;
+    this.guard = this.maxGuard;
+    this.awakened = false;
+    this.awakeningTimer = 0;
+    this.stormExhaustionTimer = 0;
+    this.pendingUltIsTrue = false;
+    this.guestBisentoSpinning = false;
+    this.rig.setAwakened(false);
+
+    this.comboStep = 0;
+    this.airComboHits = 0;
+    this.comboResetTimer = 0;
+    this.attackHitDone = false;
+    this.attackConnected = false;
+    this.attackElapsed = 0;
+    this.airSuspendTimer = 0;
+    this.groundBouncePending = false;
+    this.hitsTakenInCombo = 0;
+    this.comboRecoveryResetTimer = 0;
+    this.isBlocking = false;
+    this.wantBlock = false;
+    this.skillCooldowns = [0, 0, 0, 0];
+    this.activeSkillId = '';
+    this.skillElapsed = 0;
+    this.pendingSkillSlot = -1;
+    this.pendingSkillTimer = 0;
+    this.pendingUltTimer = 0;
+    this.pendingUltTarget = null;
+    this.pendingGrabTimer = 0;
+    this.pendingGrabTarget = null;
+    this.pendingBisentoQuakeTimer = 0;
+    this.pendingBisentoQuakeTarget = null;
+    this.bisentoSpinTimer = 0;
+    this.rig.body.rotation.y = 0;
+    this.invulnTimer = 3.0;
+
+    if (isLoser) {
+      // Cai para trás, fica estendido no chão e depois levanta
+      this.state = 'knockdown';
+      this.stateTimer = 1.5;
+      this.pendingGetupAfterKnockdown = true;
+      this.getupElapsed = 0;
+      this.onGround = false;
+      this.velocity.set(-Math.sin(this.yaw) * 9, 5.5, -Math.cos(this.yaw) * 9);
+    } else {
+      this.pendingGetupAfterKnockdown = false;
+      this.state = this.onGround ? 'idle' : 'jump';
+      this.stateTimer = 0;
+      this.velocity.set(0, 0, 0);
+    }
   }
 
   constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3, skin: FighterSkin = 'default') {
@@ -185,6 +244,13 @@ export class Fighter {
     return this.awakened && this.config.awakenedSkills
       ? this.config.awakenedSkills
       : this.config.skills;
+  }
+
+  public get activeUltimate() {
+    const useTrue = this.awakened || (this.state === 'ultimate' && this.pendingUltIsTrue);
+    return useTrue && this.config.awakenedUltimate
+      ? this.config.awakenedUltimate
+      : this.config.ultimate;
   }
 
   public faceTarget(target: Fighter) {
@@ -1030,47 +1096,94 @@ export class Fighter {
 
   public activateUltimate(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
     if (!this.canAct() && !this.canComboCancel()) return false;
-    if (!this.awakened && this.stormGauge < 100) return false;
 
-    if (this.awakened) {
-      this.awakeningTimer = Math.min(this.awakeningTimer, 2.0);
+    const isTrueUlt = this.awakened;
+    if (!isTrueUlt && this.stormGauge < 50) return false;
+
+    if (isTrueUlt) {
+      // CASH-OUT: encerra o Awakening imediatamente e aplica Exaustão pós-Ult
+      this.awakened = false;
+      this.awakeningTimer = 0;
+      this.rig.setAwakened(false);
+      this.stormExhaustionTimer = 4.5;
     } else {
-      this.stormGauge = 0;
+      // Ult Base custa 50% da barra de Storm
+      this.stormGauge = Math.max(0, this.stormGauge - 50);
     }
 
+    this.pendingUltIsTrue = isTrueUlt;
     this.faceTarget(opponent);
     this.state = 'ultimate';
     this.activeSkillId = 'ultimate';
     this.skillElapsed = 0;
-    this.skillStartup = 1.1;
-    this.stateTimer = 1.85;
-    this.invulnTimer = 2.0;
+    this.skillStartup = isTrueUlt ? 1.1 : 0.45;
+    this.stateTimer = isTrueUlt ? 1.85 : 1.0;
+    this.invulnTimer = isTrueUlt ? 2.0 : 1.05;
     this.velocity.set(0, 0, 0);
 
     sound.ultimateStart(this.config.id);
     cb.onCinematic(this, 'ultimate');
-    cb.onShake(0.85);
+    cb.onShake(isTrueUlt ? 0.9 : 0.55);
 
-    if (this.config.id === 'gojo') {
-      vfx.spawnUnlimitedVoid(this.position, 4.5);
-      // Only freeze opponent if they are not blocking and not invulnerable!
-      if (!opponent.isBlocking && opponent.invulnTimer <= 0) {
-        opponent.state = 'hitstun';
-        opponent.stateTimer = 1.8;
-        opponent.velocity.set(0, 0, 0);
+    const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+
+    if (!isTrueUlt) {
+      // === ULTIMATES BASE (50% STORM — rápidas, táticas e comboáveis) ===
+      if (this.config.id === 'gojo') {
+        // Domínio 0.2s: flash rápido que paralisa em raio médio
+        vfx.spawnUnlimitedVoid(this.position, 1.3);
+        vfx.spawnShockwave(this.position, 0x38bdf8, 12, 0.45);
+        if (!opponent.isBlocking && opponent.invulnTimer <= 0 && this.position.distanceTo(opponent.position) <= 16) {
+          opponent.state = 'hitstun';
+          opponent.stateTimer = 0.95;
+          opponent.velocity.set(0, 0, 0);
+        }
+      } else if (this.config.id === 'whitebeard') {
+        // Fratura de Marineford: passo à frente + bolha sísmica
+        this.velocity.x = forward.x * 26;
+        this.velocity.z = forward.z * 26;
+        vfx.spawnQuakeCrack(this.position.clone().add(new THREE.Vector3(0, 2.2, 0)), 4.5);
+        vfx.spawnShockwave(this.position, 0xbae6fd, 9, 0.45);
+      } else if (this.config.id === 'simon') {
+        // Full Drillized: dash perfurante em alta velocidade
+        this.velocity.x = forward.x * 38;
+        this.velocity.z = forward.z * 38;
+        vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
+        vfx.spawnShockwave(this.position, 0x34d399, 9, 0.45);
+      } else {
+        // Itadori Base Ult: investida Kokusen
+        this.velocity.x = forward.x * 32;
+        this.velocity.z = forward.z * 32;
+        vfx.spawnAfterimage(this.position, this.yaw, 0xef4444);
+        vfx.spawnShockwave(this.position, 0xef4444, 9, 0.45);
       }
-    } else if (this.config.id === 'whitebeard') {
-      vfx.spawnQuakeCrack(this.position.clone().add(new THREE.Vector3(0, 3, 0)), 6);
-      vfx.spawnShockwave(this.position, 0x38bdf8, 16, 0.9);
-      vfx.spawnTwinTsunamis(opponent.position, ARENA_RADIUS);
+      this.pendingUltTimer = 0.5;
     } else {
-      this.velocity.y = 14;
-      this.onGround = false;
-      const topPos = this.position.clone().add(new THREE.Vector3(0, 10, 0));
-      vfx.spawnGigaDrill(topPos, opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
+      // === TRUE ULTIMATES (AWAKENING CASH-OUT — cinematográficas e massivas) ===
+      if (this.config.id === 'gojo') {
+        vfx.spawnUnlimitedVoid(this.position, 4.5);
+        if (!opponent.isBlocking && opponent.invulnTimer <= 0) {
+          opponent.state = 'hitstun';
+          opponent.stateTimer = 1.8;
+          opponent.velocity.set(0, 0, 0);
+        }
+      } else if (this.config.id === 'whitebeard') {
+        vfx.spawnQuakeCrack(this.position.clone().add(new THREE.Vector3(0, 3, 0)), 6);
+        vfx.spawnShockwave(this.position, 0x38bdf8, 16, 0.9);
+        vfx.spawnTwinTsunamis(opponent.position, ARENA_RADIUS);
+      } else if (this.config.id === 'simon') {
+        this.velocity.y = 14;
+        this.onGround = false;
+        const topPos = this.position.clone().add(new THREE.Vector3(0, 10, 0));
+        vfx.spawnGigaDrill(topPos, opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
+      } else {
+        // Sukuna: Santuário Malevolente
+        vfx.spawnConquerorHaki(this.position, 22);
+        vfx.spawnShockwave(opponent.position, 0xdc2626, 18, 0.9);
+      }
+      this.pendingUltTimer = 1.15;
     }
 
-    this.pendingUltTimer = 1.15;
     this.pendingUltTarget = opponent;
     return true;
   }
@@ -1080,25 +1193,59 @@ export class Fighter {
     this.pendingUltTarget = null;
     if (!target) return;
 
-    const dmg = Math.round(this.config.ultimate.damage * (this.awakened ? 1.15 : 1.0));
-    sound.ultimateImpact(this.config.id);
-    if (this.config.id === 'gojo') {
-      vfx.spawnShockwave(target.position, 0xa855f7, 20, 1.0);
-      vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 0xa855f7, 30);
-    } else if (this.config.id === 'whitebeard') {
-      vfx.spawnCataclysmPillars(target.position);
-    } else {
-      vfx.spawnShockwave(target.position, 0x10b981, 24, 1.1);
-      vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x34d399, 34);
+    const isTrueUlt = this.pendingUltIsTrue;
+    const ultDef = isTrueUlt && this.config.awakenedUltimate ? this.config.awakenedUltimate : this.config.ultimate;
+    const dmg = ultDef.damage;
+
+    // Ult Base tem alcance tático (precisa conectar perto/médio); True Ult cobre a arena
+    if (!isTrueUlt && this.position.distanceTo(target.position) > 15.5) {
+      cb.onToast('ULTIMATE ERROU!', '#94a3b8');
+      return;
     }
 
-    cb.onImpactFrame(0.08);
-    cb.onFovKick(16);
-    cb.onShake(1.4);
-    cb.onHitstop(0.14);
-    const pushDir = target.position.clone().sub(this.position).normalize();
-    pushDir.y = 0.55;
-    target.receiveHit(this, dmg, pushDir.multiplyScalar(34), true, vfx, cb, false);
+    sound.ultimateImpact(this.config.id);
+    const hitPos = target.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+
+    if (!isTrueUlt) {
+      if (this.config.id === 'gojo') {
+        vfx.spawnBlackFlashRays(hitPos);
+        vfx.spawnShockwave(target.position, 0x38bdf8, 12, 0.55);
+      } else if (this.config.id === 'whitebeard') {
+        vfx.spawnQuakeCrack(hitPos, 6.2);
+        vfx.spawnShockwave(target.position, 0xbae6fd, 14, 0.65);
+      } else if (this.config.id === 'simon') {
+        vfx.spawnGroundDrills(target.position, 0x10b981, 6);
+        vfx.spawnShockwave(target.position, 0x34d399, 13, 0.6);
+      } else {
+        vfx.spawnBlackFlashRays(hitPos);
+      }
+      cb.onImpactFrame(0.05);
+      cb.onFovKick(11);
+      cb.onShake(0.95);
+      cb.onHitstop(0.1);
+      const pushDir = target.position.clone().sub(this.position).normalize();
+      pushDir.y = this.config.id === 'simon' ? 0.85 : 0.4;
+      target.receiveHit(this, dmg, pushDir.multiplyScalar(28), true, vfx, cb, false);
+    } else {
+      if (this.config.id === 'gojo') {
+        vfx.spawnHollowPurpleExplosion(hitPos);
+      } else if (this.config.id === 'whitebeard') {
+        vfx.spawnCataclysmPillars(target.position);
+      } else if (this.config.id === 'simon') {
+        vfx.spawnShockwave(target.position, 0x10b981, 24, 1.1);
+        vfx.spawnHitSparks(hitPos, 0x34d399, 34);
+      } else {
+        vfx.spawnConquerorHaki(target.position, 20);
+        vfx.spawnBlackFlashRays(hitPos);
+      }
+      cb.onImpactFrame(0.08);
+      cb.onFovKick(16);
+      cb.onShake(1.4);
+      cb.onHitstop(0.14);
+      const pushDir = target.position.clone().sub(this.position).normalize();
+      pushDir.y = 0.55;
+      target.receiveHit(this, dmg, pushDir.multiplyScalar(36), true, vfx, cb, false);
+    }
   }
 
   public receiveHit(
@@ -1119,7 +1266,9 @@ export class Fighter {
       if (blockAge <= 0.15) {
         sound.parry();
         this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
-        this.stormGauge = Math.min(100, this.stormGauge + 20);
+        if (!this.awakened && this.stormExhaustionTimer <= 0) {
+          this.stormGauge = Math.min(100, this.stormGauge + 8);
+        }
         this.guard = Math.min(this.maxGuard, this.guard + 25);
         this.invulnTimer = 0.35;
         attacker.state = 'hitstun';
@@ -1138,9 +1287,9 @@ export class Fighter {
 
       // Standard Hold Block (uses attacker's Frame Data guard pressure!)
       const attFd = attacker.config.frameData;
-      const guardDamage = rawDamage >= 250 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight;
+      const guardDamage = rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight;
       this.guard -= guardDamage;
-      const chip = Math.round(rawDamage * (rawDamage >= 250 ? 0.1 : 0.12));
+      const chip = Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
       this.velocity.addScaledVector(impulse, 0.22);
       if (this.guard <= 0) {
@@ -1161,9 +1310,7 @@ export class Fighter {
       return 'blocked';
     }
 
-    // Brawler Super Armor (e.g. Barba Branca):
-    // - Vulnerable to fast M1 interrupts during the first 55% of light M1 startup (lets Simon/Gojo beat him on speed!)
-    // - Super Armor activates in the late swing (>= 55% startup), on Hit 4 Finishers, and during Skills.
+    // Brawler Super Armor (e.g. Barba Branca)
     const inLateAttackArmor =
       this.state === 'attack' &&
       (this.comboStep === 4 || this.attackElapsed >= this.attackStartup * 0.55);
@@ -1176,6 +1323,9 @@ export class Fighter {
     ) {
       const armoredDmg = Math.max(8, Math.round(rawDamage * 0.65));
       this.hp = Math.max(0, this.hp - armoredDmg);
+      if (!this.awakened && this.stormExhaustionTimer <= 0) {
+        this.stormGauge = Math.min(100, this.stormGauge + Math.max(0.8, (armoredDmg / 48) * 1.1));
+      }
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 0xfbbf24, 10);
       sound.block();
       cb.onHit(attacker, this, armoredDmg, false, false, false);
@@ -1186,14 +1336,15 @@ export class Fighter {
     this.hitsTakenInCombo++;
     this.comboRecoveryResetTimer = 1.35;
 
-    // Damage scales down after the 4th consecutive hit (down to 35% floor)
-    const isUltHit = rawDamage >= 250;
-    const scaleMult = isUltHit ? 1.0 : Math.max(0.35, 1 - Math.max(0, this.hitsTakenInCombo - 4) * 0.12);
+    const isUltHit = rawDamage >= 240;
+    const rawScale = 1 - Math.max(0, this.hitsTakenInCombo - 4) * 0.12;
+    const scaleMult = isUltHit
+      ? Math.max(0.75, rawScale) // Garante pelo menos 75% do dano da Ult mesmo no fim de combos longos
+      : Math.max(0.35, rawScale);
     const finalDamage = Math.max(8, Math.round(rawDamage * scaleMult));
 
     this.hp = Math.max(0, this.hp - finalDamage);
     this.isBlocking = false;
-    // Interrupt pending skill startup if hit cleanly!
     this.pendingSkillSlot = -1;
     this.pendingSkillTimer = 0;
 
@@ -1216,16 +1367,22 @@ export class Fighter {
       this.velocity.copy(impulse);
       if (impulse.y > 2) this.onGround = false;
       this.state = isHeavy ? 'knockdown' : 'hitstun';
-      // Hitstun scales with attacker's Frame Data weight so slow Heavy Brawlers still true-combo cleanly!
       this.stateTimer = isHeavy ? 0.72 : attacker.config.frameData.hitstunLight;
     }
 
-    if (!attacker.awakened) {
-      attacker.stormGauge = Math.min(100, attacker.stormGauge + (isHeavy ? 9 : 5));
-    }
-    if (!this.awakened) {
-      // Defender builds Storm faster so Z-Vanish / Comeback is always available!
-      this.stormGauge = Math.min(100, this.stormGauge + (isHeavy ? 14 : 9));
+    // Cadência ABA / Hinokami 2: atacante ganha ~2x mais que o defensor; Ultimates não geram barra
+    // Ganho proporcional ao dano (48 DMG = 1.0x): equilibra personagens lentos/pesados (Barba Branca) com combos rápidos
+    if (!isUltHit && rawDamage > 0) {
+      const dmgFactor = Math.max(0.4, Math.min(2.2, rawDamage / 48));
+      const comboScale = this.hitsTakenInCombo > 4 ? 0.45 : 1.0;
+      const meterMult = dmgFactor * comboScale;
+
+      if (!attacker.awakened && attacker.stormExhaustionTimer <= 0) {
+        attacker.stormGauge = Math.min(100, attacker.stormGauge + (isHeavy ? 4.0 : 2.2) * meterMult);
+      }
+      if (!this.awakened && this.stormExhaustionTimer <= 0) {
+        this.stormGauge = Math.min(100, this.stormGauge + (isHeavy ? 1.8 : 1.0) * meterMult);
+      }
     }
 
     const isHeavyBrawlerHit = !!attacker.config.frameData.hasBrawlerArmor;
@@ -1239,7 +1396,6 @@ export class Fighter {
       cb.onShake(isHeavyBrawlerHit ? 0.62 : 0.38);
       cb.onHitstop(isHeavyBrawlerHit ? 0.1 : 0.06);
     } else if (isHeavyBrawlerHit) {
-      // Even Barba Branca's light swings feel thunderous and heavy!
       vfx.spawnShockwave(this.position, 0xbae6fd, 4.4, 0.3);
       cb.onShake(0.28);
       cb.onHitstop(0.065);
@@ -1354,7 +1510,12 @@ export class Fighter {
 
     // Passive guard regeneration
     if (!this.isBlocking && this.guard < this.maxGuard) {
-      this.guard = Math.min(this.maxGuard, this.guard + dt * 18);
+      const guardRegenRate = this.stormExhaustionTimer > 0 ? 9 : 18;
+      this.guard = Math.min(this.maxGuard, this.guard + dt * guardRegenRate);
+    }
+
+    if (this.stormExhaustionTimer > 0) {
+      this.stormExhaustionTimer = Math.max(0, this.stormExhaustionTimer - dt);
     }
 
     // Awakening countdown
@@ -1363,6 +1524,7 @@ export class Fighter {
       if (this.awakeningTimer <= 0) {
         this.awakened = false;
         this.awakeningTimer = 0;
+        this.stormExhaustionTimer = 4.0;
         this.rig.setAwakened(false);
       }
     }
@@ -1457,18 +1619,30 @@ export class Fighter {
         this.triggerActiveMeleeSwing(opponent, vfx, cb);
       }
     }
-
+        if (this.state === 'getup') {
+      this.getupElapsed += dt;
+    } else {
+      this.getupElapsed = 0;
+    }
     if (this.stateTimer > 0) {
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
         // Wakeup invulnerability after knockdown so you cannot be infinitely OTG-trapped!
         if (this.state === 'knockdown') {
-          this.invulnTimer = Math.max(this.invulnTimer, 0.65);
-          this.hitsTakenInCombo = 0;
-        }
-        if (this.state !== 'block') {
-          this.state = this.onGround ? 'idle' : 'jump';
-        }
+     this.invulnTimer = Math.max(this.invulnTimer, 0.65);
+     this.hitsTakenInCombo = 0;
+     if (this.pendingGetupAfterKnockdown) {
+       this.pendingGetupAfterKnockdown = false;
+       this.state = 'getup';
+       this.stateTimer = this.getupDuration;
+       this.getupElapsed = 0;
+       this.velocity.set(0, 0, 0);
+     } else {
+       this.state = this.onGround ? 'idle' : 'jump';
+     }
+   } else if (this.state !== 'block') {
+     this.state = this.onGround ? 'idle' : 'jump';
+   }
       }
     }
 
@@ -1541,6 +1715,11 @@ export class Fighter {
     } else if (this.state === 'skill' || this.state === 'ultimate') {
       this.skillElapsed += dt;
     }
+    if (this.state === 'getup') {
+    this.getupElapsed += dt;
+    } else {
+    this.getupElapsed = 0;
+    }
 
     // Dead-reckoning prediction between 30Hz snapshots + instant snap on long teleports (e.g. Gojo Teleport)
     const dist = this.position.distanceTo(targetPos);
@@ -1579,6 +1758,76 @@ export class Fighter {
   }
 
   private animateRig(dt: number) {
+    const t = this.elapsed;
+    const lerp = Math.min(1, dt * 16);
+    const {
+      body,
+      leftArm,
+      leftForearm,
+      rightArm,
+      rightForearm,
+      leftLeg,
+      leftShin,
+      rightLeg,
+      rightShin,
+    } = this.rig;
+
+    // 1) Caído de costas estendido no chão (pivô do body fica nos pés em y=0, então y=0.28 mantém costas e cabeça rentes ao chão)
+    if (this.state === 'knockdown' && this.onGround) {
+      const floorLerp = Math.min(1, dt * 14);
+      body.position.y = THREE.MathUtils.lerp(body.position.y, 0.28, floorLerp);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -1.5, floorLerp);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0, floorLerp);
+      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0.06, floorLerp);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.25, floorLerp);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.35, floorLerp);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.2, floorLerp);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.25, floorLerp);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.22, floorLerp);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.38, floorLerp);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.08, floorLerp);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.22, floorLerp);
+      return;
+    }
+
+    // 2) Animação em 2 fases: apoiando no chão -> erguendo o corpo até a postura de luta
+    if (this.state === 'getup') {
+      const p = Math.min(1, this.getupElapsed / Math.max(0.1, this.getupDuration));
+      if (p < 0.45) {
+        const k = easeInOutCubic(p / 0.45);
+        body.position.y = THREE.MathUtils.lerp(0.28, 0.08, k);
+        body.rotation.x = THREE.MathUtils.lerp(-1.5, -0.52, k);
+        body.rotation.y = THREE.MathUtils.lerp(0, 0.2, k);
+        body.rotation.z = Math.sin(k * Math.PI) * 0.14;
+        leftArm.rotation.x = THREE.MathUtils.lerp(0.25, 0.55, k);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(-0.2, -0.45, k);
+        rightArm.rotation.x = THREE.MathUtils.lerp(0.35, -0.25, k);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(-0.25, -0.95, k);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(-0.22, -0.85, k);
+        leftShin.rotation.x = THREE.MathUtils.lerp(0.38, 1.35, k);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(0.08, 0.32, k);
+        rightShin.rotation.x = THREE.MathUtils.lerp(0.22, 0.72, k);
+      } else {
+        const k = easeOutBack((p - 0.45) / 0.55);
+        const clampedK = Math.min(1.05, k);
+        body.position.y = THREE.MathUtils.lerp(0.08, -0.08, clampedK);
+        body.rotation.x = THREE.MathUtils.lerp(-0.52, 0.06, clampedK);
+        body.rotation.y = THREE.MathUtils.lerp(0.2, 0.32, clampedK);
+        body.rotation.z = THREE.MathUtils.lerp(0.14, 0, clampedK);
+        leftArm.rotation.x = THREE.MathUtils.lerp(0.55, -0.48, clampedK);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(-0.45, -1.25, clampedK);
+        rightArm.rotation.x = THREE.MathUtils.lerp(-0.25, -0.32, clampedK);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(-0.95, -1.05, clampedK);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(-0.85, -0.32, clampedK);
+        leftShin.rotation.x = THREE.MathUtils.lerp(1.35, 0.56, clampedK);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(0.32, 0.28, clampedK);
+        rightShin.rotation.x = THREE.MathUtils.lerp(0.72, 0.42, clampedK);
+      }
+      return;
+    }
+
+    body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0, lerp);
+
     if (this.config.id === 'whitebeard') {
       animateWhitebeardRig(
         this.rig,
@@ -1601,21 +1850,6 @@ export class Fighter {
       );
       return;
     }
-
-    const t = this.elapsed;
-    const lerp = Math.min(1, dt * 16);
-    const {
-      body,
-      leftArm,
-      leftForearm,
-      rightArm,
-      rightForearm,
-      leftLeg,
-      leftShin,
-      rightLeg,
-      rightShin,
-    } = this.rig;
-
     const targetBodyY = this.config.id === 'gojo' && this.awakened ? 0.35 + Math.sin(t * 4) * 0.12 : 0;
 
     if (this.state === 'move') {
@@ -1725,6 +1959,7 @@ export class Fighter {
     } else {
       // Fighting Game Idle Combat Stance (bent knees, raised guard elbows, breathing bob!)
       const bob = Math.sin(t * 3.8) * 0.05;
+      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0, lerp);
       body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08 + bob, lerp);
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.06, lerp);
       body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.32, lerp);

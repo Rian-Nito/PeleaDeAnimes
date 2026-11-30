@@ -358,7 +358,7 @@ function initFullGame() {
       card.innerHTML = `
       <div class="card-top">
         <span class="card-anime">${f.anime}</span>
-        <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 800).toFixed(1).replace('.0', '')} BARRAS</span>
+        <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 600).toFixed(1).replace('.0', '')} BARRAS</span>
       </div>
       <div class="card-name">${f.name}</div>
       <div class="card-desc">${f.tagline}</div>

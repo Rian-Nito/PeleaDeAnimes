@@ -36,7 +36,14 @@ export interface FrameData {
   meleeRange: number;
   hasBrawlerArmor?: boolean;
 }
-
+export interface UltimateDef {
+  name: string;
+  shortName: string;
+  quote: string;
+  damage: number;
+  duration: number;
+  colorHex: number;
+}
 export interface FighterConfig {
   id: FighterId;
   name: string;
@@ -63,14 +70,8 @@ export interface FighterConfig {
     cooldownMult: number;
     colorHex: number;
   };
-  ultimate: {
-    name: string;
-    shortName: string;
-    quote: string;
-    damage: number;
-    duration: number;
-    colorHex: number;
-  };
+  ultimate: UltimateDef;
+  awakenedUltimate?: UltimateDef;
 }
 
 export type ActionState =
@@ -79,12 +80,13 @@ export type ActionState =
   | 'jump'
   | 'dash'
   | 'attack'
+  | 'skill'
+  | 'ultimate'
+  | 'awakening'
   | 'block'
   | 'hitstun'
   | 'knockdown'
-  | 'skill'
-  | 'awakening'
-  | 'ultimate';
+  | 'getup';
 
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 

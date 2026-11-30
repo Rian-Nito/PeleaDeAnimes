@@ -169,7 +169,7 @@ export function animateWhitebeardRig(rig: FighterRig, ctx: FighterAnimContext, d
     const rawA = Math.min(
       1,
       Math.max(0, ctx.attackElapsed - ctx.attackStartup) /
-        Math.max(0.08, ctx.attackDuration - ctx.attackStartup)
+      Math.max(0.08, ctx.attackDuration - ctx.attackStartup)
     );
     const a = Math.min(1.14, easeOutBack(rawA));
 

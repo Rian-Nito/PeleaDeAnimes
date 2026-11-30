@@ -12,6 +12,11 @@ export class FighterAI {
   private wantBlockTimer = 0;
   private currentRushRoute: ComboRoute = 'neutral';
 
+  // Gameplan per match: true = save for 100% Awakening; false = spend 50% Base Ults aggressively
+  private wantsAwakening = Math.random() < 0.65;
+  private planInitialized = false;
+  private confirmCheckedForSwing = false;
+
   constructor(difficulty: Difficulty) {
     this.difficulty = difficulty;
   }
@@ -25,8 +30,18 @@ export class FighterAI {
   ) {
     if (self.hp <= 0 || target.hp <= 0) return;
 
+    // Re-roll gameplan at the start of each fresh match
+    if (!this.planInitialized || (self.hp === self.maxHp && self.stormGauge === 0 && !self.awakened)) {
+      this.wantsAwakening = Math.random() < 0.65;
+      this.planInitialized = true;
+    }
+
     if (this.skillBreathTimer > 0) this.skillBreathTimer -= dt;
     if (this.neutralPauseTimer > 0) this.neutralPauseTimer -= dt;
+
+    if (self.state !== 'attack' || !self.attackConnected) {
+      this.confirmCheckedForSwing = false;
+    }
 
     const toTarget = new THREE.Vector3(
       target.position.x - self.position.x,
@@ -60,6 +75,35 @@ export class FighterAI {
       return;
     }
 
+    // Single hit-confirm check per connected finisher swing (prevents 60fps per-frame spam!)
+    if (
+      self.state === 'attack' &&
+      self.attackConnected &&
+      !this.confirmCheckedForSwing &&
+      self.comboStep >= 3 &&
+      self.canComboCancel() &&
+      dist <= 14.5 &&
+      this.skillBreathTimer <= 0
+    ) {
+      this.confirmCheckedForSwing = true;
+      const canFinishMatch = target.hp <= (self.awakened ? 360 : 250);
+      const isEmergencySpend = self.hp / self.maxHp < 0.3 && self.stormGauge < 78;
+      const allowedToSpendHalfBar =
+        !self.awakened &&
+        self.stormGauge >= 50 &&
+        self.stormGauge < 95 &&
+        (!this.wantsAwakening || isEmergencySpend);
+
+      const confirmChance = this.difficulty === 'hard' ? 0.5 : this.difficulty === 'normal' ? 0.32 : 0.15;
+
+      if ((canFinishMatch || allowedToSpendHalfBar) && Math.random() < confirmChance) {
+        if (self.activateUltimate(target, vfx, cb)) {
+          this.skillBreathTimer = 4.2;
+          return;
+        }
+      }
+    }
+
     this.decisionTimer -= dt;
     if (this.decisionTimer <= 0) {
       this.decisionTimer = reaction + Math.random() * 0.22;
@@ -81,22 +125,47 @@ export class FighterAI {
         return;
       }
 
-      // Awakening / Ultimate with clean spacing
-      if (self.stormGauge >= 100 && !self.awakened && dist > 5 && Math.random() < 0.45) {
-        if (Math.random() < 0.6) {
-          self.activateAwakening(vfx, cb);
-          this.skillBreathTimer = 1.6;
+      // 1) Base Ultimate (50% Storm): always for K.O. confirm, otherwise only on Burst gameplan or critical HP
+      if (!self.awakened && self.stormGauge >= 50 && dist <= 14.5 && this.skillBreathTimer <= 0) {
+        const isKillConfirm = target.hp <= 250;
+        if (isKillConfirm && Math.random() < 0.75) {
+          self.activateUltimate(target, vfx, cb);
+          this.skillBreathTimer = 4.0;
           return;
-        } else if (dist < 20 && this.skillBreathTimer <= 0) {
+        }
+
+        const isCriticalComeback = self.hp / self.maxHp < 0.3 && self.stormGauge < 78;
+        if (self.stormGauge < 95 && (!this.wantsAwakening || isCriticalComeback)) {
+          const isPunishWindow = (target.state === 'attack' || target.state === 'skill') && dist < 8.5;
+          const ultChance = isPunishWindow
+            ? (this.difficulty === 'hard' ? 0.38 : this.difficulty === 'normal' ? 0.24 : 0.12)
+            : (this.difficulty === 'hard' ? 0.22 : this.difficulty === 'normal' ? 0.14 : 0.08);
+
+          if (Math.random() < ultChance) {
+            self.activateUltimate(target, vfx, cb);
+            this.skillBreathTimer = 4.5;
+            return;
+          }
+        }
+      }
+
+      // 2) Full Storm (100%): Awakening transformation
+      if (self.stormGauge >= 100 && !self.awakened && dist > 4.5 && Math.random() < 0.75) {
+        self.activateAwakening(vfx, cb);
+        this.skillBreathTimer = 1.6;
+        return;
+      }
+
+      // 3) Awakening True Ultimate Cash-out (near end of timer OR to finish off target)
+      if (self.awakened && dist < 18 && this.skillBreathTimer <= 0) {
+        const shouldCashOut =
+          (self.awakeningTimer < 4.5 && Math.random() < 0.45) ||
+          (target.hp <= 380 && Math.random() < 0.65);
+        if (shouldCashOut) {
           self.activateUltimate(target, vfx, cb);
           this.skillBreathTimer = 4.5;
           return;
         }
-      }
-      if (self.awakened && self.awakeningTimer < 4.5 && dist < 18 && this.skillBreathTimer <= 0 && Math.random() < 0.35) {
-        self.activateUltimate(target, vfx, cb);
-        this.skillBreathTimer = 4.5;
-        return;
       }
 
       // Deliberate Skill usage (gated by skillBreathTimer so fights feel clean!)
@@ -125,7 +194,6 @@ export class FighterAI {
           this.currentRushRoute = routes[Math.floor(Math.random() * routes.length)];
         }
         self.attackM1(target, vfx, cb, this.currentRushRoute);
-        // After finishing a 4-hit combo, take a brief Sparking Zero breath back to neutral!
         if (self.comboStep === 4) {
           this.neutralPauseTimer = this.difficulty === 'hard' ? 0.45 : 0.75;
         }
@@ -136,7 +204,6 @@ export class FighterAI {
     // Readable footsies / circling movement
     const moveVec = new THREE.Vector3();
     if (this.neutralPauseTimer > 0) {
-      // Circle & space out cleanly
       const strafe = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir * 0.85);
       moveVec.add(strafe);
       if (dist < 6.5) moveVec.addScaledVector(dir, -0.45);
