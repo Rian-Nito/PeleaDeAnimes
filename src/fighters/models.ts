@@ -7,8 +7,9 @@ import {
   mergeParts,
   SpringBone,
 } from '../techArt';
-import { createEnergyShaderMaterial } from '../vfxShaders';
+import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
 import { getGearById } from '../progression';
+import { GEAR_MESH_FACTORIES, MountedGearHandle } from './gearMeshes';
 
 export interface FighterRig {
   root: THREE.Group;
@@ -29,11 +30,13 @@ export interface FighterRig {
   quakeFists?: THREE.Object3D[];
   spiralDrill?: THREE.Object3D;
   awakeningExtras: THREE.Object3D[];
+  mountedGear?: Partial<Record<GearSlot, MountedGearHandle>>;
+  mountedMeshIds?: Partial<Record<GearSlot, string | null>>;
   setAwakened: (active: boolean) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
 }
 
-function toonMat(
+export function toonMat(
   color: number,
   emissive = 0x000000,
   emissiveIntensity = 0,
@@ -65,14 +68,14 @@ function tagPart<T extends THREE.Object3D>(
   opts?: {
     isSkin?: boolean;
     isSecondary?: boolean;
-    variant?: 'default' | 'magal';
+    isDefaultMesh?: boolean;
     energyOnlyWhenEquipped?: boolean;
   }
 ): T {
   obj.userData.gearSlot = slot;
   if (opts?.isSkin) obj.userData.isSkin = true;
   if (opts?.isSecondary) obj.userData.isSecondary = true;
-  if (opts?.variant) obj.userData.variant = opts.variant;
+  if (opts?.isDefaultMesh) obj.userData.isDefaultMesh = true;
   if (opts?.energyOnlyWhenEquipped) obj.userData.energyOnlyWhenEquipped = true;
   return obj;
 }
@@ -87,6 +90,10 @@ function inferMeshSlot(obj: THREE.Object3D): GearSlot | null {
 }
 
 export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): void {
+  rig.mountedGear ??= {};
+  rig.mountedMeshIds ??= {};
+
+  const slots: GearSlot[] = ['head', 'torso', 'body', 'weapon'];
   const slotMap = {
     head: getGearById(loadout?.head ?? null),
     torso: getGearById(loadout?.torso ?? null),
@@ -94,18 +101,36 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
     weapon: getGearById(loadout?.weapon ?? null),
   };
 
+  // 1. Monta ou desmonta geometrias 3D customizadas sob demanda (com cache por meshId)
+  for (const slot of slots) {
+    const targetMeshId = slotMap[slot]?.meshId ?? null;
+    if (rig.mountedMeshIds[slot] === targetMeshId) continue;
+
+    const prev = rig.mountedGear[slot];
+    if (prev) {
+      for (const r of prev.roots) {
+        r.parent?.remove(r);
+        disposeObject3D(r);
+      }
+      delete rig.mountedGear[slot];
+    }
+
+    if (targetMeshId && GEAR_MESH_FACTORIES[targetMeshId]) {
+      rig.mountedGear[slot] = GEAR_MESH_FACTORIES[targetMeshId](rig);
+    }
+    rig.mountedMeshIds[slot] = targetMeshId;
+  }
+
+  // 2. Alterna malhas padrão substituíveis e aplica cores/emissive por slot
   rig.root.traverse((obj) => {
     const slot = inferMeshSlot(obj);
     if (!slot) return;
 
-    // Alterna malhas exclusivas Magalhães vs Padrão por slot
-    if (obj.userData?.variant) {
-      const wantMagal = slotMap[slot]?.variantTag === 'magal';
-      obj.visible = obj.userData.variant === (wantMagal ? 'magal' : 'default');
+    if (obj.userData?.isDefaultMesh) {
+      obj.visible = !rig.mountedMeshIds?.[slot];
     }
 
-    if (!(obj instanceof THREE.Mesh)) return;
-    if (obj.userData?.isSkin) return;
+    if (!(obj instanceof THREE.Mesh) || obj.userData?.isSkin) return;
 
     const rawMat = obj.material as THREE.Material & {
       color?: THREE.Color;
@@ -114,10 +139,8 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
       roughness?: number;
       side?: THREE.Side;
     };
-    // Ignora contornos cel-shading (BackSide preto)
     if (!rawMat || rawMat.side === THREE.BackSide || !rawMat.color) return;
 
-    // Clona o material na 1ª vez para que pintar o torso nunca vaze para pernas/braços
     if (!obj.userData.matCloned) {
       obj.material = rawMat.clone();
       obj.userData.matCloned = true;
@@ -133,7 +156,6 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
 
     const equipped = slotMap[slot];
 
-    // Orbes de energia nos punhos (Gojo/Itadori) aparecem ao equipar item de arma/energia
     if (obj.userData.energyOnlyWhenEquipped) {
       obj.visible = Boolean(equipped);
     }
@@ -168,7 +190,7 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
   });
 }
 
-function buildArticulatedLimb(
+export function buildArticulatedLimb(
   upperMat: THREE.Material,
   lowerMat: THREE.Material,
   endMat: THREE.Material,
@@ -395,6 +417,8 @@ export function buildFighterRig(
   const springs: SpringBone[] = [];
   const baseFormParts: THREE.Object3D[] = [];
   const awakenedFormParts: THREE.Object3D[] = [];
+  const mountedGear: Partial<Record<GearSlot, MountedGearHandle>> = {};
+  const mountedMeshIds: Partial<Record<GearSlot, string | null>> = {};
   root.add(auraGroup);
 
   const auraColor =
@@ -482,12 +506,12 @@ export function buildFighterRig(
     torsoGeo.scale(1.06, 1.0, 0.64);
     const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
     torsoMesh.castShadow = true;
-    tagPart(torsoMesh, 'torso');
+    tagPart(torsoMesh, 'torso', { isDefaultMesh: true });
     body.add(addNormalOutline(torsoMesh, 0.022));
 
     const button = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), goldMat);
     button.position.set(0.09, 2.1, 0.23);
-    tagPart(button, 'torso', { isSecondary: true });
+    tagPart(button, 'torso', { isSecondary: true, isDefaultMesh: true });
     body.add(button);
 
     const coatPivot = new THREE.Group();
@@ -496,7 +520,7 @@ export function buildFighterRig(
     skirtGeo.scale(1.06, 1.0, 0.68);
     const skirtMesh = new THREE.Mesh(skirtGeo, coatSideMat);
     skirtMesh.position.y = -0.24;
-    tagPart(skirtMesh, 'torso');
+    tagPart(skirtMesh, 'torso', { isDefaultMesh: true });
     coatPivot.add(addNormalOutline(skirtMesh, 0.02));
     body.add(coatPivot);
     springs.push(new SpringBone(coatPivot, { axis: 'x', restAngle: 0.04, stiffness: 80, damping: 10, minAngle: -0.25, maxAngle: 0.35 }));
@@ -511,7 +535,7 @@ export function buildFighterRig(
     const blindGeo = new THREE.CylinderGeometry(0.315, 0.305, 0.165, 18);
     blindfold = new THREE.Mesh(blindGeo, blindMat);
     blindfold.position.set(0, 0.02, 0.005);
-    tagPart(blindfold, 'head', { isSecondary: true });
+    tagPart(blindfold, 'head', { isSecondary: true, isDefaultMesh: true });
     head.add(blindfold);
 
     const hairParts: Parameters<typeof mergeParts>[0] = [
@@ -531,7 +555,7 @@ export function buildFighterRig(
     const hairPivot = new THREE.Group();
     const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
     hairMesh.castShadow = true;
-    tagPart(hairMesh, 'head');
+    tagPart(hairMesh, 'head', { isDefaultMesh: true });
     hairPivot.add(addNormalOutline(hairMesh, 0.018));
     head.add(hairPivot);
     springs.push(new SpringBone(hairPivot, { axis: 'x', restAngle: 0, stiffness: 95, damping: 11, minAngle: -0.15, maxAngle: 0.18 }));
@@ -544,14 +568,13 @@ export function buildFighterRig(
     rightArm.position.set(0.5, 1.96, 0);
     body.add(leftArm, rightArm);
 
-    // Esferas de energia amaldiçoada nos punhos (slot: weapon)
     const handOrbL = new THREE.Mesh(
       new THREE.SphereGeometry(0.17, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
     );
     handOrbL.position.set(0, -0.45, 0.05);
     handOrbL.visible = false;
-    tagPart(handOrbL, 'weapon', { energyOnlyWhenEquipped: true });
+    tagPart(handOrbL, 'weapon', { energyOnlyWhenEquipped: true, isDefaultMesh: true });
     leftForearm.add(handOrbL);
 
     const handOrbR = new THREE.Mesh(
@@ -560,7 +583,7 @@ export function buildFighterRig(
     );
     handOrbR.position.set(0, -0.45, 0.05);
     handOrbR.visible = false;
-    tagPart(handOrbR, 'weapon', { energyOnlyWhenEquipped: true });
+    tagPart(handOrbR, 'weapon', { energyOnlyWhenEquipped: true, isDefaultMesh: true });
     rightForearm.add(handOrbR);
     weapon = handOrbR;
 
@@ -570,6 +593,8 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.2, 0.98, 0);
     rightLeg.position.set(0.2, 0.98, 0);
+    tagPart(leftLeg, 'body', { isDefaultMesh: true });
+    tagPart(rightLeg, 'body', { isDefaultMesh: true });
     body.add(leftLeg, rightLeg);
 
     const orbBlue = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
@@ -586,11 +611,6 @@ export function buildFighterRig(
     auraGroup.add(orbBlue, orbRed, infRing);
     awakeningExtras.push(orbBlue, orbRed, infRing);
   } else if (id === 'whitebeard') {
-    // =========================================================================
-    // BARBA BRANCA + PEÇAS MODULARES MAGALHÃES (HEAD / TORSO / BODY / WEAPON)
-    // =========================================================================
-    const isInitialMagal = skin === 'magalhaes';
-
     const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
     const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
     const pantsMat = toonMat(0x1f2937);
@@ -599,20 +619,9 @@ export function buildFighterRig(
     const sashMat = toonMat(0xb91c1c, 0x450a0a, 0.14);
     const leatherBoot = toonMat(0x451a03);
 
-    // Materiais Magalhães
-    const shirtMat = toonMat(0xe4e4e7, 0x334155, 0.05, THREE.FrontSide, true);
-    const shortsMat = toonMat(0x18181b, 0x000000, 0, THREE.FrontSide, true);
-    const gymShoeMat = toonMat(0x27272a, 0x09090b, 0.08, THREE.FrontSide, true);
-    const magalHairMat = toonMat(0x1c1917, 0x000000, 0, THREE.FrontSide, true);
-    const beardMat = toonMat(0x271c19, 0x000000, 0, THREE.FrontSide, true);
-    const glassesFrameMat = toonMat(0x09090b);
-    const chromeMat = toonMat(0xd1d5db, 0x64748b, 0.25);
-    const plateMat = toonMat(0x1f2937, 0x000000, 0, THREE.FrontSide, true);
-
-    // --- 1. TORSO PADRÃO vs TORSO MAGALHÃES ---
+    // --- 1. TORSO BASE ---
     const defaultTorsoGroup = new THREE.Group();
-    tagPart(defaultTorsoGroup, 'torso', { variant: 'default' });
-    defaultTorsoGroup.visible = !isInitialMagal;
+    tagPart(defaultTorsoGroup, 'torso', { isDefaultMesh: true });
 
     const torsoPts = [
       new THREE.Vector2(0.0, 1.05),
@@ -679,43 +688,14 @@ export function buildFighterRig(
     defaultTorsoGroup.add(addNormalOutline(epMesh, 0.02));
     body.add(defaultTorsoGroup);
 
-    // Torso Magalhães (Camiseta Oversized)
-    const magalTorsoGroup = new THREE.Group();
-    tagPart(magalTorsoGroup, 'torso', { variant: 'magal' });
-    magalTorsoGroup.visible = isInitialMagal;
-
-    const magalTorsoPts = [
-      new THREE.Vector2(0.0, 1.05),
-      new THREE.Vector2(0.45, 1.05),
-      new THREE.Vector2(0.44, 1.38),
-      new THREE.Vector2(0.64, 1.98),
-      new THREE.Vector2(0.6, 2.16),
-      new THREE.Vector2(0.25, 2.22),
-      new THREE.Vector2(0.0, 2.22),
-    ];
-    const magalTorsoGeo = new THREE.LatheGeometry(magalTorsoPts, 12);
-    magalTorsoGeo.scale(1.1, 1.0, 0.66);
-    const magalTorsoMesh = new THREE.Mesh(magalTorsoGeo, shirtMat);
-    magalTorsoMesh.castShadow = true;
-    tagPart(magalTorsoMesh, 'torso');
-    magalTorsoGroup.add(addNormalOutline(magalTorsoMesh, 0.02));
-
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.24, 10), skinMat);
-    neck.position.y = 2.28;
-    tagPart(neck, 'torso', { isSkin: true });
-    magalTorsoGroup.add(neck);
-    body.add(magalTorsoGroup);
-
-    // --- 2. CABEÇA PADRÃO vs CABEÇA MAGALHÃES ---
+    // --- 2. CABEÇA BASE ---
     const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x1e293b, 0.31);
     head = headGroup;
     head.position.set(0, 2.52, 0);
     body.add(head);
 
-    // Cabeça Padrão (Bandana + Bigode Crescente)
     const defaultHeadGroup = new THREE.Group();
-    tagPart(defaultHeadGroup, 'head', { variant: 'default' });
-    defaultHeadGroup.visible = !isInitialMagal;
+    tagPart(defaultHeadGroup, 'head', { isDefaultMesh: true });
 
     const bandana = new THREE.Mesh(
       new THREE.SphereGeometry(0.325, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44),
@@ -740,44 +720,7 @@ export function buildFighterRig(
     springs.push(new SpringBone(mustachePivot, { axis: 'x', restAngle: 0, stiffness: 120, damping: 12, minAngle: -0.1, maxAngle: 0.12 }));
     head.add(defaultHeadGroup);
 
-    // Cabeça Magalhães (Cabelo Escuro + Óculos + Cavanhaque)
-    const magalHeadGroup = new THREE.Group();
-    tagPart(magalHeadGroup, 'head', { variant: 'magal' });
-    magalHeadGroup.visible = isInitialMagal;
-
-    const magalHairParts: Parameters<typeof mergeParts>[0] = [
-      { geo: new THREE.SphereGeometry(0.328, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
-      { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
-      { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
-      { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
-      { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
-    ];
-    const magalHairMesh = new THREE.Mesh(mergeParts(magalHairParts), magalHairMat);
-    magalHairMesh.castShadow = true;
-    tagPart(magalHairMesh, 'head');
-    magalHeadGroup.add(addNormalOutline(magalHairMesh, 0.016));
-
-    const glassesGeo = mergeParts([
-      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [-0.105, 0.015, 0.305] },
-      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [0.105, 0.015, 0.305] },
-      { geo: new THREE.BoxGeometry(0.07, 0.014, 0.014), pos: [0, 0.025, 0.305] },
-      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [-0.185, 0.02, 0.19] },
-      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.19] },
-    ]);
-    const glassesMesh = new THREE.Mesh(glassesGeo, glassesFrameMat);
-    tagPart(glassesMesh, 'head', { isSecondary: true });
-    magalHeadGroup.add(glassesMesh);
-
-    const goateeGeo = mergeParts([
-      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.285] },
-      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.245] },
-    ]);
-    const goateeMesh = new THREE.Mesh(goateeGeo, beardMat);
-    tagPart(goateeMesh, 'head', { isSecondary: true });
-    magalHeadGroup.add(goateeMesh);
-    head.add(magalHeadGroup);
-
-    // --- 3. BRAÇOS (Pele + Mangas Oversized quando Torso Magalhães equipado) ---
+    // --- 3. BRAÇOS ---
     const lA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, false, 'body', {
       upperIsSkin: true,
       lowerIsSkin: true,
@@ -794,21 +737,9 @@ export function buildFighterRig(
     rightArm.position.set(0.75, 2.06, 0);
     body.add(leftArm, rightArm);
 
-    for (const armGrp of [leftArm, rightArm]) {
-      const sleeveGeo = new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12);
-      const sleeveMesh = new THREE.Mesh(sleeveGeo, shirtMat);
-      sleeveMesh.position.y = -0.2;
-      tagPart(sleeveMesh, 'torso', { variant: 'magal' });
-      const sleeveOutlined = addNormalOutline(sleeveMesh, 0.018);
-      tagPart(sleeveOutlined, 'torso', { variant: 'magal' });
-      sleeveOutlined.visible = isInitialMagal;
-      armGrp.add(sleeveOutlined);
-    }
-
-    // --- 4. ARMA PADRÃO (BISENTO) vs ARMA MAGALHÃES (BARRA OLÍMPICA) ---
+    // --- 4. ARMA BASE (BISENTO) ---
     const bisento = new THREE.Group();
-    tagPart(bisento, 'weapon', { variant: 'default' });
-    bisento.visible = !isInitialMagal;
+    tagPart(bisento, 'weapon', { isDefaultMesh: true });
 
     const poleGeo = mergeParts([
       { geo: new THREE.CylinderGeometry(0.045, 0.045, 2.55, 10), pos: [0, 0.35, 0] },
@@ -842,31 +773,8 @@ export function buildFighterRig(
     bisento.position.set(0, -0.48, 0.1);
     bisento.rotation.set(0.95, 0, -0.22);
     rightForearm.add(bisento);
-
-    // Barra Olímpica de Supino (Magalhães)
-    const barbell = new THREE.Group();
-    tagPart(barbell, 'weapon', { variant: 'magal' });
-    barbell.visible = isInitialMagal;
-
-    const barMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 2.65, 10), chromeMat);
-    barMesh.position.y = 0.55;
-    tagPart(barMesh, 'weapon');
-
-    const platesGeo = mergeParts([
-      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },
-      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, 1.74, 0] },
-      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, -0.52, 0] },
-      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, -0.64, 0] },
-    ]);
-    const platesMesh = new THREE.Mesh(platesGeo, plateMat);
-    tagPart(platesMesh, 'weapon', { isSecondary: true });
-    barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
-    barbell.position.set(0, -0.48, 0.1);
-    barbell.rotation.set(0.95, 0, -0.22);
-    rightForearm.add(barbell);
     weapon = bisento;
 
-    // Bolhas de tremor Gura-Gura nos punhos no Awakening
     const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
     qMat.uniforms.uOpacity.value = 0.78;
     const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
@@ -880,7 +788,7 @@ export function buildFighterRig(
     rightForearm.add(qR);
     quakeFists = [qL, qR];
 
-    // --- 5. PERNAS PADRÃO (Calça + Bota) vs CORPO MAGALHÃES (Bermuda + Tênis) ---
+    // --- 5. PERNAS BASE ---
     const lL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, false, 'body', {
       endIsSecondary: true,
     });
@@ -891,37 +799,9 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.27, 0.98, 0);
     rightLeg.position.set(0.27, 0.98, 0);
-    tagPart(leftLeg, 'body', { variant: 'default' });
-    tagPart(rightLeg, 'body', { variant: 'default' });
-    leftLeg.visible = !isInitialMagal;
-    rightLeg.visible = !isInitialMagal;
+    tagPart(leftLeg, 'body', { isDefaultMesh: true });
+    tagPart(rightLeg, 'body', { isDefaultMesh: true });
     body.add(leftLeg, rightLeg);
-
-    // Pernas Magalhães sobrepostas (sincronizadas no updateVisuals)
-    const lLMagal = buildArticulatedLimb(shortsMat, skinMat, gymShoeMat, 0.195, 0.15, 0.13, 0.98, true, false, 'body', {
-      lowerIsSkin: true,
-      endIsSecondary: true,
-    });
-    const rLMagal = buildArticulatedLimb(shortsMat, skinMat, gymShoeMat, 0.195, 0.15, 0.13, 0.98, true, true, 'body', {
-      lowerIsSkin: true,
-      endIsSecondary: true,
-    });
-    lLMagal.upperGroup.position.set(-0.27, 0.98, 0);
-    rLMagal.upperGroup.position.set(0.27, 0.98, 0);
-    tagPart(lLMagal.upperGroup, 'body', { variant: 'magal' });
-    tagPart(rLMagal.upperGroup, 'body', { variant: 'magal' });
-    lLMagal.upperGroup.visible = isInitialMagal;
-    rLMagal.upperGroup.visible = isInitialMagal;
-    body.add(lLMagal.upperGroup, rLMagal.upperGroup);
-
-    // Espelha rotação das pernas principais nas pernas Magalhães
-    const syncMagalLegs = () => {
-      lLMagal.upperGroup.rotation.copy(leftLeg.rotation);
-      lLMagal.lowerGroup.rotation.copy(leftShin.rotation);
-      rLMagal.upperGroup.rotation.copy(rightLeg.rotation);
-      rLMagal.lowerGroup.rotation.copy(rightShin.rotation);
-    };
-    awakeningExtras.push({ userData: { syncMagalLegs } } as unknown as THREE.Object3D);
   } else if (id === 'itadori') {
     const hoodieMat = toonMat(0x1b1d24, 0x090a0f, 0.08, THREE.FrontSide, true);
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
@@ -952,29 +832,29 @@ export function buildFighterRig(
     hoodieGeo.scale(1.06, 1.0, 0.66);
     const hoodieMesh = new THREE.Mesh(hoodieGeo, hoodieMat);
     hoodieMesh.castShadow = true;
-    tagPart(hoodieMesh, 'torso');
+    tagPart(hoodieMesh, 'torso', { isDefaultMesh: true });
     itadoriTorsoGroup.add(addNormalOutline(hoodieMesh, 0.02));
 
     const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.96, 0.04), zipperMat);
     zipper.position.set(0, 1.54, 0.295);
-    tagPart(zipper, 'torso', { isSecondary: true });
+    tagPart(zipper, 'torso', { isSecondary: true, isDefaultMesh: true });
     itadoriTorsoGroup.add(zipper);
 
     const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, 0.28, 8, 1, true);
     hoodOuterGeo.scale(1.12, 1.0, 0.92);
     const hoodOuter = new THREE.Mesh(hoodOuterGeo, hoodieMat);
     hoodOuter.position.set(0, 2.12, -0.04);
-    tagPart(hoodOuter, 'torso');
+    tagPart(hoodOuter, 'torso', { isDefaultMesh: true });
     const hoodInner = new THREE.Mesh(hoodOuterGeo, hoodieInnerMat);
     hoodInner.scale.set(0.94, 0.96, 0.94);
     hoodInner.position.set(0, 2.12, -0.04);
-    tagPart(hoodInner, 'torso', { isSecondary: true });
+    tagPart(hoodInner, 'torso', { isSecondary: true, isDefaultMesh: true });
     const drawstringsGeo = mergeParts([
       { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [-0.1, 1.98, 0.27] },
       { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [0.1, 1.98, 0.27] },
     ]);
     const drawstrings = new THREE.Mesh(drawstringsGeo, redAccentMat);
-    tagPart(drawstrings, 'torso', { isSecondary: true });
+    tagPart(drawstrings, 'torso', { isSecondary: true, isDefaultMesh: true });
     itadoriTorsoGroup.add(addNormalOutline(hoodOuter, 0.018), hoodInner, drawstrings);
     body.add(itadoriTorsoGroup);
     baseFormParts.push(itadoriTorsoGroup);
@@ -1036,7 +916,7 @@ export function buildFighterRig(
       undercutMat
     );
     undercut.position.set(0, 0.05, -0.02);
-    tagPart(undercut, 'head', { isSecondary: true });
+    tagPart(undercut, 'head', { isSecondary: true, isDefaultMesh: true });
     head.add(undercut);
 
     const itadoriHairParts: Parameters<typeof mergeParts>[0] = [
@@ -1051,7 +931,7 @@ export function buildFighterRig(
       });
     }
     const itadoriHairRaw = new THREE.Mesh(mergeParts(itadoriHairParts), pinkHairMat);
-    tagPart(itadoriHairRaw, 'head');
+    tagPart(itadoriHairRaw, 'head', { isDefaultMesh: true });
     const itadoriHair = addNormalOutline(itadoriHairRaw, 0.016);
     itadoriHair.castShadow = true;
     head.add(itadoriHair);
@@ -1109,7 +989,6 @@ export function buildFighterRig(
     body.add(leftArm, rightArm);
     baseFormParts.push(lA.upperMesh, rA.upperMesh);
 
-    // Aura de energia amaldiçoada nos punhos (slot: weapon)
     for (const forearm of [leftForearm, rightForearm]) {
       const fistEnergy = new THREE.Mesh(
         new THREE.SphereGeometry(0.16, 10, 10),
@@ -1117,7 +996,7 @@ export function buildFighterRig(
       );
       fistEnergy.position.set(0, -0.44, 0.03);
       fistEnergy.visible = false;
-      tagPart(fistEnergy, 'weapon', { energyOnlyWhenEquipped: true });
+      tagPart(fistEnergy, 'weapon', { energyOnlyWhenEquipped: true, isDefaultMesh: true });
       forearm.add(fistEnergy);
       if (forearm === rightForearm) weapon = fistEnergy;
     }
@@ -1169,6 +1048,8 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.2, 0.96, 0);
     rightLeg.position.set(0.2, 0.96, 0);
+    tagPart(leftLeg, 'body', { isDefaultMesh: true });
+    tagPart(rightLeg, 'body', { isDefaultMesh: true });
     body.add(leftLeg, rightLeg);
     baseFormParts.push(lL.endMesh, rL.endMesh);
 
@@ -1225,12 +1106,12 @@ export function buildFighterRig(
     torsoGeo.scale(1.04, 1.0, 0.65);
     const torsoMesh = new THREE.Mesh(torsoGeo, jacketMat);
     torsoMesh.castShadow = true;
-    tagPart(torsoMesh, 'torso');
+    tagPart(torsoMesh, 'torso', { isDefaultMesh: true });
     body.add(addNormalOutline(torsoMesh, 0.02));
 
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 14, 1, true), capeMat);
     collar.position.y = 2.06;
-    tagPart(collar, 'torso', { isSecondary: true });
+    tagPart(collar, 'torso', { isSecondary: true, isDefaultMesh: true });
     body.add(collar);
 
     const coreDrill = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.24, 8), drillMat);
@@ -1245,13 +1126,13 @@ export function buildFighterRig(
     const capeMesh = new THREE.Mesh(capeGeo, capeMat);
     capeMesh.position.set(0, -0.78, 0.16);
     capeMesh.castShadow = true;
-    tagPart(capeMesh, 'torso', { isSecondary: true });
+    tagPart(capeMesh, 'torso', { isSecondary: true, isDefaultMesh: true });
     capePivot.add(addNormalOutline(capeMesh, 0.02));
 
     const trimGeo = new THREE.CylinderGeometry(0.855, 0.875, 0.09, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
     const trimMesh = new THREE.Mesh(trimGeo, goldMat);
     trimMesh.position.set(0, -1.52, 0.16);
-    tagPart(trimMesh, 'torso', { isSecondary: true });
+    tagPart(trimMesh, 'torso', { isSecondary: true, isDefaultMesh: true });
     capePivot.add(trimMesh);
 
     body.add(capePivot);
@@ -1267,7 +1148,7 @@ export function buildFighterRig(
       { geo: new THREE.ConeGeometry(0.13, 0.36, 3), pos: [0.17, 0.025, 0.285], rot: [0, 0, -Math.PI * 0.36] },
     ]);
     const glassesMesh = new THREE.Mesh(glassesGeo, glassesMat);
-    tagPart(glassesMesh, 'head', { isSecondary: true });
+    tagPart(glassesMesh, 'head', { isSecondary: true, isDefaultMesh: true });
     head.add(addNormalOutline(glassesMesh, 0.012));
 
     const hairParts: Parameters<typeof mergeParts>[0] = [
@@ -1283,7 +1164,7 @@ export function buildFighterRig(
     }
     const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
     hairMesh.castShadow = true;
-    tagPart(hairMesh, 'head');
+    tagPart(hairMesh, 'head', { isDefaultMesh: true });
     head.add(addNormalOutline(hairMesh, 0.018));
 
     const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false, 'body', {
@@ -1299,6 +1180,7 @@ export function buildFighterRig(
     body.add(leftArm, rightArm);
 
     const drillGroup = new THREE.Group();
+    tagPart(drillGroup, 'weapon', { isDefaultMesh: true });
     const drillCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, 10), drillMat);
     drillCone.rotation.x = Math.PI;
     drillCone.position.y = -0.39;
@@ -1348,12 +1230,14 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.19, 0.96, 0);
     rightLeg.position.set(0.19, 0.96, 0);
+    tagPart(leftLeg, 'body', { isDefaultMesh: true });
+    tagPart(rightLeg, 'body', { isDefaultMesh: true });
     body.add(leftLeg, rightLeg);
   }
 
   root.scale.setScalar(scale);
 
-  return {
+  const rig: FighterRig = {
     root,
     body,
     head,
@@ -1372,10 +1256,12 @@ export function buildFighterRig(
     quakeFists,
     spiralDrill,
     awakeningExtras,
+    mountedGear,
+    mountedMeshIds,
     setAwakened(active: boolean) {
       auraGroup.visible = active;
       if (blindfold && sixEyes) {
-        blindfold.visible = !active;
+        blindfold.visible = !active && !mountedMeshIds.head;
         sixEyes.visible = active;
       }
       if (quakeFists) {
@@ -1392,11 +1278,8 @@ export function buildFighterRig(
         s.update(dt, elapsed, awakened ? 1.0 : 0.25);
       }
 
-      // Sincroniza pernas Magalhães caso estejam visíveis
-      for (const extra of awakeningExtras) {
-        if (typeof extra.userData?.syncMagalLegs === 'function') {
-          extra.userData.syncMagalLegs();
-        }
+      for (const handle of Object.values(mountedGear)) {
+        handle?.onUpdate?.(dt, elapsed);
       }
 
       if (spiralDrill) {
@@ -1441,4 +1324,15 @@ export function buildFighterRig(
       }
     },
   };
+
+  if (skin === 'magalhaes' && id === 'whitebeard') {
+    applyFighterLoadout(rig, {
+      head: 'wb_magal_head',
+      torso: 'wb_magal_torso',
+      body: 'wb_magal_body',
+      weapon: 'wb_magal_weapon',
+    });
+  }
+
+  return rig;
 }

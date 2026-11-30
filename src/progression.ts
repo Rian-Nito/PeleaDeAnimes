@@ -38,7 +38,7 @@ export const GEAR_CATALOG: GearItem[] = [
     rarity: 'mythic',
     colorHex: 0x18181b,
     secondaryHex: 0x09090b,
-    variantTag: 'magal',
+    meshId: 'wb_magal_head',
   },
   {
     id: 'wb_magal_torso',
@@ -50,7 +50,7 @@ export const GEAR_CATALOG: GearItem[] = [
     colorHex: 0xd4d4d8,
     secondaryHex: 0xf4f4f5,
     roughness: 0.85,
-    variantTag: 'magal',
+    meshId: 'wb_magal_head',
   },
   {
     id: 'wb_magal_body',
@@ -61,7 +61,7 @@ export const GEAR_CATALOG: GearItem[] = [
     rarity: 'mythic',
     colorHex: 0x18181b,
     secondaryHex: 0x27272a,
-    variantTag: 'magal',
+    meshId: 'wb_magal_head',
   },
   {
     id: 'wb_magal_weapon',
@@ -74,7 +74,7 @@ export const GEAR_CATALOG: GearItem[] = [
     secondaryHex: 0x18181b,
     metalness: 0.75,
     roughness: 0.25,
-    variantTag: 'magal',
+    meshId: 'wb_magal_head',
   },
 
   // === BARBA BRANCA: ALMIRANTE DA MARINHA ===

@@ -1,0 +1,123 @@
+import * as THREE from 'three';
+import { addNormalOutline, mergeParts } from '../techArt';
+import { FighterRig } from './models';
+
+export interface MountedGearHandle {
+  /** Objetos raiz adicionados ao rig para remoção/dispose automático ao desequipar */
+  roots: THREE.Object3D[];
+  /** Callback opcional por frame (ex: girar hélice, pulsar aura) */
+  onUpdate?: (dt: number, elapsed: number) => void;
+}
+
+export type GearMeshFactory = (rig: FighterRig) => MountedGearHandle;
+
+function flatMat(color: number, emissive = 0x000000, emissiveIntensity = 0) {
+  return new THREE.MeshPhongMaterial({
+    color,
+    emissive,
+    emissiveIntensity,
+    flatShading: true,
+    shininess: 8,
+  });
+}
+
+export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
+  // Cabeça Magalhães: cabelo escuro + óculos + cavanhaque
+  wb_magal_head: (rig) => {
+    const group = new THREE.Group();
+    group.userData.gearSlot = 'head';
+
+    const hairParts: Parameters<typeof mergeParts>[0] = [
+      { geo: new THREE.SphereGeometry(0.328, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
+      { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
+      { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
+      { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
+      { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
+    ];
+    const hairMesh = new THREE.Mesh(mergeParts(hairParts), flatMat(0x1c1917));
+    hairMesh.castShadow = true;
+
+    const glassesGeo = mergeParts([
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [-0.105, 0.015, 0.305] },
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [0.105, 0.015, 0.305] },
+      { geo: new THREE.BoxGeometry(0.07, 0.014, 0.014), pos: [0, 0.025, 0.305] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [-0.185, 0.02, 0.19] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.19] },
+    ]);
+    const glassesMesh = new THREE.Mesh(glassesGeo, flatMat(0x09090b));
+    glassesMesh.userData.isSecondary = true;
+
+    const goateeGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.285] },
+      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.245] },
+    ]);
+    const goateeMesh = new THREE.Mesh(goateeGeo, flatMat(0x271c19));
+    goateeMesh.userData.isSecondary = true;
+
+    group.add(addNormalOutline(hairMesh, 0.016), glassesMesh, goateeMesh);
+    rig.head.add(group);
+    return { roots: [group] };
+  },
+
+  // Torso Magalhães: camiseta oversized + mangas curtas nos braços
+  wb_magal_torso: (rig) => {
+    const shirtMat = flatMat(0xe4e4e7, 0x334155, 0.05);
+    const torsoGroup = new THREE.Group();
+    torsoGroup.userData.gearSlot = 'torso';
+
+    const pts = [
+      new THREE.Vector2(0.0, 1.05),
+      new THREE.Vector2(0.45, 1.05),
+      new THREE.Vector2(0.44, 1.38),
+      new THREE.Vector2(0.64, 1.98),
+      new THREE.Vector2(0.6, 2.16),
+      new THREE.Vector2(0.25, 2.22),
+      new THREE.Vector2(0.0, 2.22),
+    ];
+    const torsoGeo = new THREE.LatheGeometry(pts, 12);
+    torsoGeo.scale(1.1, 1.0, 0.66);
+    const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
+    torsoMesh.castShadow = true;
+    torsoGroup.add(addNormalOutline(torsoMesh, 0.02));
+    rig.body.add(torsoGroup);
+
+    const roots: THREE.Object3D[] = [torsoGroup];
+    for (const arm of [rig.leftArm, rig.rightArm]) {
+      const sleeve = addNormalOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12), shirtMat), 0.018);
+      sleeve.position.y = -0.2;
+      sleeve.userData.gearSlot = 'torso';
+      arm.add(sleeve);
+      roots.push(sleeve);
+    }
+
+    return { roots };
+  },
+
+  // Arma Magalhães: Barra Olímpica de Supino
+  wb_magal_weapon: (rig) => {
+    const barbell = new THREE.Group();
+    barbell.userData.gearSlot = 'weapon';
+
+    const barMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 2.65, 10),
+      flatMat(0xd1d5db, 0x64748b, 0.25)
+    );
+    barMesh.position.y = 0.55;
+
+    const platesGeo = mergeParts([
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, 1.74, 0] },
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, -0.52, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, -0.64, 0] },
+    ]);
+    const platesMesh = new THREE.Mesh(platesGeo, flatMat(0x1f2937));
+    platesMesh.userData.isSecondary = true;
+
+    barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
+    barbell.position.set(0, -0.48, 0.1);
+    barbell.rotation.set(0.95, 0, -0.22);
+    rig.rightForearm.add(barbell);
+
+    return { roots: [barbell] };
+  },
+};

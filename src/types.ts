@@ -29,8 +29,8 @@ export interface GearItem {
   emissiveHex?: number;
   metalness?: number;
   roughness?: number;
-  /** Permite alternar peças especiais do rig (ex: óculos e barra de supino do Magalhães) */
-  variantTag?: 'default' | 'magal';
+  /** ID opcional em GEAR_MESH_FACTORIES para substituir a geometria 3D padrão do slot */
+  meshId?: string;
 }
 
 export type FighterLoadout = Record<GearSlot, string | null>;
