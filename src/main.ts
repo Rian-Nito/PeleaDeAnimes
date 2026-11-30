@@ -1,14 +1,20 @@
 import './style.css';
-import { Difficulty, FighterId, FighterSkin, MatchMode } from './types';
+import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode } from './types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
 import { sound } from './audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
 import {
+  equipGear,
+  GEAR_CATALOG,
+  getFighterLoadout,
+  getGearById,
   getLevelInfo,
+  isGearUnlocked,
   loadProgression,
   recordMatchOutcome,
+  redeemPromoCode,
   SessionScoreboard,
 } from './progression';
 
@@ -44,6 +50,22 @@ function initFullGame() {
   let selectedDiff: Difficulty = 'normal';
   let uiMode: 'ai' | 'training' | 'online' = 'ai';
   let guestReady = false;
+  let armoryOpen = false;
+  let armoryFighter: FighterId = 'gojo';
+  let armorySlot: GearSlot = 'head';
+  let previewOverrideLoadout: FighterLoadout | null = null;
+
+  const armoryToggleBtn = document.getElementById('btn-armory-toggle') as HTMLButtonElement | null;
+  const armoryCloseBtn = document.getElementById('btn-armory-close') as HTMLButtonElement | null;
+  const armoryUnequipAllBtn = document.getElementById('btn-armory-unequip-all') as HTMLButtonElement | null;
+  const armoryPanel = document.getElementById('armory-panel');
+
+  const SLOT_LABELS: Record<GearSlot, string> = {
+    head: 'CABEÇA',
+    torso: 'TORSO',
+    body: 'CORPO',
+    weapon: 'ARMA / ENERGIA',
+  };
 
   const progression = loadProgression();
   const sessionScore: SessionScoreboard = {
@@ -52,6 +74,16 @@ function initFullGame() {
     currentStreak: 0,
     streakHolder: null,
   };
+
+  const hasMagalUnlocked = () =>
+    isGearUnlocked('wb_magal_head', progression) &&
+    isGearUnlocked('wb_magal_torso', progression) &&
+    isGearUnlocked('wb_magal_body', progression) &&
+    isGearUnlocked('wb_magal_weapon', progression);
+
+  if (hasMagalUnlocked() && progression.equipped.whitebeard.head === 'wb_magal_head') {
+    selectedP2Skin = 'magalhaes';
+  }
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const menuOverlay = document.getElementById('menu-overlay')!;
@@ -73,12 +105,26 @@ function initFullGame() {
   const p2ReadyPill = document.getElementById('p2-ready-pill')!;
   const rematchBtn = document.getElementById('btn-rematch') as HTMLButtonElement;
   const rematchNotice = document.getElementById('ko-rematch-notice')!;
+  const promoInput = document.getElementById('promo-input') as HTMLInputElement | null;
+  const promoBtn = document.getElementById('promo-btn');
+  const promoFeedback = document.getElementById('promo-feedback');
 
   const net = new NetManager();
 
   function setText(id: string, text: string) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
+  }
+
+  function hexToCss(hex: number): string {
+    return `#${hex.toString(16).padStart(6, '0')}`;
+  }
+
+  function syncMagalSkinState() {
+    const wbLoadout = getFighterLoadout('whitebeard', progression);
+    const hasMagalPart = Object.values(wbLoadout).some((id) => id?.startsWith('wb_magal_'));
+    if (selectedP1 === 'whitebeard') selectedP1Skin = hasMagalPart ? 'magalhaes' : 'default';
+    if (selectedP2 === 'whitebeard') selectedP2Skin = hasMagalPart ? 'magalhaes' : 'default';
   }
 
   function renderProgressionAndScore() {
@@ -206,8 +252,301 @@ function initFullGame() {
   const game = new BattleGame(canvas, showKO, showMenu, net);
 
   function syncShowcase() {
-    game.setMenuShowcase(selectedP1, selectedP2, awakenPreview, selectedP1Skin, selectedP2Skin);
+    const p1Loadout =
+      armoryOpen && armoryFighter === selectedP1 && previewOverrideLoadout
+        ? previewOverrideLoadout
+        : getFighterLoadout(selectedP1, progression);
+    const p2Loadout =
+      armoryOpen && armoryFighter === selectedP2 && previewOverrideLoadout
+        ? previewOverrideLoadout
+        : getFighterLoadout(selectedP2, progression);
+
+    game.setMenuShowcase(
+      selectedP1,
+      selectedP2,
+      awakenPreview,
+      selectedP1Skin,
+      selectedP2Skin,
+      p1Loadout,
+      p2Loadout
+    );
   }
+
+  function setArmoryOpen(open: boolean) {
+    armoryOpen = open;
+    previewOverrideLoadout = null;
+    armoryPanel?.classList.toggle('hidden', !open);
+    armoryToggleBtn?.classList.toggle('active', open);
+    document.querySelector('.select-grid')?.classList.toggle('hidden', open);
+    document.querySelector('.bottom-menu-dock')?.classList.toggle('hidden', open);
+
+    let dragHint = document.getElementById('armory-drag-hint');
+    if (!dragHint && open) {
+      dragHint = document.createElement('div');
+      dragHint.id = 'armory-drag-hint';
+      dragHint.className = 'armory-drag-hint';
+      dragHint.textContent = '🖱️ ARRASTE PARA GIRAR 360° • PASSE O MOUSE PARA PREVIEW';
+      document.getElementById('menu-overlay')?.appendChild(dragHint);
+    }
+    dragHint?.classList.toggle('hidden', !open);
+
+    if (open) {
+      const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
+      armoryFighter = currentSelected;
+      inspectedFighter = currentSelected;
+      game.setArmoryFocus(armoryFighter);
+      syncMagalSkinState();
+      syncShowcase();
+      renderKitInspector();
+      renderArmory();
+    } else {
+      game.setArmoryFocus(null);
+      syncShowcase();
+      renderAllCards();
+    }
+  }
+
+  function renderArmory() {
+    if (!armoryOpen) return;
+    const cfg = FIGHTER_CONFIGS[armoryFighter];
+    const loadout = getFighterLoadout(armoryFighter, progression);
+
+    const titleEl = document.getElementById('armory-fighter-title');
+    if (titleEl) {
+      titleEl.textContent = cfg.name;
+      titleEl.style.color = cfg.primaryColor;
+    }
+
+    // Tabs de personagem
+    const tabsEl = document.getElementById('armory-fighter-tabs');
+    if (tabsEl) {
+      tabsEl.innerHTML = '';
+      for (const f of FIGHTER_LIST) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `armory-ftab ${f.id === armoryFighter ? 'active' : ''}`;
+        btn.style.setProperty('--accent', f.primaryColor);
+        btn.textContent = f.name;
+        btn.addEventListener('click', () => {
+          sound.select();
+          armoryFighter = f.id;
+          inspectedFighter = f.id;
+          previewOverrideLoadout = null;
+          if (!(uiMode === 'online' && net.role === 'guest')) {
+            selectedP1 = f.id;
+          } else {
+            selectedP2 = f.id;
+          }
+          game.setArmoryFocus(f.id);
+          syncMagalSkinState();
+          syncShowcase();
+          renderKitInspector();
+          renderArmory();
+        });
+        tabsEl.appendChild(btn);
+      }
+    }
+
+    // 4 Slots (Cabeça, Torso, Corpo, Arma)
+    const slotsEl = document.getElementById('armory-slots');
+    if (slotsEl) {
+      slotsEl.innerHTML = '';
+      (['head', 'torso', 'body', 'weapon'] as GearSlot[]).forEach((slot) => {
+        const equippedItem = getGearById(loadout[slot]);
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `armory-slot-card ${armorySlot === slot ? 'active' : ''}`;
+        card.innerHTML = `
+          <span class="armory-slot-tag">${SLOT_LABELS[slot]}</span>
+          <span class="armory-slot-equipped">${equippedItem ? equippedItem.name : 'Padrão (Original)'}</span>
+        `;
+        card.addEventListener('click', () => {
+          sound.select();
+          armorySlot = slot;
+          previewOverrideLoadout = null;
+          renderArmory();
+        });
+        slotsEl.appendChild(card);
+      });
+    }
+
+    // Contador de desbloqueios e bônus de conjunto
+    setText('armory-unlock-counter', `${progression.unlockedGearIds.length} / ${GEAR_CATALOG.length} PEÇAS DESBLOQUEADAS`);
+    setText('armory-current-slot-label', `SLOT: ${SLOT_LABELS[armorySlot]}`);
+
+    const equippedSets = (['head', 'torso', 'body', 'weapon'] as GearSlot[])
+      .map((s) => getGearById(loadout[s])?.setName)
+      .filter((name): name is string => Boolean(name));
+    const setBonusEl = document.getElementById('armory-set-bonus');
+    if (setBonusEl) {
+      if (equippedSets.length === 0) {
+        setBonusEl.textContent = 'Visual Padrão';
+      } else {
+        const counts = equippedSets.reduce<Record<string, number>>((acc, s) => {
+          acc[s] = (acc[s] ?? 0) + 1;
+          return acc;
+        }, {});
+        const topSet = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+        setBonusEl.textContent = `Conjunto: ${topSet[0]} (${topSet[1]}/4)`;
+      }
+    }
+
+    // Lista de peças disponíveis no slot atual (Padrão + Catálogo do personagem)
+    const itemsEl = document.getElementById('armory-items');
+    if (itemsEl) {
+      itemsEl.innerHTML = '';
+
+      // Opção 0: Padrão (sempre desbloqueado)
+      const defaultCard = document.createElement('button');
+      defaultCard.type = 'button';
+      const isDefaultEquipped = loadout[armorySlot] === null;
+      defaultCard.className = `gear-item-card ${isDefaultEquipped ? 'equipped' : ''}`;
+      defaultCard.innerHTML = `
+        <span class="gear-swatch" style="background:linear-gradient(135deg, ${cfg.primaryColor}, ${cfg.secondaryColor});"></span>
+        <div class="gear-info">
+          <span class="gear-name">Padrão (${cfg.name})</span>
+          <span class="gear-meta">${isDefaultEquipped ? 'EQUIPADO ✓' : 'ORIGINAL'}</span>
+        </div>
+      `;
+      defaultCard.addEventListener('mouseenter', () => {
+        previewOverrideLoadout = {
+          ...getFighterLoadout(armoryFighter, progression),
+          [armorySlot]: null,
+        };
+        syncShowcase();
+      });
+      defaultCard.addEventListener('mouseleave', () => {
+        previewOverrideLoadout = null;
+        syncShowcase();
+      });
+      defaultCard.addEventListener('click', () => {
+        sound.select();
+        previewOverrideLoadout = null;
+        equipGear(armoryFighter, armorySlot, null, progression);
+        syncMagalSkinState();
+        syncShowcase();
+        renderArmory();
+      });
+      itemsEl.appendChild(defaultCard);
+
+      // Peças do catálogo para (armoryFighter, armorySlot)
+      const slotItems = GEAR_CATALOG.filter(
+        (item) => item.fighterId === armoryFighter && item.slot === armorySlot
+      );
+      for (const item of slotItems) {
+        const unlocked = isGearUnlocked(item.id, progression);
+        const equipped = loadout[armorySlot] === item.id;
+        const c1 = hexToCss(item.colorHex);
+        const c2 = item.secondaryHex !== undefined ? hexToCss(item.secondaryHex) : c1;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gear-item-card rarity-${item.rarity} ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
+        btn.innerHTML = `
+          <span class="gear-swatch" style="background:linear-gradient(135deg, ${c1}, ${c2});"></span>
+          <div class="gear-info">
+            <span class="gear-name">${unlocked ? '' : '🔒 '}${item.name}</span>
+            <span class="gear-meta">${equipped ? 'EQUIPADO ✓' : unlocked ? `${item.rarity.toUpperCase()} • ${item.setName}` : 'BLOQUEADO (TORRES / CÓDIGO)'}</span>
+          </div>
+        `;
+        btn.addEventListener('mouseenter', () => {
+          previewOverrideLoadout = {
+            ...getFighterLoadout(armoryFighter, progression),
+            [armorySlot]: item.id,
+          };
+          syncShowcase();
+        });
+        btn.addEventListener('mouseleave', () => {
+          previewOverrideLoadout = null;
+          syncShowcase();
+        });
+        btn.addEventListener('click', () => {
+          if (!unlocked) {
+            if (promoFeedback) {
+              promoFeedback.textContent = `Peça "${item.name}" bloqueada! Jogue as Torres do Multiverso ou use um código.`;
+              promoFeedback.style.color = '#f87171';
+            }
+            return;
+          }
+          sound.select();
+          previewOverrideLoadout = null;
+          equipGear(armoryFighter, armorySlot, item.id, progression);
+          syncMagalSkinState();
+          syncShowcase();
+          renderArmory();
+        });
+        itemsEl.appendChild(btn);
+      }
+    }
+  }
+
+  armoryToggleBtn?.addEventListener('click', () => {
+    sound.select();
+    setArmoryOpen(!armoryOpen);
+  });
+
+  armoryCloseBtn?.addEventListener('click', () => {
+    sound.select();
+    setArmoryOpen(false);
+  });
+
+  armoryUnequipAllBtn?.addEventListener('click', () => {
+    sound.select();
+    previewOverrideLoadout = null;
+    (['head', 'torso', 'body', 'weapon'] as GearSlot[]).forEach((s) => {
+      equipGear(armoryFighter, s, null, progression);
+    });
+    syncMagalSkinState();
+    syncShowcase();
+    renderArmory();
+  });
+
+  // Resgate de Códigos Promocionais (magal, riankachi, cleanall)
+  promoBtn?.addEventListener('click', () => {
+    if (!promoInput) return;
+    const raw = promoInput.value;
+    const norm = raw.trim().toLowerCase();
+    const res = redeemPromoCode(raw, progression);
+
+    if (promoFeedback) {
+      promoFeedback.textContent = res.message;
+      promoFeedback.style.color = res.ok ? '#4ade80' : '#f87171';
+    }
+
+    if (res.ok) {
+      promoInput.value = '';
+      previewOverrideLoadout = null;
+      if (norm === 'cleanall') {
+        selectedP1Skin = 'default';
+        selectedP2Skin = 'default';
+        sound.select();
+      } else if (norm === 'magal') {
+        if (selectedP1 === 'whitebeard') selectedP1Skin = 'magalhaes';
+        else if (selectedP2 === 'whitebeard') selectedP2Skin = 'magalhaes';
+        else {
+          selectedP1 = 'whitebeard';
+          selectedP1Skin = 'magalhaes';
+          if (armoryOpen) {
+            armoryFighter = 'whitebeard';
+            game.setArmoryFocus('whitebeard');
+          }
+        }
+        sound.awaken();
+      } else {
+        sound.awaken();
+      }
+      syncShowcase();
+      renderAllCards();
+      renderArmory();
+    }
+  });
+
+  promoInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      promoBtn?.click();
+    }
+  });
 
   function updateLobbyUiState() {
     diffBox.classList.toggle('hidden', uiMode !== 'ai');
@@ -332,16 +671,25 @@ function initFullGame() {
     showMenu();
   };
 
+  function setWhitebeardMagalLoadout(enabled: boolean) {
+    equipGear('whitebeard', 'head', enabled ? 'wb_magal_head' : null, progression);
+    equipGear('whitebeard', 'torso', enabled ? 'wb_magal_torso' : null, progression);
+    equipGear('whitebeard', 'body', enabled ? 'wb_magal_body' : null, progression);
+    equipGear('whitebeard', 'weapon', enabled ? 'wb_magal_weapon' : null, progression);
+  }
+
   function renderCards(
     containerId: string,
     current: FighterId,
     currentSkin: FighterSkin,
     isLockedColumn: boolean,
     onSelect: (id: FighterId) => void,
-    onToggleSkin: () => void
+    onToggleSkin: (nextSkin: FighterSkin) => void
   ) {
     const container = document.getElementById(containerId)!;
     container.innerHTML = '';
+    const magalUnlocked = hasMagalUnlocked();
+
     for (const f of FIGHTER_LIST) {
       const wins = progression.fighterWins[f.id] ?? 0;
       const card = document.createElement('button');
@@ -350,9 +698,27 @@ function initFullGame() {
       card.style.setProperty('--accent2', f.secondaryColor);
       if (isLockedColumn) card.style.opacity = f.id === current ? '0.95' : '0.55';
 
+      const skinLabel = !magalUnlocked
+        ? '🔒 SKIN: MAGALHÃES (BLOQUEADA)'
+        : currentSkin === 'magalhaes'
+          ? 'SKIN: MAGALHÃES 💪'
+          : 'SKIN: PADRÃO';
+
+      const skinBg = !magalUnlocked
+        ? 'rgba(239,68,68,0.16)'
+        : currentSkin === 'magalhaes'
+          ? '#f59e0b'
+          : 'rgba(255,255,255,0.12)';
+
+      const skinColor = !magalUnlocked
+        ? '#fca5a5'
+        : currentSkin === 'magalhaes'
+          ? '#0f172a'
+          : '#e2e8f0';
+
       const skinBtnHtml =
         f.id === 'whitebeard'
-          ? `<span class="skin-toggle-pill" style="margin-top:6px;display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${currentSkin === 'magalhaes' ? '#f59e0b' : 'rgba(255,255,255,0.12)'};color:${currentSkin === 'magalhaes' ? '#0f172a' : '#e2e8f0'};">SKIN: ${currentSkin === 'magalhaes' ? 'MAGALHÃES 💪' : 'PADRÃO'}</span>`
+          ? `<span class="skin-toggle-pill" style="margin-top:6px;display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${skinBg};color:${skinColor};">${skinLabel}</span>`
           : '';
 
       card.innerHTML = `
@@ -373,9 +739,18 @@ function initFullGame() {
       skinPill?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (isLockedColumn) return;
+        if (!magalUnlocked) {
+          if (promoFeedback) {
+            promoFeedback.textContent = 'Conjunto Magalhães bloqueado! Desbloqueie nas Torres ou use um código.';
+            promoFeedback.style.color = '#f87171';
+          }
+          return;
+        }
         sound.select();
         onSelect(f.id);
-        onToggleSkin();
+        const nextSkin: FighterSkin = currentSkin === 'default' ? 'magalhaes' : 'default';
+        setWhitebeardMagalLoadout(nextSkin === 'magalhaes');
+        onToggleSkin(nextSkin);
         syncShowcase();
         renderAllCards();
       });
@@ -398,23 +773,23 @@ function initFullGame() {
   }
 
   function renderAllCards() {
-  const p1Locked = uiMode === 'online' && net.role === 'guest';
-  const p2Locked = uiMode === 'online' && net.role === 'host';
-  renderCards(
-    'p1-cards',
-    selectedP1,
-    selectedP1Skin,
-    p1Locked,
-    (id) => {
-      selectedP1 = id;
-      if (uiMode === 'online' && net.role === 'host') {
-        net.send({ type: 'lobby_select', fighter: id });
+    const p1Locked = uiMode === 'online' && net.role === 'guest';
+    const p2Locked = uiMode === 'online' && net.role === 'host';
+    renderCards(
+      'p1-cards',
+      selectedP1,
+      selectedP1Skin,
+      p1Locked,
+      (id) => {
+        selectedP1 = id;
+        if (uiMode === 'online' && net.role === 'host') {
+          net.send({ type: 'lobby_select', fighter: id });
+        }
+      },
+      (nextSkin) => {
+        selectedP1Skin = nextSkin;
       }
-    },
-    () => {
-      selectedP1Skin = selectedP1Skin === 'default' ? 'magalhaes' : 'default';
-    }
-  );
+    );
     renderCards(
       'p2-cards',
       selectedP2,
@@ -428,8 +803,8 @@ function initFullGame() {
           updateLobbyUiState();
         }
       },
-      () => {
-        selectedP2Skin = selectedP2Skin === 'default' ? 'magalhaes' : 'default';
+      (nextSkin) => {
+        selectedP2Skin = nextSkin;
       }
     );
   }
@@ -541,6 +916,9 @@ function initFullGame() {
   });
 
   function launchMatch() {
+    const p1Loadout = getFighterLoadout(selectedP1, progression);
+    const p2Loadout = getFighterLoadout(selectedP2, progression);
+
     if (uiMode === 'online') {
       if (net.role === 'guest' && net.connected) {
         // Guest toggles READY state!
@@ -560,6 +938,8 @@ function initFullGame() {
         p2: selectedP2,
         difficulty: selectedDiff,
         mode: 'online_host',
+        p1Loadout,
+        p2Loadout,
       });
       return;
     }
@@ -571,6 +951,8 @@ function initFullGame() {
       p2: selectedP2,
       p1Skin: selectedP1Skin,
       p2Skin: selectedP2Skin,
+      p1Loadout,
+      p2Loadout,
       difficulty: selectedDiff,
       mode: uiMode === 'training' ? 'training' : 'ai',
     });

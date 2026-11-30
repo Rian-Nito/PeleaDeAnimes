@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { FighterId, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
+import { FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
-import { buildFighterRig, FighterRig } from './fighters/models';
+import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
@@ -203,6 +203,10 @@ export class BattleGame {
   private showcaseP2Flash = 0;
   private p1PedestalRing!: THREE.Mesh;
   private p2PedestalRing!: THREE.Mesh;
+  private armoryFocusId: FighterId | null = null;
+  private armorySpinYaw = 0;
+  private armoryDragging = false;
+  private armoryLastMouseX = 0;
 
   private onMatchEndCallback: (winnerName: string, subtitle: string, winnerSlot: 0 | 1) => void;
   private onBackToMenuCallback: () => void;
@@ -340,9 +344,22 @@ export class BattleGame {
     this.scene.add(this.showcaseGroup);
   }
 
-  /** Updates the live 3D P1 & P2 models on the Character Select screen with zero memory leaks! */
-  public setMenuShowcase(p1Id: FighterId, p2Id: FighterId, awakenPreview = false, p1Skin: FighterSkin = 'default',
-    p2Skin: FighterSkin = 'default') {
+  public setArmoryFocus(fighterId: FighterId | null) {
+    if (this.armoryFocusId !== fighterId) {
+      this.armorySpinYaw = 0;
+    }
+    this.armoryFocusId = fighterId;
+  }
+
+  public setMenuShowcase(
+    p1Id: FighterId,
+    p2Id: FighterId,
+    awakenPreview = false,
+    p1Skin: FighterSkin = 'default',
+    p2Skin: FighterSkin = 'default',
+    p1Loadout?: FighterLoadout,
+    p2Loadout?: FighterLoadout
+  ) {
     const p1Changed = this.showcaseP1Id !== p1Id || this.showcaseP1Skin !== p1Skin;
     const p2Changed = this.showcaseP2Id !== p2Id || this.showcaseP2Skin !== p2Skin;
     this.showcaseAwaken = awakenPreview;
@@ -385,12 +402,17 @@ export class BattleGame {
       }
     }
 
-    this.showcaseP1Rig?.setAwakened(awakenPreview);
-    this.showcaseP2Rig?.setAwakened(awakenPreview);
+    if (this.showcaseP1Rig) {
+      applyFighterLoadout(this.showcaseP1Rig, p1Loadout);
+      this.showcaseP1Rig.setAwakened(awakenPreview);
+    }
+    if (this.showcaseP2Rig) {
+      applyFighterLoadout(this.showcaseP2Rig, p2Loadout);
+      this.showcaseP2Rig.setAwakened(awakenPreview);
+    }
     (this.p1PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p1Id].accentHex);
     (this.p2PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p2Id].secondaryHex);
   }
-
   private updateShowcase(dt: number) {
     if (this.running || !this.showcaseGroup.visible) return;
     this.showcaseElapsed += dt;
@@ -442,10 +464,29 @@ export class BattleGame {
 
     animateSlot(this.showcaseP1Rig, this.showcaseP1Id, this.showcaseP1Flash, 0);
     animateSlot(this.showcaseP2Rig, this.showcaseP2Id, this.showcaseP2Flash, 1.7);
+
+    if (this.showcaseP1Rig) {
+      const targetYaw1 =
+        this.armoryFocusId && this.showcaseP1Id === this.armoryFocusId ? 0.25 + this.armorySpinYaw : 0.42;
+      this.showcaseP1Rig.root.rotation.y = THREE.MathUtils.lerp(
+        this.showcaseP1Rig.root.rotation.y,
+        targetYaw1,
+        1 - Math.exp(-14 * dt)
+      );
+    }
+    if (this.showcaseP2Rig) {
+      const targetYaw2 =
+        this.armoryFocusId && this.showcaseP2Id === this.armoryFocusId ? -0.25 + this.armorySpinYaw : -0.42;
+      this.showcaseP2Rig.root.rotation.y = THREE.MathUtils.lerp(
+        this.showcaseP2Rig.root.rotation.y,
+        targetYaw2,
+        1 - Math.exp(-14 * dt)
+      );
+    }
+
     this.p1PedestalRing.rotation.z += dt * 0.9;
     this.p2PedestalRing.rotation.z -= dt * 0.9;
   }
-
   private bindTrainingUi() {
     const { signal } = this.abortController;
     const dummyBtns = document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn');
@@ -837,6 +878,11 @@ export class BattleGame {
     this.canvas.addEventListener(
       'mousedown',
       (e) => {
+        if (!this.running && this.armoryFocusId && e.button === 0) {
+          this.armoryDragging = true;
+          this.armoryLastMouseX = e.clientX;
+          return;
+        }
         if (!this.running || this.matchEnded || this.roundTransitionTimer > 0 || !this.p1 || !this.p2) return;
         if (e.button === 0) {
           if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
@@ -854,12 +900,25 @@ export class BattleGame {
     window.addEventListener(
       'mouseup',
       (e) => {
+        if (e.button === 0) {
+          this.armoryDragging = false;
+        }
         if (e.button === 2 && this.p1) {
           if (this.matchMode === 'online_guest') {
             this.keys.delete('KeyF');
             this.sendGuestInputNow(false);
           } else this.p1.setBlocking(false);
         }
+      },
+      { signal }
+    );
+    window.addEventListener(
+      'mousemove',
+      (e) => {
+        if (!this.armoryDragging) return;
+        const dx = e.clientX - this.armoryLastMouseX;
+        this.armoryLastMouseX = e.clientX;
+        this.armorySpinYaw += dx * 0.012;
       },
       { signal }
     );
@@ -976,8 +1035,8 @@ export class BattleGame {
     const c1 = FIGHTER_CONFIGS[config.p1];
     const c2 = FIGHTER_CONFIGS[config.p2];
 
-    this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8), config.p1Skin ?? 'default');
-    this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8), config.p2Skin ?? 'default');
+    this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8), config.p1Skin ?? 'default', config.p1Loadout);
+    this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8), config.p2Skin ?? 'default', config.p2Loadout);
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);
@@ -1216,7 +1275,7 @@ export class BattleGame {
       this.broadcastRoundEvent(`ROUND ${this.roundNumber + 1}`, '#38bdf8', 'tick');
     }
   }
-  
+
   private finishMatch(winner: Fighter, _loser: Fighter, subtitle: string) {
     this.matchEnded = true;
     sound.ko();
@@ -1380,8 +1439,15 @@ export class BattleGame {
 
   private updateCamera(dt: number) {
     if (!this.running || !this.p1 || !this.p2) {
-      // Heroic Storm 4 / Sparking! Zero Character Select 3D Face-Off Camera!
       const t = performance.now() * 0.001;
+      if (this.armoryFocusId) {
+        const focusX = this.showcaseP2Id === this.armoryFocusId && this.showcaseP1Id !== this.armoryFocusId ? 2.15 : -2.15;
+        // Desloca a câmera e o alvo 1.35m para a esquerda para o boneco aparecer centralizado no lado direito livre!
+        this._desiredPos.set(focusX - 1.35, 2.05, 8.35);
+        this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-8 * dt));
+        this.camera.lookAt(focusX - 1.35, 1.62, 3.5);
+        return;
+      }
       this._desiredPos.set(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
       if (Math.abs(this.camera.fov - 52) > 0.1) {
         this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 52, 1 - Math.exp(-8 * dt));

@@ -1,318 +1,360 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pelea De Animes — 3D Arena Fighter</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <div id="app">
-      <canvas id="game-canvas"></canvas>
 
-      <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
-      <div id="menu-overlay" class="overlay menu-3d-stage active">
-        <div class="menu-container">
-          <!-- TOP HEADER: PROGRESSION + MODE TABS + SERIES SCOREBOARD -->
-          <div class="menu-top-bar">
-            <div class="prog-card">
-              <div class="prog-top">
-                <span class="prog-lvl" id="prog-level">NV. 1</span>
-                <span class="prog-rank" id="prog-rank">Novato da Arena</span>
-              </div>
-              <div class="prog-xp-bar">
-                <div class="prog-xp-fill" id="prog-xp-fill"></div>
-              </div>
-              <div class="prog-meta" id="prog-meta">0 / 250 XP • 🏆 0 Vitórias</div>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pelea De Animes — 3D Arena Fighter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap"
+    rel="stylesheet" />
+</head>
+
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+    <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
+    <div id="menu-overlay" class="overlay menu-3d-stage active">
+      <div class="menu-container">
+        <!-- TOP HEADER: PROGRESSION + MODE TABS + SERIES SCOREBOARD -->
+        <div class="menu-top-bar">
+          <div class="prog-card">
+            <div class="prog-top">
+              <span class="prog-lvl" id="prog-level">NV. 1</span>
+              <span class="prog-rank" id="prog-rank">Novato da Arena</span>
             </div>
-
-            <div class="title-block">
-              <div class="subtitle-tag">CROSSOVER 3D ARENA FIGHTER • STORM EDITION</div>
-              <h1 class="game-title">PELEA <span>DE ANIMES</span></h1>
-              <div class="mode-tabs">
-                <button class="mode-tab active" data-mode="ai">VS IA</button>
-                <button class="mode-tab" data-mode="training">TREINO</button>
-                <button class="mode-tab" data-mode="online">ONLINE P2P (SALA)</button>
-              </div>
+            <div class="prog-xp-bar">
+              <div class="prog-xp-fill" id="prog-xp-fill"></div>
             </div>
+            <div class="prog-meta" id="prog-meta">0 / 250 XP • 🏆 0 Vitórias</div>
+          </div>
 
-            <div class="scoreboard-card">
-              <div class="sb-title">
-                <span>PLACAR DA SÉRIE</span>
-                <button id="btn-reset-score" class="sb-reset-btn" title="Zerar placar da sessão">↺</button>
-              </div>
-              <div class="sb-scores">
-                <span class="sb-p1">P1 <strong id="menu-p1-wins">0</strong></span>
-                <span class="sb-dash">—</span>
-                <span class="sb-p2"><strong id="menu-p2-wins">0</strong> P2</span>
-              </div>
-              <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
+          <div class="title-block">
+            <div class="subtitle-tag">CROSSOVER 3D ARENA FIGHTER • STORM EDITION</div>
+            <h1 class="game-title">PELEA <span>DE ANIMES</span></h1>
+            <div class="mode-tabs">
+              <button class="mode-tab active" data-mode="ai">VS IA</button>
+              <button class="mode-tab" data-mode="training">TREINO</button>
+              <button class="mode-tab" data-mode="online">ONLINE P2P (SALA)</button>
             </div>
           </div>
 
-          <!-- ONLINE ROOM BAR (hidden unless ONLINE mode) -->
-          <div id="online-panel" class="online-panel hidden">
-            <div class="online-actions">
-              <button id="btn-create-room" class="online-btn primary">CRIAR SALA</button>
-              <div class="room-code-display hidden" id="room-code-box">
-                <span>SALA:</span>
-                <strong id="room-code-value">-----</strong>
-                <button id="btn-copy-code" class="copy-btn">CÓDIGO</button>
-                <button id="btn-copy-link" class="copy-btn link-btn">LINK CONVITE</button>
-              </div>
-              <span class="online-sep">OU</span>
-              <input id="input-room-code" class="room-input" type="text" maxlength="64" placeholder="CÓDIGO OU LINK" />
-              <button id="btn-join-room" class="online-btn">ENTRAR</button>
-              <button id="btn-leave-room" class="online-btn danger hidden">SAIR</button>
+          <div class="scoreboard-card">
+            <div class="sb-title">
+              <span>PLACAR DA SÉRIE</span>
+              <button id="btn-reset-score" class="sb-reset-btn" title="Zerar placar da sessão">↺</button>
             </div>
-            <div class="online-meta-row">
-              <span id="online-status" class="online-status">Crie uma sala ou cole o código/link do amigo para lutar P2P!</span>
-              <span id="lobby-ping-badge" class="lobby-ping hidden">PING: --ms</span>
+            <div class="sb-scores">
+              <span class="sb-p1">P1 <strong id="menu-p1-wins">0</strong></span>
+              <span class="sb-dash">—</span>
+              <span class="sb-p2"><strong id="menu-p2-wins">0</strong> P2</span>
             </div>
+            <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
+          </div>
+        </div>
+
+        <!-- ONLINE ROOM BAR (hidden unless ONLINE mode) -->
+        <div id="online-panel" class="online-panel hidden">
+          <div class="online-actions">
+            <button id="btn-create-room" class="online-btn primary">CRIAR SALA</button>
+            <div class="room-code-display hidden" id="room-code-box">
+              <span>SALA:</span>
+              <strong id="room-code-value">-----</strong>
+              <button id="btn-copy-code" class="copy-btn">CÓDIGO</button>
+              <button id="btn-copy-link" class="copy-btn link-btn">LINK CONVITE</button>
+            </div>
+            <span class="online-sep">OU</span>
+            <input id="input-room-code" class="room-input" type="text" maxlength="64" placeholder="CÓDIGO OU LINK" />
+            <button id="btn-join-room" class="online-btn">ENTRAR</button>
+            <button id="btn-leave-room" class="online-btn danger hidden">SAIR</button>
+          </div>
+          <div class="online-meta-row">
+            <span id="online-status" class="online-status">Crie uma sala ou cole o código/link do amigo para lutar
+              P2P!</span>
+            <span id="lobby-ping-badge" class="lobby-ping hidden">PING: --ms</span>
+          </div>
+        </div>
+
+        <!-- 3-COLUMN SELECTOR AROUND OPEN 3D SHOWCASE STAGE -->
+        <div class="select-grid">
+          <div class="select-column">
+            <div class="column-header">
+              <h2 class="column-label player-label" id="p1-col-label">SEU LUTADOR (P1)</h2>
+              <span id="p1-ready-pill" class="ready-pill ready hidden">HOST</span>
+            </div>
+            <div id="p1-cards" class="fighter-cards"></div>
           </div>
 
-          <!-- 3-COLUMN SELECTOR AROUND OPEN 3D SHOWCASE STAGE -->
-          <div class="select-grid">
-            <div class="select-column">
-              <div class="column-header">
-                <h2 class="column-label player-label" id="p1-col-label">SEU LUTADOR (P1)</h2>
-                <span id="p1-ready-pill" class="ready-pill ready hidden">HOST</span>
-              </div>
-              <div id="p1-cards" class="fighter-cards"></div>
+          <!-- CENTER OPEN VIEWPORT FRAMING P1 & P2 3D MODELS -->
+          <div class="vs-center">
+            <div class="stage-spacer">
+              <div class="vs-floating-badge">VS</div>
             </div>
-
-            <!-- CENTER OPEN VIEWPORT FRAMING P1 & P2 3D MODELS -->
-            <div class="vs-center">
-              <div class="stage-spacer">
-                <div class="vs-floating-badge">VS</div>
-              </div>
-              <div class="stage-dock">
-                <button id="btn-awaken-preview" class="awaken-preview-btn" title="Visualizar forma e skills de Awakening em 3D">
-                  ✨ VER AWAKENING: OFF
-                </button>
-                <div class="difficulty-box" id="difficulty-box">
-                  <span class="diff-label">DIFICULDADE DA IA</span>
-                  <div class="diff-buttons">
-                    <button class="diff-btn" data-diff="easy">FÁCIL</button>
-                    <button class="diff-btn active" data-diff="normal">NORMAL</button>
-                    <button class="diff-btn" data-diff="hard">DIFÍCIL</button>
-                  </div>
+            <div class="stage-dock">
+              <button id="btn-awaken-preview" class="awaken-preview-btn"
+                title="Visualizar forma e skills de Awakening em 3D">
+                ✨ VER AWAKENING: OFF
+              </button>
+              <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">🛡️ ARMÁRIO / OUTFITS</button>
+              <div class="difficulty-box" id="difficulty-box">
+                <span class="diff-label">DIFICULDADE DA IA</span>
+                <div class="diff-buttons">
+                  <button class="diff-btn" data-diff="easy">FÁCIL</button>
+                  <button class="diff-btn active" data-diff="normal">NORMAL</button>
+                  <button class="diff-btn" data-diff="hard">DIFÍCIL</button>
                 </div>
-                <button id="btn-fight" class="fight-btn">LUTA!</button>
               </div>
-            </div>
-
-            <div class="select-column">
-              <div class="column-header right">
-                <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
-                <h2 class="column-label cpu-label" id="p2-col-label">OPONENTE (IA)</h2>
-              </div>
-              <div id="p2-cards" class="fighter-cards"></div>
+              <button id="btn-fight" class="fight-btn">LUTA!</button>
             </div>
           </div>
 
-          <!-- KIT SKILL INSPECTOR + CONTROLS -->
-          <div class="bottom-menu-dock">
-            <div class="kit-inspector" id="kit-inspector"></div>
-            <div class="controls-strip">
-              <span><kbd>WASD</kbd> Mover</span>
-              <span><kbd>ESPAÇO</kbd> Pulo</span>
-              <span><kbd>SHIFT</kbd>/<kbd>Q</kbd> Dash &amp; Cancel</span>
-              <span><kbd>CLICK</kbd>/<kbd>J</kbd> M1 (Neutro / <kbd>W</kbd>↑ / <kbd>S</kbd>↓)</span>
-              <span><kbd>F</kbd>/<kbd>RMB</kbd> Guarda &amp; Parry</span>
-              <span><kbd>1</kbd>-<kbd>4</kbd> Skills</span>
-              <span><kbd>G</kbd> Awakening</span>
-              <span><kbd>R</kbd> Ultimate</span>
+          <div class="select-column">
+            <div class="column-header right">
+              <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
+              <h2 class="column-label cpu-label" id="p2-col-label">OPONENTE (IA)</h2>
             </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- IN-GAME STORM 4 HUD -->
-      <div id="hud" class="hidden">
-        <div class="top-bars">
-          <!-- Player 1 Bar -->
-          <div class="fighter-hud p1-hud">
-            <div class="fighter-meta">
-              <div class="portrait" id="p1-portrait"></div>
-              <div class="name-block">
-                <div class="fighter-name" id="p1-name">GOJO</div>
-                <div class="fighter-title" id="p1-title">O Mais Forte</div>
-              </div>
-              <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
-            </div>
-            <div class="hp-bar-outer">
-              <div class="hp-bar-under" id="p1-hp-under"></div>
-              <div class="hp-bar-damage" id="p1-hp-trail"></div>
-              <div class="hp-bar-fill" id="p1-hp-fill"></div>
-              <span class="hp-text" id="p1-hp-text">2400 / 2400</span>
-            </div>
-            <div class="hp-pips-row" id="p1-hp-pips"></div>
-            <div class="sub-bars">
-              <div class="guard-bar-outer" title="Guarda">
-                <div class="guard-bar-fill" id="p1-guard-fill"></div>
-              </div>
-              <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
-                <div class="storm-bar-fill" id="p1-storm-fill"></div>
-                <span class="storm-label" id="p1-storm-text">STORM 0%</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Center Timer & Lock-on indicator -->
-          <div class="center-hud">
-            <div class="timer-box" id="match-timer">180</div>
-            <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
-            <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
-            <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
-            <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
-          </div>
-
-          <!-- Player 2 (CPU) Bar -->
-          <div class="fighter-hud p2-hud">
-            <div class="fighter-meta">
-              <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
-              <div class="name-block right">
-                <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
-                <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
-              </div>
-              <div class="portrait" id="p2-portrait"></div>
-            </div>
-            <div class="hp-bar-outer">
-              <div class="hp-bar-under" id="p2-hp-under"></div>
-              <div class="hp-bar-damage" id="p2-hp-trail"></div>
-              <div class="hp-bar-fill" id="p2-hp-fill"></div>
-              <span class="hp-text" id="p2-hp-text">3000 / 3000</span>
-            </div>
-            <div class="hp-pips-row right" id="p2-hp-pips"></div>
-            <div class="sub-bars">
-              <div class="storm-bar-outer">
-                <div class="storm-bar-fill" id="p2-storm-fill"></div>
-                <span class="storm-label" id="p2-storm-text">STORM 0%</span>
-              </div>
-              <div class="guard-bar-outer">
-                <div class="guard-bar-fill" id="p2-guard-fill"></div>
-              </div>
-            </div>
+            <div id="p2-cards" class="fighter-cards"></div>
           </div>
         </div>
 
-        <!-- Combo Counter -->
-        <div id="combo-display" class="combo-display hidden">
-          <div class="combo-num" id="combo-num">4</div>
-          <div class="combo-label">HITS!</div>
-          <div class="combo-dmg" id="combo-dmg">180 DMG</div>
-        </div>
-
-        <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
-        <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
-
-        <!-- Training Mode Control Panel (visible only in Training Mode) -->
-        <div id="training-panel" class="training-panel hidden">
-          <div class="tp-header">
-            <span>MODO TREINO</span>
-            <span class="tp-hint">[T] Ocultar</span>
+        <section id="armory-panel" class="armory-panel hidden">
+        <div class="armory-header">
+          <div>
+            <span class="armory-kicker">MULTIVERSO • CUSTOMIZAÇÃO</span>
+            <h2 id="armory-fighter-title">GOJO SATORU</h2>
           </div>
-          <div class="tp-section">
-            <div class="tp-label">DUMMY (P2)</div>
-            <div class="tp-grid">
-              <button class="tp-btn active" data-dummy="stand">PARADO</button>
-              <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
-              <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
-              <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
+          <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
+          <button id="btn-armory-close" class="armory-close-btn" type="button">✕ VOLTAR À LUTA</button>
+        </div>
+        
+        <div class="armory-body">
+          <!-- Coluna Esquerda: 4 Slots Equipáveis -->
+          <div class="armory-left">
+            <div id="armory-slots" class="armory-slots"></div>
+            <div class="armory-footer-bar">
+              <span id="armory-unlock-counter">0 / 20 PEÇAS DESBLOQUEADAS</span>
+              <button id="btn-armory-unequip-all" class="armory-reset-btn" type="button">RESTAURAR PADRÃO</button>
             </div>
           </div>
-          <div class="tp-section">
-            <div class="tp-label">RECURSOS</div>
-            <div class="tp-toggles">
-              <button class="tp-toggle active" id="tp-inf-storm">STORM 100%</button>
-              <button class="tp-toggle" id="tp-zero-cd">CD ZERO</button>
-              <button class="tp-toggle active" id="tp-auto-hp">AUTO-HP</button>
+
+          <!-- Coluna Direita: Peças do Slot Selecionado -->
+          <div class="armory-right">
+            <div class="armory-slot-heading">
+              <span id="armory-current-slot-label">SLOT: CABEÇA</span>
+              <span id="armory-set-bonus" class="armory-set-bonus">Visual Padrão</span>
             </div>
-          </div>
-          <div class="tp-telemetry">
-            <div class="tp-stat-row"><span>ÚLTIMO GOLPE</span><strong id="tp-last-hit">—</strong></div>
-            <div class="tp-stat-row"><span>FRAME DATA</span><strong id="tp-frame-data">—</strong></div>
-            <div class="tp-stat-row"><span>COMBO MÁX.</span><strong id="tp-max-combo">0 DMG</strong></div>
-            <div class="tp-stat-row"><span>DUMMY STATE</span><strong id="tp-dummy-state">IDLE</strong></div>
-          </div>
-          <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
-        </div>
-
-        <!-- Bottom Battlegrounds Hotbar -->
-        <div class="hotbar-container">
-          <div class="skill-slot" data-slot="0">
-            <div class="skill-key">1</div>
-            <div class="skill-name" id="skill-name-0">Azul</div>
-            <div class="skill-cd" id="skill-cd-0"></div>
-          </div>
-          <div class="skill-slot" data-slot="1">
-            <div class="skill-key">2</div>
-            <div class="skill-name" id="skill-name-1">Vermelho</div>
-            <div class="skill-cd" id="skill-cd-1"></div>
-          </div>
-          <div class="skill-slot" data-slot="2">
-            <div class="skill-key">3</div>
-            <div class="skill-name" id="skill-name-2">Teleporte</div>
-            <div class="skill-cd" id="skill-cd-2"></div>
-          </div>
-          <div class="skill-slot" data-slot="3">
-            <div class="skill-key">4</div>
-            <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
-            <div class="skill-cd" id="skill-cd-3"></div>
-          </div>
-          <div class="skill-divider"></div>
-          <div class="skill-slot special-slot" id="slot-awaken">
-            <div class="skill-key">G</div>
-            <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
-            <div class="skill-cd" id="awaken-cd"></div>
-          </div>
-          <div class="skill-slot ult-slot" id="slot-ult">
-            <div class="skill-key">R</div>
-            <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
-            <div class="skill-cd" id="ult-cd"></div>
+            <div id="armory-items" class="armory-items"></div>
           </div>
         </div>
-      </div>
-
-      <!-- ANIME IMPACT FRAME & RADIAL SPEEDLINES OVERLAYS -->
-      <div id="speedlines-overlay" class="speedlines-overlay hidden"></div>
-      <div id="impact-frame" class="impact-frame hidden"></div>
-
-      <!-- CINEMATIC STORM 4 CUT-IN BANNER -->
-      <div id="cinematic-banner" class="cinematic-banner hidden">
-        <div class="cine-bars-top"></div>
-        <div class="cine-stripe" id="cine-stripe">
-          <div class="cine-tag" id="cine-tag">ULTIMATE JUTSU</div>
-          <div class="cine-title" id="cine-title">EXPANSÃO DE DOMÍNIO: VAZIO ILIMITADO</div>
-          <div class="cine-quote" id="cine-quote">"Entre o céu e a terra, eu sou o único honrado."</div>
+      </section>
+        
+        <!-- KIT SKILL INSPECTOR + CONTROLS -->
+        <div class="bottom-menu-dock">
+          <div class="kit-inspector" id="kit-inspector"></div>
+          <div class="controls-strip">
+            <span><kbd>WASD</kbd> Mover</span>
+            <span><kbd>ESPAÇO</kbd> Pulo</span>
+            <span><kbd>SHIFT</kbd>/<kbd>Q</kbd> Dash &amp; Cancel</span>
+            <span><kbd>CLICK</kbd>/<kbd>J</kbd> M1 (Neutro / <kbd>W</kbd>↑ / <kbd>S</kbd>↓)</span>
+            <span><kbd>F</kbd>/<kbd>RMB</kbd> Guarda &amp; Parry</span>
+            <span><kbd>1</kbd>-<kbd>4</kbd> Skills</span>
+            <span><kbd>G</kbd> Awakening</span>
+            <span><kbd>R</kbd> Ultimate</span>
+          </div>
         </div>
-        <div class="cine-bars-bottom"></div>
-      </div>
-
-      <!-- KO / VICTORY OVERLAY -->
-      <div id="ko-overlay" class="overlay hidden">
-        <div class="ko-box">
-          <div class="ko-tag" id="ko-tag">FINALIZAÇÃO!</div>
-          <div class="ko-winner" id="ko-winner">GOJO VENCE!</div>
-          <div class="ko-sub" id="ko-sub">Combate encerrado</div>
-          <div class="ko-scoreboard">
-            <div class="ko-score-line" id="ko-score-line">PLACAR DA SÉRIE: P1 1 — 0 P2</div>
-            <div class="ko-xp-line" id="ko-xp-line">+120 XP • NV. 1 (Novato da Arena)</div>
+        <div id="promo-box" class="promo-box">
+          <label for="promo-input">CÓDIGO PROMOCIONAL</label>
+          <div class="promo-row">
+            <input id="promo-input" type="text" placeholder="Ex: MAGAL" maxlength="24" autocomplete="off" />
+            <button id="promo-btn" type="button">RESGATAR</button>
           </div>
-          <div class="ko-rematch-notice hidden" id="ko-rematch-notice">Seu oponente pediu REVANCHE!</div>
-          <div class="ko-actions">
-            <button id="btn-rematch" class="fight-btn">REVANCHE</button>
-            <button id="btn-charselect" class="secondary-btn">SELECIONAR LUTADORES</button>
-          </div>
+          <span id="promo-feedback" class="promo-feedback"></span>
         </div>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+
+    <!-- IN-GAME STORM 4 HUD -->
+    <div id="hud" class="hidden">
+      <div class="top-bars">
+        <!-- Player 1 Bar -->
+        <div class="fighter-hud p1-hud">
+          <div class="fighter-meta">
+            <div class="portrait" id="p1-portrait"></div>
+            <div class="name-block">
+              <div class="fighter-name" id="p1-name">GOJO</div>
+              <div class="fighter-title" id="p1-title">O Mais Forte</div>
+            </div>
+            <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
+          </div>
+          <div class="hp-bar-outer">
+            <div class="hp-bar-under" id="p1-hp-under"></div>
+            <div class="hp-bar-damage" id="p1-hp-trail"></div>
+            <div class="hp-bar-fill" id="p1-hp-fill"></div>
+            <span class="hp-text" id="p1-hp-text">2400 / 2400</span>
+          </div>
+          <div class="hp-pips-row" id="p1-hp-pips"></div>
+          <div class="sub-bars">
+            <div class="guard-bar-outer" title="Guarda">
+              <div class="guard-bar-fill" id="p1-guard-fill"></div>
+            </div>
+            <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
+              <div class="storm-bar-fill" id="p1-storm-fill"></div>
+              <span class="storm-label" id="p1-storm-text">STORM 0%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Center Timer & Lock-on indicator -->
+        <div class="center-hud">
+          <div class="timer-box" id="match-timer">180</div>
+          <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
+          <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
+          <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
+          <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
+        </div>
+
+        <!-- Player 2 (CPU) Bar -->
+        <div class="fighter-hud p2-hud">
+          <div class="fighter-meta">
+            <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
+            <div class="name-block right">
+              <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
+              <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
+            </div>
+            <div class="portrait" id="p2-portrait"></div>
+          </div>
+          <div class="hp-bar-outer">
+            <div class="hp-bar-under" id="p2-hp-under"></div>
+            <div class="hp-bar-damage" id="p2-hp-trail"></div>
+            <div class="hp-bar-fill" id="p2-hp-fill"></div>
+            <span class="hp-text" id="p2-hp-text">3000 / 3000</span>
+          </div>
+          <div class="hp-pips-row right" id="p2-hp-pips"></div>
+          <div class="sub-bars">
+            <div class="storm-bar-outer">
+              <div class="storm-bar-fill" id="p2-storm-fill"></div>
+              <span class="storm-label" id="p2-storm-text">STORM 0%</span>
+            </div>
+            <div class="guard-bar-outer">
+              <div class="guard-bar-fill" id="p2-guard-fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Combo Counter -->
+      <div id="combo-display" class="combo-display hidden">
+        <div class="combo-num" id="combo-num">4</div>
+        <div class="combo-label">HITS!</div>
+        <div class="combo-dmg" id="combo-dmg">180 DMG</div>
+      </div>
+
+      <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
+      <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
+
+      <!-- Training Mode Control Panel (visible only in Training Mode) -->
+      <div id="training-panel" class="training-panel hidden">
+        <div class="tp-header">
+          <span>MODO TREINO</span>
+          <span class="tp-hint">[T] Ocultar</span>
+        </div>
+        <div class="tp-section">
+          <div class="tp-label">DUMMY (P2)</div>
+          <div class="tp-grid">
+            <button class="tp-btn active" data-dummy="stand">PARADO</button>
+            <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
+            <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
+            <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
+          </div>
+        </div>
+        <div class="tp-section">
+          <div class="tp-label">RECURSOS</div>
+          <div class="tp-toggles">
+            <button class="tp-toggle active" id="tp-inf-storm">STORM 100%</button>
+            <button class="tp-toggle" id="tp-zero-cd">CD ZERO</button>
+            <button class="tp-toggle active" id="tp-auto-hp">AUTO-HP</button>
+          </div>
+        </div>
+        <div class="tp-telemetry">
+          <div class="tp-stat-row"><span>ÚLTIMO GOLPE</span><strong id="tp-last-hit">—</strong></div>
+          <div class="tp-stat-row"><span>FRAME DATA</span><strong id="tp-frame-data">—</strong></div>
+          <div class="tp-stat-row"><span>COMBO MÁX.</span><strong id="tp-max-combo">0 DMG</strong></div>
+          <div class="tp-stat-row"><span>DUMMY STATE</span><strong id="tp-dummy-state">IDLE</strong></div>
+        </div>
+        <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
+      </div>
+
+      <!-- Bottom Battlegrounds Hotbar -->
+      <div class="hotbar-container">
+        <div class="skill-slot" data-slot="0">
+          <div class="skill-key">1</div>
+          <div class="skill-name" id="skill-name-0">Azul</div>
+          <div class="skill-cd" id="skill-cd-0"></div>
+        </div>
+        <div class="skill-slot" data-slot="1">
+          <div class="skill-key">2</div>
+          <div class="skill-name" id="skill-name-1">Vermelho</div>
+          <div class="skill-cd" id="skill-cd-1"></div>
+        </div>
+        <div class="skill-slot" data-slot="2">
+          <div class="skill-key">3</div>
+          <div class="skill-name" id="skill-name-2">Teleporte</div>
+          <div class="skill-cd" id="skill-cd-2"></div>
+        </div>
+        <div class="skill-slot" data-slot="3">
+          <div class="skill-key">4</div>
+          <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
+          <div class="skill-cd" id="skill-cd-3"></div>
+        </div>
+        <div class="skill-divider"></div>
+        <div class="skill-slot special-slot" id="slot-awaken">
+          <div class="skill-key">G</div>
+          <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
+          <div class="skill-cd" id="awaken-cd"></div>
+        </div>
+        <div class="skill-slot ult-slot" id="slot-ult">
+          <div class="skill-key">R</div>
+          <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
+          <div class="skill-cd" id="ult-cd"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ANIME IMPACT FRAME & RADIAL SPEEDLINES OVERLAYS -->
+    <div id="speedlines-overlay" class="speedlines-overlay hidden"></div>
+    <div id="impact-frame" class="impact-frame hidden"></div>
+
+    <!-- CINEMATIC STORM 4 CUT-IN BANNER -->
+    <div id="cinematic-banner" class="cinematic-banner hidden">
+      <div class="cine-bars-top"></div>
+      <div class="cine-stripe" id="cine-stripe">
+        <div class="cine-tag" id="cine-tag">ULTIMATE JUTSU</div>
+        <div class="cine-title" id="cine-title">EXPANSÃO DE DOMÍNIO: VAZIO ILIMITADO</div>
+        <div class="cine-quote" id="cine-quote">"Entre o céu e a terra, eu sou o único honrado."</div>
+      </div>
+      <div class="cine-bars-bottom"></div>
+    </div>
+
+    <!-- KO / VICTORY OVERLAY -->
+    <div id="ko-overlay" class="overlay hidden">
+      <div class="ko-box">
+        <div class="ko-tag" id="ko-tag">FINALIZAÇÃO!</div>
+        <div class="ko-winner" id="ko-winner">GOJO VENCE!</div>
+        <div class="ko-sub" id="ko-sub">Combate encerrado</div>
+        <div class="ko-scoreboard">
+          <div class="ko-score-line" id="ko-score-line">PLACAR DA SÉRIE: P1 1 — 0 P2</div>
+          <div class="ko-xp-line" id="ko-xp-line">+120 XP • NV. 1 (Novato da Arena)</div>
+        </div>
+        <div class="ko-rematch-notice hidden" id="ko-rematch-notice">Seu oponente pediu REVANCHE!</div>
+        <div class="ko-actions">
+          <button id="btn-rematch" class="fight-btn">REVANCHE</button>
+          <button id="btn-charselect" class="secondary-btn">SELECIONAR LUTADORES</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+
 </html>

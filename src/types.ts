@@ -11,8 +11,29 @@ export interface MatchConfig {
   p2Skin?: FighterSkin;
   difficulty: Difficulty;
   mode?: MatchMode;
+  p1Loadout?: FighterLoadout; p2Loadout?: FighterLoadout;
 }
 
+export type GearSlot = 'head' | 'torso' | 'body' | 'weapon';
+export type GearRarity = 'common' | 'rare' | 'epic' | 'mythic';
+
+export interface GearItem {
+  id: string;
+  fighterId: FighterId;
+  slot: GearSlot;
+  name: string;
+  setName: string;
+  rarity: GearRarity;
+  colorHex: number;
+  secondaryHex?: number;
+  emissiveHex?: number;
+  metalness?: number;
+  roughness?: number;
+  /** Permite alternar peças especiais do rig (ex: óculos e barra de supino do Magalhães) */
+  variantTag?: 'default' | 'magal';
+}
+
+export type FighterLoadout = Record<GearSlot, string | null>;
 export interface SkillDef {
   id: string;
   name: string;

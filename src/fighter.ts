@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ActionState, FighterConfig, FighterSkin } from './types';
-import { buildFighterRig, FighterRig } from './fighters/models';
+import { ActionState, FighterConfig, FighterLoadout, FighterSkin } from './types';
+import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
@@ -23,6 +23,7 @@ export interface CombatCallbacks {
 const GRAVITY = -34;
 
 export class Fighter {
+
   public readonly slotIndex: number; // 0 = P1, 1 = P2
   public readonly config: FighterConfig;
   public readonly rig: FighterRig;
@@ -201,12 +202,20 @@ export class Fighter {
     }
   }
 
-  constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3, skin: FighterSkin = 'default') {
+  constructor(
+    slotIndex: number,
+    config: FighterConfig,
+    scene: THREE.Scene,
+    startPos: THREE.Vector3,
+    skin: FighterSkin = 'default',
+    loadout?: FighterLoadout
+  ) {
     this.slotIndex = slotIndex;
     this.config = config;
     this.hp = config.maxHp;
     this.maxHp = config.maxHp;
     this.rig = buildFighterRig(config.id, config.scale, skin);
+    applyFighterLoadout(this.rig, loadout);
     this.position.copy(startPos);
     this.rig.root.position.copy(startPos);
 
@@ -1619,7 +1628,7 @@ export class Fighter {
         this.triggerActiveMeleeSwing(opponent, vfx, cb);
       }
     }
-        if (this.state === 'getup') {
+    if (this.state === 'getup') {
       this.getupElapsed += dt;
     } else {
       this.getupElapsed = 0;
@@ -1629,20 +1638,20 @@ export class Fighter {
       if (this.stateTimer <= 0) {
         // Wakeup invulnerability after knockdown so you cannot be infinitely OTG-trapped!
         if (this.state === 'knockdown') {
-     this.invulnTimer = Math.max(this.invulnTimer, 0.65);
-     this.hitsTakenInCombo = 0;
-     if (this.pendingGetupAfterKnockdown) {
-       this.pendingGetupAfterKnockdown = false;
-       this.state = 'getup';
-       this.stateTimer = this.getupDuration;
-       this.getupElapsed = 0;
-       this.velocity.set(0, 0, 0);
-     } else {
-       this.state = this.onGround ? 'idle' : 'jump';
-     }
-   } else if (this.state !== 'block') {
-     this.state = this.onGround ? 'idle' : 'jump';
-   }
+          this.invulnTimer = Math.max(this.invulnTimer, 0.65);
+          this.hitsTakenInCombo = 0;
+          if (this.pendingGetupAfterKnockdown) {
+            this.pendingGetupAfterKnockdown = false;
+            this.state = 'getup';
+            this.stateTimer = this.getupDuration;
+            this.getupElapsed = 0;
+            this.velocity.set(0, 0, 0);
+          } else {
+            this.state = this.onGround ? 'idle' : 'jump';
+          }
+        } else if (this.state !== 'block') {
+          this.state = this.onGround ? 'idle' : 'jump';
+        }
       }
     }
 
@@ -1716,9 +1725,9 @@ export class Fighter {
       this.skillElapsed += dt;
     }
     if (this.state === 'getup') {
-    this.getupElapsed += dt;
+      this.getupElapsed += dt;
     } else {
-    this.getupElapsed = 0;
+      this.getupElapsed = 0;
     }
 
     // Dead-reckoning prediction between 30Hz snapshots + instant snap on long teleports (e.g. Gojo Teleport)

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FighterId } from '../types';
+import { FighterId, FighterLoadout, GearSlot } from '../types';
 import { createFaceDecalTexture, getToonGradient } from '../textures';
 import {
   addNormalOutline,
@@ -8,6 +8,7 @@ import {
   SpringBone,
 } from '../techArt';
 import { createEnergyShaderMaterial } from '../vfxShaders';
+import { getGearById } from '../progression';
 
 export interface FighterRig {
   root: THREE.Group;
@@ -58,10 +59,115 @@ function toonMat(
   });
 }
 
-/**
-- E + G: Builds a 2-bone articulated limb with merged segment geometries + sculpted 4-finger/thumb hand or boot.
-- Keeps draw calls ultra-low (~4 draw calls per limb including normal-extruded outlines!).
- */
+function tagPart<T extends THREE.Object3D>(
+  obj: T,
+  slot: GearSlot,
+  opts?: {
+    isSkin?: boolean;
+    isSecondary?: boolean;
+    variant?: 'default' | 'magal';
+    energyOnlyWhenEquipped?: boolean;
+  }
+): T {
+  obj.userData.gearSlot = slot;
+  if (opts?.isSkin) obj.userData.isSkin = true;
+  if (opts?.isSecondary) obj.userData.isSecondary = true;
+  if (opts?.variant) obj.userData.variant = opts.variant;
+  if (opts?.energyOnlyWhenEquipped) obj.userData.energyOnlyWhenEquipped = true;
+  return obj;
+}
+
+function inferMeshSlot(obj: THREE.Object3D): GearSlot | null {
+  let curr: THREE.Object3D | null = obj;
+  while (curr) {
+    if (curr.userData?.gearSlot) return curr.userData.gearSlot as GearSlot;
+    curr = curr.parent;
+  }
+  return null;
+}
+
+export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): void {
+  const slotMap = {
+    head: getGearById(loadout?.head ?? null),
+    torso: getGearById(loadout?.torso ?? null),
+    body: getGearById(loadout?.body ?? null),
+    weapon: getGearById(loadout?.weapon ?? null),
+  };
+
+  rig.root.traverse((obj) => {
+    const slot = inferMeshSlot(obj);
+    if (!slot) return;
+
+    // Alterna malhas exclusivas Magalhães vs Padrão por slot
+    if (obj.userData?.variant) {
+      const wantMagal = slotMap[slot]?.variantTag === 'magal';
+      obj.visible = obj.userData.variant === (wantMagal ? 'magal' : 'default');
+    }
+
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.userData?.isSkin) return;
+
+    const rawMat = obj.material as THREE.Material & {
+      color?: THREE.Color;
+      emissive?: THREE.Color;
+      metalness?: number;
+      roughness?: number;
+      side?: THREE.Side;
+    };
+    // Ignora contornos cel-shading (BackSide preto)
+    if (!rawMat || rawMat.side === THREE.BackSide || !rawMat.color) return;
+
+    // Clona o material na 1ª vez para que pintar o torso nunca vaze para pernas/braços
+    if (!obj.userData.matCloned) {
+      obj.material = rawMat.clone();
+      obj.userData.matCloned = true;
+    }
+    const mat = obj.material as typeof rawMat;
+
+    if (obj.userData.origColor === undefined) {
+      obj.userData.origColor = mat.color!.getHex();
+      if (mat.emissive) {
+        obj.userData.origEmissive = mat.emissive.getHex();
+      }
+    }
+
+    const equipped = slotMap[slot];
+
+    // Orbes de energia nos punhos (Gojo/Itadori) aparecem ao equipar item de arma/energia
+    if (obj.userData.energyOnlyWhenEquipped) {
+      obj.visible = Boolean(equipped);
+    }
+
+    if (!equipped) {
+      mat.color!.setHex(obj.userData.origColor);
+      if (mat.emissive && obj.userData.origEmissive !== undefined) {
+        mat.emissive.setHex(obj.userData.origEmissive);
+      }
+      return;
+    }
+
+    const targetHex =
+      obj.userData.isSecondary && equipped.secondaryHex !== undefined
+        ? equipped.secondaryHex
+        : equipped.colorHex;
+    mat.color!.setHex(targetHex);
+
+    if (mat.emissive) {
+      if (equipped.emissiveHex !== undefined) {
+        mat.emissive.setHex(equipped.emissiveHex);
+      } else if (obj.userData.origEmissive !== undefined) {
+        mat.emissive.setHex(obj.userData.origEmissive);
+      }
+    }
+    if (typeof mat.metalness === 'number' && equipped.metalness !== undefined) {
+      mat.metalness = equipped.metalness;
+    }
+    if (typeof mat.roughness === 'number' && equipped.roughness !== undefined) {
+      mat.roughness = equipped.roughness;
+    }
+  });
+}
+
 function buildArticulatedLimb(
   upperMat: THREE.Material,
   lowerMat: THREE.Material,
@@ -71,21 +177,27 @@ function buildArticulatedLimb(
   rBot: number,
   len: number,
   isLeg: boolean,
-  isRight: boolean
+  isRight: boolean,
+  slot: GearSlot = 'body',
+  opts?: {
+    upperIsSkin?: boolean;
+    lowerIsSkin?: boolean;
+    endIsSkin?: boolean;
+    endIsSecondary?: boolean;
+  }
 ): { upperGroup: THREE.Group; lowerGroup: THREE.Group } {
   const upperGroup = new THREE.Group();
   const half = len * 0.5;
 
-  // Merge shoulder/hip joint + upper segment into 1 mesh
   const upperGeo = mergeParts([
     { geo: new THREE.SphereGeometry(rTop * 1.06, 10, 8), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rTop, rMid, half, 12), pos: [0, -half * 0.5, 0] },
   ]);
   const upperMesh = new THREE.Mesh(upperGeo, upperMat);
   upperMesh.castShadow = true;
+  tagPart(upperMesh, slot, { isSkin: opts?.upperIsSkin });
   upperGroup.add(addNormalOutline(upperMesh, 0.02));
 
-  // Elbow / Knee joint pivot
   const lowerGroup = new THREE.Group();
   lowerGroup.position.y = -half;
   upperGroup.add(lowerGroup);
@@ -96,6 +208,7 @@ function buildArticulatedLimb(
   ]);
   const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
   lowerMesh.castShadow = true;
+  tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin });
   lowerGroup.add(addNormalOutline(lowerMesh, 0.02));
 
   if (isLeg) {
@@ -105,24 +218,21 @@ function buildArticulatedLimb(
     ]);
     const bootMesh = new THREE.Mesh(bootGeo, endMat);
     bootMesh.castShadow = true;
+    tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
     lowerGroup.add(addNormalOutline(bootMesh, 0.02));
   } else {
-    // Sculpted anime hand (palm + 4 fingers + thumb) merged into 1 mesh!
     const handScale = rBot / 0.095;
     const handGeo = createSculptedHandGeometry(handScale, isRight);
     const handMesh = new THREE.Mesh(handGeo, endMat);
     handMesh.position.y = -half * 0.88;
     handMesh.castShadow = true;
+    tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
     lowerGroup.add(addNormalOutline(handMesh, 0.016));
   }
 
   return { upperGroup, lowerGroup };
 }
 
-/**
- * Retro PS1/PS2 Tekken-style angular low-poly limb (6-sided faceted segments + sharp silhouette).
- * Returns the groups AND the individual meshes so forms (Itadori -> Sukuna) can swap cleanly.
- */
 function buildTekkenLimb(
   upperMat: THREE.Material,
   lowerMat: THREE.Material,
@@ -132,7 +242,15 @@ function buildTekkenLimb(
   rBot: number,
   len: number,
   isLeg: boolean,
-  isRight: boolean
+  isRight: boolean,
+  slot: GearSlot = 'body',
+  opts?: {
+    upperSlot?: GearSlot;
+    upperIsSkin?: boolean;
+    lowerIsSkin?: boolean;
+    endIsSkin?: boolean;
+    endIsSecondary?: boolean;
+  }
 ): {
   upperGroup: THREE.Group;
   lowerGroup: THREE.Group;
@@ -143,12 +261,13 @@ function buildTekkenLimb(
   const upperGroup = new THREE.Group();
   const half = len * 0.5;
 
-  // Faceted deltoid/hip + tapered hexagonal segment (classic Tekken 3 / PS2 silhouette)
   const upperGeo = mergeParts([
     { geo: new THREE.OctahedronGeometry(rTop * 1.08, 0), pos: [0, 0.01, 0], scale: [1.05, 0.95, 1.0] },
     { geo: new THREE.CylinderGeometry(rTop * 1.04, rMid * 0.96, half, 6), pos: [0, -half * 0.5, 0] },
   ]);
-  const upperMesh = addNormalOutline(new THREE.Mesh(upperGeo, upperMat), 0.018);
+  const upperRaw = new THREE.Mesh(upperGeo, upperMat);
+  tagPart(upperRaw, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin });
+  const upperMesh = addNormalOutline(upperRaw, 0.018);
   upperMesh.castShadow = true;
   upperGroup.add(upperMesh);
 
@@ -160,18 +279,21 @@ function buildTekkenLimb(
     { geo: new THREE.OctahedronGeometry(rMid * 0.98, 0), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rMid * 1.05, rBot, half * 0.88, 6), pos: [0, -half * 0.44, 0] },
   ]);
-  const lowerMesh = addNormalOutline(new THREE.Mesh(lowerGeo, lowerMat), 0.018);
+  const lowerRaw = new THREE.Mesh(lowerGeo, lowerMat);
+  tagPart(lowerRaw, slot, { isSkin: opts?.lowerIsSkin });
+  const lowerMesh = addNormalOutline(lowerRaw, 0.018);
   lowerMesh.castShadow = true;
   lowerGroup.add(lowerMesh);
 
   let endMesh: THREE.Object3D;
   if (isLeg) {
-    // Angular fighting-game sneaker / foot
     const shoeGeo = mergeParts([
       { geo: new THREE.BoxGeometry(rBot * 2.1, 0.13, 0.34), pos: [0, -half * 0.91, 0.09] },
       { geo: new THREE.CylinderGeometry(rBot * 1.15, rBot * 1.08, 0.14, 6), pos: [0, -half * 0.76, 0] },
     ]);
-    endMesh = addNormalOutline(new THREE.Mesh(shoeGeo, endMat), 0.018);
+    const shoeRaw = new THREE.Mesh(shoeGeo, endMat);
+    tagPart(shoeRaw, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    endMesh = addNormalOutline(shoeRaw, 0.018);
     endMesh.castShadow = true;
     lowerGroup.add(endMesh);
   } else {
@@ -180,6 +302,7 @@ function buildTekkenLimb(
     const hand = new THREE.Mesh(handGeo, endMat);
     hand.position.y = -half * 0.88;
     hand.castShadow = true;
+    tagPart(hand, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
     endMesh = addNormalOutline(hand, 0.015);
     lowerGroup.add(endMesh);
   }
@@ -187,9 +310,6 @@ function buildTekkenLimb(
   return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh };
 }
 
-/**
-- D: Builds a sculpted anime head with a curved 512x512 face decal plane + separate 3D eye meshes!
- */
 function buildAnimeHead(
   id: FighterId,
   skinMat: THREE.Material,
@@ -199,7 +319,6 @@ function buildAnimeHead(
 ): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
   const headGroup = new THREE.Group();
 
-  // Sculpted head + jawline using LatheGeometry (narrower chin, fuller cranium!)
   const headPts = [
     new THREE.Vector2(0.0, -radius * 0.98),
     new THREE.Vector2(radius * 0.44, -radius * 0.85),
@@ -212,9 +331,9 @@ function buildAnimeHead(
   const skullGeo = new THREE.LatheGeometry(headPts, angular ? 10 : 18);
   const skull = new THREE.Mesh(skullGeo, skinMat);
   skull.castShadow = true;
+  tagPart(skull, 'head', { isSkin: true });
   headGroup.add(addNormalOutline(skull, 0.02));
 
-  // Curved 512x512 Face Decal Plane hugging the front (+Z) of the face cleanly!
   const decalTex = createFaceDecalTexture(id);
   const decalGeo = new THREE.CylinderGeometry(
     radius * 0.99,
@@ -235,10 +354,11 @@ function buildAnimeHead(
   });
   const decalMesh = new THREE.Mesh(decalGeo, decalMat);
   decalMesh.position.set(0, -radius * 0.04, 0.008);
+  tagPart(decalMesh, 'head', { isSkin: true });
   headGroup.add(decalMesh);
 
-  // Separate 3D Eye Meshes (white sclera + colored iris + pupil) cleanly below hairline/bandana!
   const eyesGroup = new THREE.Group();
+  tagPart(eyesGroup, 'head', { isSkin: true });
   const scleraMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const irisMat = new THREE.MeshBasicMaterial({ color: irisColor });
   const pupilMat = new THREE.MeshBasicMaterial({ color: id === 'gojo' ? 0xe0f2fe : 0x0f172a });
@@ -342,14 +462,12 @@ export function buildFighterRig(
   let weapon: THREE.Object3D | undefined;
 
   if (id === 'gojo') {
-    // Richer indigo Jujutsu uniform so silhouette & cel-shading pop cleanly!
     const suitMat = toonMat(0x24315e, 0x0f172a, 0.12);
     const coatSideMat = toonMat(0x24315e, 0x0f172a, 0.12, THREE.DoubleSide);
     const goldMat = toonMat(0xfbbf24, 0x92400e, 0.25);
     const hairMat = toonMat(0xf8fafc, 0xbae6fd, 0.22);
     const blindMat = toonMat(0x10131e);
 
-    // Sculpted LatheGeometry Jujutsu Torso + High Collar merged!
     const torsoPts = [
       new THREE.Vector2(0.0, 1.05),
       new THREE.Vector2(0.35, 1.05),
@@ -364,25 +482,25 @@ export function buildFighterRig(
     torsoGeo.scale(1.06, 1.0, 0.64);
     const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
     torsoMesh.castShadow = true;
+    tagPart(torsoMesh, 'torso');
     body.add(addNormalOutline(torsoMesh, 0.022));
 
-    // Gold collar button
     const button = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), goldMat);
     button.position.set(0.09, 2.1, 0.23);
+    tagPart(button, 'torso', { isSecondary: true });
     body.add(button);
 
-    // Lower flared Jujutsu coat skirt on a SpringBone (subtle secondary motion!)
     const coatPivot = new THREE.Group();
     coatPivot.position.set(0, 1.12, 0);
     const skirtGeo = new THREE.CylinderGeometry(0.35, 0.5, 0.52, 16, 1, true);
     skirtGeo.scale(1.06, 1.0, 0.68);
     const skirtMesh = new THREE.Mesh(skirtGeo, coatSideMat);
     skirtMesh.position.y = -0.24;
+    tagPart(skirtMesh, 'torso');
     coatPivot.add(addNormalOutline(skirtMesh, 0.02));
     body.add(coatPivot);
     springs.push(new SpringBone(coatPivot, { axis: 'x', restAngle: 0.04, stiffness: 80, damping: 10, minAngle: -0.25, maxAngle: 0.35 }));
 
-    // Head + 512px Face Decal + 3D Six Eyes
     const { headGroup, eyesGroup } = buildAnimeHead('gojo', skinMat, 0x38bdf8, 0.3);
     head = headGroup;
     head.position.set(0, 2.46, 0);
@@ -390,13 +508,12 @@ export function buildFighterRig(
     sixEyes = eyesGroup;
     sixEyes.visible = false;
 
-    // Clean sleek black blindfold (zero hair spikes poking through!)
     const blindGeo = new THREE.CylinderGeometry(0.315, 0.305, 0.165, 18);
     blindfold = new THREE.Mesh(blindGeo, blindMat);
     blindfold.position.set(0, 0.02, 0.005);
+    tagPart(blindfold, 'head', { isSecondary: true });
     head.add(blindfold);
 
-    // Sculpted layered spiky white anime hair — ALL MERGED into 1 single mesh, strictly ABOVE y = 0.12!
     const hairParts: Parameters<typeof mergeParts>[0] = [
       { geo: new THREE.SphereGeometry(0.318, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), pos: [0, 0.11, -0.01] },
     ];
@@ -414,28 +531,47 @@ export function buildFighterRig(
     const hairPivot = new THREE.Group();
     const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
     hairMesh.castShadow = true;
+    tagPart(hairMesh, 'head');
     hairPivot.add(addNormalOutline(hairMesh, 0.018));
     head.add(hairPivot);
     springs.push(new SpringBone(hairPivot, { axis: 'x', restAngle: 0, stiffness: 95, damping: 11, minAngle: -0.15, maxAngle: 0.18 }));
 
-    // Articulated Limbs + Sculpted Hands
-    const lA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, false);
-    const rA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, true);
+    const lA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, false, 'body', { endIsSkin: true });
+    const rA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, true, 'body', { endIsSkin: true });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
     rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
     leftArm.position.set(-0.5, 1.96, 0);
     rightArm.position.set(0.5, 1.96, 0);
     body.add(leftArm, rightArm);
 
-    const lL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, false);
-    const rL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, true);
+    // Esferas de energia amaldiçoada nos punhos (slot: weapon)
+    const handOrbL = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
+    );
+    handOrbL.position.set(0, -0.45, 0.05);
+    handOrbL.visible = false;
+    tagPart(handOrbL, 'weapon', { energyOnlyWhenEquipped: true });
+    leftForearm.add(handOrbL);
+
+    const handOrbR = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
+    );
+    handOrbR.position.set(0, -0.45, 0.05);
+    handOrbR.visible = false;
+    tagPart(handOrbR, 'weapon', { energyOnlyWhenEquipped: true });
+    rightForearm.add(handOrbR);
+    weapon = handOrbR;
+
+    const lL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, false, 'body', { endIsSecondary: true });
+    const rL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, true, 'body', { endIsSecondary: true });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.2, 0.98, 0);
     rightLeg.position.set(0.2, 0.98, 0);
     body.add(leftLeg, rightLeg);
 
-    // Awakening extras: orbiting Blue & Red Cursed Energy orbs + Infinity ring
     const orbBlue = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
     const orbRed = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
     const infRing = new THREE.Mesh(
@@ -444,130 +580,17 @@ export function buildFighterRig(
     );
     infRing.position.y = 1.6;
     infRing.rotation.x = Math.PI / 2.4;
+    tagPart(orbBlue, 'weapon');
+    tagPart(orbRed, 'weapon');
+    tagPart(infRing, 'weapon');
     auraGroup.add(orbBlue, orbRed, infRing);
     awakeningExtras.push(orbBlue, orbRed, infRing);
-  } else if (id === 'whitebeard' && skin === 'magalhaes') {
-    // =========================================================================
-    // SKIN BARBA BRANCA: MAGALHÃES (MODO ACADEMIA)
-    // =========================================================================
-    const shirtMat = toonMat(0xf1f5f9, 0x334155, 0.05, THREE.FrontSide, true);
-    const shortsMat = toonMat(0x111827, 0x000000, 0, THREE.FrontSide, true);
-    const gymShoeMat = toonMat(0x18181b, 0x09090b, 0.08, THREE.FrontSide, true);
-    const hairMat = toonMat(0x1c1917, 0x000000, 0, THREE.FrontSide, true);
-    const beardMat = toonMat(0x271c19, 0x000000, 0, THREE.FrontSide, true);
-    const glassesFrameMat = toonMat(0x18181b);
-    const chromeMat = toonMat(0xd1d5db, 0x64748b, 0.25);
-    const plateMat = toonMat(0x1f2937, 0x000000, 0, THREE.FrontSide, true);
-
-    // Torso atlético de camiseta branca
-    const torsoPts = [
-      new THREE.Vector2(0.0, 1.05),
-      new THREE.Vector2(0.42, 1.05),
-      new THREE.Vector2(0.4, 1.38),
-      new THREE.Vector2(0.56, 1.96),
-      new THREE.Vector2(0.52, 2.12),
-      new THREE.Vector2(0.24, 2.18),
-      new THREE.Vector2(0.0, 2.18),
-    ];
-    const torsoGeo = new THREE.LatheGeometry(torsoPts, 10);
-    torsoGeo.scale(1.08, 1.0, 0.66);
-    const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
-    torsoMesh.castShadow = true;
-    body.add(addNormalOutline(torsoMesh, 0.02));
-
-    // Pescoço
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 8), skinMat);
-    neck.position.y = 2.26;
-    body.add(neck);
-
-    // Cabeça
-    const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x292524, 0.3, true);
-    head = headGroup;
-    head.position.set(0, 2.5, 0);
-    body.add(head);
-
-    // Cabelo escuro volumoso com franja bagunçada
-    const hairParts: Parameters<typeof mergeParts>[0] = [
-      { geo: new THREE.SphereGeometry(0.325, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
-      { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
-      { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
-      { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
-      { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
-    ];
-    const hairMesh = addNormalOutline(new THREE.Mesh(mergeParts(hairParts), hairMat), 0.016);
-    hairMesh.castShadow = true;
-    head.add(hairMesh);
-
-    // Óculos de armação fina escura
-    const glassesGeo = mergeParts([
-      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [-0.105, 0.015, 0.295] },
-      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [0.105, 0.015, 0.295] },
-      { geo: new THREE.BoxGeometry(0.07, 0.014, 0.014), pos: [0, 0.025, 0.295] },
-      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [-0.185, 0.02, 0.18] },
-      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.18] },
-    ]);
-    head.add(new THREE.Mesh(glassesGeo, glassesFrameMat));
-
-    // Bigode + cavanhaque
-    const goateeGeo = mergeParts([
-      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.275] },
-      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.235] },
-    ]);
-    head.add(new THREE.Mesh(goateeGeo, beardMat));
-
-    // Braços: manga curta branca em cima + antebraço de pele à mostra
-    const lA = buildTekkenLimb(shirtMat, skinMat, skinMat, 0.17, 0.135, 0.11, 1.0, false, false);
-    const rA = buildTekkenLimb(shirtMat, skinMat, skinMat, 0.17, 0.135, 0.11, 1.0, false, true);
-    leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
-    rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
-    leftArm.position.set(-0.62, 2.0, 0);
-    rightArm.position.set(0.62, 2.0, 0);
-    body.add(leftArm, rightArm);
-
-    // Arma no lugar da Bisento: Barra Olímpica com Anilhas Pesadas!
-    const barbell = new THREE.Group();
-    const barGeo = new THREE.CylinderGeometry(0.036, 0.036, 2.65, 10);
-    const barMesh = new THREE.Mesh(barGeo, chromeMat);
-    barMesh.position.y = 0.55;
-
-    const platesGeo = mergeParts([
-      // Anilhas da ponta superior
-      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },
-      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, 1.74, 0] },
-      // Anilhas da ponta inferior
-      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, -0.52, 0] },
-      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, -0.64, 0] },
-    ]);
-    const platesMesh = new THREE.Mesh(platesGeo, plateMat);
-    barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
-    barbell.position.set(0, -0.48, 0.1);
-    barbell.rotation.set(0.95, 0, -0.22);
-    rightForearm.add(barbell);
-    weapon = barbell;
-
-    // Bolhas de tremor Gura-Gura nos punhos no Awakening
-    const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
-    qMat.uniforms.uOpacity.value = 0.78;
-    const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
-    const qL = new THREE.Mesh(qGeo, qMat);
-    qL.position.set(0, -0.48, 0.02);
-    qL.visible = false;
-    leftForearm.add(qL);
-    const qR = new THREE.Mesh(qGeo, qMat);
-    qR.position.set(0, -0.48, 0.02);
-    qR.visible = false;
-    rightForearm.add(qR);
-    quakeFists = [qL, qR];
-
-    // Pernas: shorts preto em cima + panturrilha à mostra + tênis preto
-    const lL = buildTekkenLimb(shortsMat, skinMat, gymShoeMat, 0.175, 0.135, 0.115, 0.98, true, false);
-    const rL = buildTekkenLimb(shortsMat, skinMat, gymShoeMat, 0.175, 0.135, 0.115, 0.98, true, true);
-    leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
-    rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
-    leftLeg.position.set(-0.24, 0.98, 0);
-    rightLeg.position.set(0.24, 0.98, 0);
-    body.add(leftLeg, rightLeg);
   } else if (id === 'whitebeard') {
+    // =========================================================================
+    // BARBA BRANCA + PEÇAS MODULARES MAGALHÃES (HEAD / TORSO / BODY / WEAPON)
+    // =========================================================================
+    const isInitialMagal = skin === 'magalhaes';
+
     const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
     const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
     const pantsMat = toonMat(0x1f2937);
@@ -576,7 +599,21 @@ export function buildFighterRig(
     const sashMat = toonMat(0xb91c1c, 0x450a0a, 0.14);
     const leatherBoot = toonMat(0x451a03);
 
-    // Sculpted Heroic V-Tapered Muscular Torso (LatheGeometry + pecs merged!)
+    // Materiais Magalhães
+    const shirtMat = toonMat(0xe4e4e7, 0x334155, 0.05, THREE.FrontSide, true);
+    const shortsMat = toonMat(0x18181b, 0x000000, 0, THREE.FrontSide, true);
+    const gymShoeMat = toonMat(0x27272a, 0x09090b, 0.08, THREE.FrontSide, true);
+    const magalHairMat = toonMat(0x1c1917, 0x000000, 0, THREE.FrontSide, true);
+    const beardMat = toonMat(0x271c19, 0x000000, 0, THREE.FrontSide, true);
+    const glassesFrameMat = toonMat(0x09090b);
+    const chromeMat = toonMat(0xd1d5db, 0x64748b, 0.25);
+    const plateMat = toonMat(0x1f2937, 0x000000, 0, THREE.FrontSide, true);
+
+    // --- 1. TORSO PADRÃO vs TORSO MAGALHÃES ---
+    const defaultTorsoGroup = new THREE.Group();
+    tagPart(defaultTorsoGroup, 'torso', { variant: 'default' });
+    defaultTorsoGroup.visible = !isInitialMagal;
+
     const torsoPts = [
       new THREE.Vector2(0.0, 1.05),
       new THREE.Vector2(0.46, 1.05),
@@ -595,64 +632,99 @@ export function buildFighterRig(
     ]);
     const torsoMesh = new THREE.Mesh(torsoMerged, skinMat);
     torsoMesh.castShadow = true;
-    body.add(addNormalOutline(torsoMesh, 0.022));
+    tagPart(torsoMesh, 'torso', { isSkin: true });
+    defaultTorsoGroup.add(addNormalOutline(torsoMesh, 0.022));
 
-    // Chest scar + Yonko crimson sash + gold buckle
     const scar = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.62, 4, 6), toonMat(0x991b1b));
     scar.position.set(0.04, 1.78, 0.42);
     scar.rotation.z = -0.55;
-    body.add(scar);
+    tagPart(scar, 'torso', { isSkin: true });
+    defaultTorsoGroup.add(scar);
 
     const sashGeo = new THREE.CylinderGeometry(0.49, 0.52, 0.28, 16);
     sashGeo.scale(1.1, 1, 0.68);
     const sash = new THREE.Mesh(sashGeo, sashMat);
     sash.position.y = 1.06;
-    body.add(addNormalOutline(sash, 0.02));
+    tagPart(sash, 'torso', { isSecondary: true });
+    defaultTorsoGroup.add(addNormalOutline(sash, 0.02));
+
     const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.12), goldMat);
     buckle.position.set(0, 1.06, 0.36);
-    body.add(buckle);
+    tagPart(buckle, 'torso', { isSecondary: true });
+    defaultTorsoGroup.add(buckle);
 
-    // Draped DoubleSide Yonko Captain Coat snugly attached to shoulders + SpringBone physics!
     const coatPivot = new THREE.Group();
     coatPivot.position.set(0, 2.22, -0.18);
     const coatParts: Parameters<typeof mergeParts>[0] = [
-      // Main flowing back cape (anchored directly at shoulder pivot y = 0!)
       {
         geo: new THREE.CylinderGeometry(0.68, 1.02, 1.78, 16, 1, true, Math.PI * 0.62, Math.PI * 0.76),
         pos: [0, -0.9, 0.14],
       },
-      // Attached empty sleeves hanging neatly from shoulders
       { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [-0.74, -0.44, -0.14], rot: [0.16, 0, -0.22] },
       { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [0.74, -0.44, -0.14], rot: [0.16, 0, 0.22] },
     ];
     const coatMesh = new THREE.Mesh(mergeParts(coatParts), coatMat);
     coatMesh.castShadow = true;
+    tagPart(coatMesh, 'torso');
     coatPivot.add(addNormalOutline(coatMesh, 0.022));
-    body.add(coatPivot);
+    defaultTorsoGroup.add(coatPivot);
     springs.push(new SpringBone(coatPivot, { axis: 'x', restAngle: 0.08, stiffness: 55, damping: 8, minAngle: -0.1, maxAngle: 0.65 }));
 
-    // Gold epaulets merged into 1 draw call
     const epGeo = mergeParts([
       { geo: new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12), pos: [-0.72, 2.24, -0.04] },
       { geo: new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12), pos: [0.72, 2.24, -0.04] },
     ]);
-    body.add(addNormalOutline(new THREE.Mesh(epGeo, goldMat), 0.02));
+    const epMesh = new THREE.Mesh(epGeo, goldMat);
+    tagPart(epMesh, 'torso', { isSecondary: true });
+    defaultTorsoGroup.add(addNormalOutline(epMesh, 0.02));
+    body.add(defaultTorsoGroup);
 
-    // Rugged Head + 512px Face Decal + Fierce Visible Eyes!
+    // Torso Magalhães (Camiseta Oversized)
+    const magalTorsoGroup = new THREE.Group();
+    tagPart(magalTorsoGroup, 'torso', { variant: 'magal' });
+    magalTorsoGroup.visible = isInitialMagal;
+
+    const magalTorsoPts = [
+      new THREE.Vector2(0.0, 1.05),
+      new THREE.Vector2(0.45, 1.05),
+      new THREE.Vector2(0.44, 1.38),
+      new THREE.Vector2(0.64, 1.98),
+      new THREE.Vector2(0.6, 2.16),
+      new THREE.Vector2(0.25, 2.22),
+      new THREE.Vector2(0.0, 2.22),
+    ];
+    const magalTorsoGeo = new THREE.LatheGeometry(magalTorsoPts, 12);
+    magalTorsoGeo.scale(1.1, 1.0, 0.66);
+    const magalTorsoMesh = new THREE.Mesh(magalTorsoGeo, shirtMat);
+    magalTorsoMesh.castShadow = true;
+    tagPart(magalTorsoMesh, 'torso');
+    magalTorsoGroup.add(addNormalOutline(magalTorsoMesh, 0.02));
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.24, 10), skinMat);
+    neck.position.y = 2.28;
+    tagPart(neck, 'torso', { isSkin: true });
+    magalTorsoGroup.add(neck);
+    body.add(magalTorsoGroup);
+
+    // --- 2. CABEÇA PADRÃO vs CABEÇA MAGALHÃES ---
     const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x1e293b, 0.31);
     head = headGroup;
     head.position.set(0, 2.52, 0);
     body.add(head);
 
-    // Bandana cleanly ABOVE brows (y >= 0.10) + spring bandana tails
+    // Cabeça Padrão (Bandana + Bigode Crescente)
+    const defaultHeadGroup = new THREE.Group();
+    tagPart(defaultHeadGroup, 'head', { variant: 'default' });
+    defaultHeadGroup.visible = !isInitialMagal;
+
     const bandana = new THREE.Mesh(
       new THREE.SphereGeometry(0.325, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44),
       bandanaMat
     );
     bandana.position.y = 0.09;
-    head.add(addNormalOutline(bandana, 0.018));
+    tagPart(bandana, 'head');
+    defaultHeadGroup.add(addNormalOutline(bandana, 0.018));
 
-    // E. Iconic Curved Crescent White Mustache sculpted with TubeGeometry right under the nose (NEVER blocking eyes!)
     const mustacheCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.46, 0.06, 0.18),
       new THREE.Vector3(-0.26, -0.09, 0.29),
@@ -662,25 +734,89 @@ export function buildFighterRig(
     ]);
     const mustachePivot = new THREE.Group();
     const mustacheMesh = new THREE.Mesh(new THREE.TubeGeometry(mustacheCurve, 22, 0.055, 8, false), mustacheMat);
+    tagPart(mustacheMesh, 'head', { isSecondary: true });
     mustachePivot.add(addNormalOutline(mustacheMesh, 0.016));
-    head.add(mustachePivot);
+    defaultHeadGroup.add(mustachePivot);
     springs.push(new SpringBone(mustachePivot, { axis: 'x', restAngle: 0, stiffness: 120, damping: 12, minAngle: -0.1, maxAngle: 0.12 }));
+    head.add(defaultHeadGroup);
 
-    // Muscular Articulated Arms + Sculpted Hands
-    const lA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, false);
-    const rA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, true);
+    // Cabeça Magalhães (Cabelo Escuro + Óculos + Cavanhaque)
+    const magalHeadGroup = new THREE.Group();
+    tagPart(magalHeadGroup, 'head', { variant: 'magal' });
+    magalHeadGroup.visible = isInitialMagal;
+
+    const magalHairParts: Parameters<typeof mergeParts>[0] = [
+      { geo: new THREE.SphereGeometry(0.328, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
+      { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
+      { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
+      { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
+      { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
+    ];
+    const magalHairMesh = new THREE.Mesh(mergeParts(magalHairParts), magalHairMat);
+    magalHairMesh.castShadow = true;
+    tagPart(magalHairMesh, 'head');
+    magalHeadGroup.add(addNormalOutline(magalHairMesh, 0.016));
+
+    const glassesGeo = mergeParts([
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [-0.105, 0.015, 0.305] },
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [0.105, 0.015, 0.305] },
+      { geo: new THREE.BoxGeometry(0.07, 0.014, 0.014), pos: [0, 0.025, 0.305] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [-0.185, 0.02, 0.19] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.19] },
+    ]);
+    const glassesMesh = new THREE.Mesh(glassesGeo, glassesFrameMat);
+    tagPart(glassesMesh, 'head', { isSecondary: true });
+    magalHeadGroup.add(glassesMesh);
+
+    const goateeGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.285] },
+      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.245] },
+    ]);
+    const goateeMesh = new THREE.Mesh(goateeGeo, beardMat);
+    tagPart(goateeMesh, 'head', { isSecondary: true });
+    magalHeadGroup.add(goateeMesh);
+    head.add(magalHeadGroup);
+
+    // --- 3. BRAÇOS (Pele + Mangas Oversized quando Torso Magalhães equipado) ---
+    const lA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, false, 'body', {
+      upperIsSkin: true,
+      lowerIsSkin: true,
+      endIsSkin: true,
+    });
+    const rA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, true, 'body', {
+      upperIsSkin: true,
+      lowerIsSkin: true,
+      endIsSkin: true,
+    });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
     rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
     leftArm.position.set(-0.75, 2.06, 0);
     rightArm.position.set(0.75, 2.06, 0);
     body.add(leftArm, rightArm);
 
-    // Ornate Murakumogiri (Bisento) — curved steel blade cleanly seated on the gold ring!
+    for (const armGrp of [leftArm, rightArm]) {
+      const sleeveGeo = new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12);
+      const sleeveMesh = new THREE.Mesh(sleeveGeo, shirtMat);
+      sleeveMesh.position.y = -0.2;
+      tagPart(sleeveMesh, 'torso', { variant: 'magal' });
+      const sleeveOutlined = addNormalOutline(sleeveMesh, 0.018);
+      tagPart(sleeveOutlined, 'torso', { variant: 'magal' });
+      sleeveOutlined.visible = isInitialMagal;
+      armGrp.add(sleeveOutlined);
+    }
+
+    // --- 4. ARMA PADRÃO (BISENTO) vs ARMA MAGALHÃES (BARRA OLÍMPICA) ---
     const bisento = new THREE.Group();
+    tagPart(bisento, 'weapon', { variant: 'default' });
+    bisento.visible = !isInitialMagal;
+
     const poleGeo = mergeParts([
       { geo: new THREE.CylinderGeometry(0.045, 0.045, 2.55, 10), pos: [0, 0.35, 0] },
       { geo: new THREE.TorusGeometry(0.14, 0.04, 8, 14), pos: [0, 1.56, 0] },
     ]);
+    const poleMesh = new THREE.Mesh(poleGeo, goldMat);
+    tagPart(poleMesh, 'weapon', { isSecondary: true });
+
     const bladeCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 1.58, 0),
       new THREE.Vector3(0, 1.88, 0.1),
@@ -692,21 +828,45 @@ export function buildFighterRig(
       toonMat(0xf1f5f9, 0x94a3b8, 0.28)
     );
     bladeMesh.scale.set(0.35, 1.0, 1.2);
+    tagPart(bladeMesh, 'weapon');
 
     const tasselPivot = new THREE.Group();
     tasselPivot.position.set(0, 1.5, 0.08);
     const tasselMesh = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 8), sashMat);
     tasselMesh.position.y = -0.16;
+    tagPart(tasselMesh, 'weapon', { isSecondary: true });
     tasselPivot.add(tasselMesh);
     springs.push(new SpringBone(tasselPivot, { axis: 'x', restAngle: 0.1, stiffness: 70, damping: 7, minAngle: -0.6, maxAngle: 0.8 }));
 
-    bisento.add(addNormalOutline(new THREE.Mesh(poleGeo, goldMat), 0.016), addNormalOutline(bladeMesh, 0.016), tasselPivot);
+    bisento.add(addNormalOutline(poleMesh, 0.016), addNormalOutline(bladeMesh, 0.016), tasselPivot);
     bisento.position.set(0, -0.48, 0.1);
-    bisento.rotation.set(0.95, 0, -0.22); // Held heroically across forward-diagonal!
+    bisento.rotation.set(0.95, 0, -0.22);
     rightForearm.add(bisento);
+
+    // Barra Olímpica de Supino (Magalhães)
+    const barbell = new THREE.Group();
+    tagPart(barbell, 'weapon', { variant: 'magal' });
+    barbell.visible = isInitialMagal;
+
+    const barMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 2.65, 10), chromeMat);
+    barMesh.position.y = 0.55;
+    tagPart(barMesh, 'weapon');
+
+    const platesGeo = mergeParts([
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, 1.74, 0] },
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, -0.52, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, -0.64, 0] },
+    ]);
+    const platesMesh = new THREE.Mesh(platesGeo, plateMat);
+    tagPart(platesMesh, 'weapon', { isSecondary: true });
+    barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
+    barbell.position.set(0, -0.48, 0.1);
+    barbell.rotation.set(0.95, 0, -0.22);
+    rightForearm.add(barbell);
     weapon = bisento;
 
-    // Authentic Anime Gura-Gura Compression Bubble on fists (live Fresnel+FBM tremor aura instead of raw wireframe!)
+    // Bolhas de tremor Gura-Gura nos punhos no Awakening
     const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
     qMat.uniforms.uOpacity.value = 0.78;
     const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
@@ -720,18 +880,49 @@ export function buildFighterRig(
     rightForearm.add(qR);
     quakeFists = [qL, qR];
 
-    const lL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, false);
-    const rL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, true);
+    // --- 5. PERNAS PADRÃO (Calça + Bota) vs CORPO MAGALHÃES (Bermuda + Tênis) ---
+    const lL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, false, 'body', {
+      endIsSecondary: true,
+    });
+    const rL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, true, 'body', {
+      endIsSecondary: true,
+    });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.27, 0.98, 0);
     rightLeg.position.set(0.27, 0.98, 0);
+    tagPart(leftLeg, 'body', { variant: 'default' });
+    tagPart(rightLeg, 'body', { variant: 'default' });
+    leftLeg.visible = !isInitialMagal;
+    rightLeg.visible = !isInitialMagal;
     body.add(leftLeg, rightLeg);
+
+    // Pernas Magalhães sobrepostas (sincronizadas no updateVisuals)
+    const lLMagal = buildArticulatedLimb(shortsMat, skinMat, gymShoeMat, 0.195, 0.15, 0.13, 0.98, true, false, 'body', {
+      lowerIsSkin: true,
+      endIsSecondary: true,
+    });
+    const rLMagal = buildArticulatedLimb(shortsMat, skinMat, gymShoeMat, 0.195, 0.15, 0.13, 0.98, true, true, 'body', {
+      lowerIsSkin: true,
+      endIsSecondary: true,
+    });
+    lLMagal.upperGroup.position.set(-0.27, 0.98, 0);
+    rLMagal.upperGroup.position.set(0.27, 0.98, 0);
+    tagPart(lLMagal.upperGroup, 'body', { variant: 'magal' });
+    tagPart(rLMagal.upperGroup, 'body', { variant: 'magal' });
+    lLMagal.upperGroup.visible = isInitialMagal;
+    rLMagal.upperGroup.visible = isInitialMagal;
+    body.add(lLMagal.upperGroup, rLMagal.upperGroup);
+
+    // Espelha rotação das pernas principais nas pernas Magalhães
+    const syncMagalLegs = () => {
+      lLMagal.upperGroup.rotation.copy(leftLeg.rotation);
+      lLMagal.lowerGroup.rotation.copy(leftShin.rotation);
+      rLMagal.upperGroup.rotation.copy(rightLeg.rotation);
+      rLMagal.lowerGroup.rotation.copy(rightShin.rotation);
+    };
+    awakeningExtras.push({ userData: { syncMagalLegs } } as unknown as THREE.Object3D);
   } else if (id === 'itadori') {
-    // =========================================================================
-    // ITADORI YUJI (BASE) -> RYOMEN SUKUNA (AWAKENING)
-    // Retro 3D Fighting Game (Tekken 3 / PS2) Angular Low-Poly Aesthetic
-    // =========================================================================
     const hoodieMat = toonMat(0x1b1d24, 0x090a0f, 0.08, THREE.FrontSide, true);
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
     const zipperMat = toonMat(0x9ca3af, 0x374151, 0.15, THREE.FrontSide, true);
@@ -741,14 +932,12 @@ export function buildFighterRig(
     const pinkHairMat = toonMat(0xf29ca3, 0x9d174d, 0.12, THREE.FrontSide, true);
     const undercutMat = toonMat(0x18181b, 0x000000, 0, THREE.FrontSide, true);
 
-    // Sukuna Materials
     const kimonoMat = toonMat(0xeef2f6, 0x334155, 0.06, THREE.DoubleSide, true);
     const navyTrimMat = toonMat(0x171d2e, 0x090d16, 0.12, THREE.DoubleSide, true);
     const tattooMat = new THREE.MeshBasicMaterial({ color: 0x09090b });
     const sukunaEyeMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const clawMat = toonMat(0x0f0f12, 0x450a0a, 0.2, THREE.FrontSide, true);
 
-    // --- 1. TORSO: ITADORI BLACK ZIP-UP HOODIE (Angular V-Taper) ---
     const itadoriTorsoGroup = new THREE.Group();
     const hoodiePts = [
       new THREE.Vector2(0.0, 1.02),
@@ -763,56 +952,57 @@ export function buildFighterRig(
     hoodieGeo.scale(1.06, 1.0, 0.66);
     const hoodieMesh = new THREE.Mesh(hoodieGeo, hoodieMat);
     hoodieMesh.castShadow = true;
+    tagPart(hoodieMesh, 'torso');
     itadoriTorsoGroup.add(addNormalOutline(hoodieMesh, 0.02));
 
-    // Grey center zipper line
     const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.96, 0.04), zipperMat);
     zipper.position.set(0, 1.54, 0.295);
+    tagPart(zipper, 'torso', { isSecondary: true });
     itadoriTorsoGroup.add(zipper);
 
-    // Structured open hood around neck (black outer + grey inner + red drawstring loops)
     const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, 0.28, 8, 1, true);
     hoodOuterGeo.scale(1.12, 1.0, 0.92);
     const hoodOuter = new THREE.Mesh(hoodOuterGeo, hoodieMat);
     hoodOuter.position.set(0, 2.12, -0.04);
+    tagPart(hoodOuter, 'torso');
     const hoodInner = new THREE.Mesh(hoodOuterGeo, hoodieInnerMat);
     hoodInner.scale.set(0.94, 0.96, 0.94);
     hoodInner.position.set(0, 2.12, -0.04);
+    tagPart(hoodInner, 'torso', { isSecondary: true });
     const drawstringsGeo = mergeParts([
       { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [-0.1, 1.98, 0.27] },
       { geo: new THREE.TorusGeometry(0.032, 0.011, 5, 8), pos: [0.1, 1.98, 0.27] },
     ]);
-    itadoriTorsoGroup.add(
-      addNormalOutline(hoodOuter, 0.018),
-      hoodInner,
-      new THREE.Mesh(drawstringsGeo, redAccentMat)
-    );
+    const drawstrings = new THREE.Mesh(drawstringsGeo, redAccentMat);
+    tagPart(drawstrings, 'torso', { isSecondary: true });
+    itadoriTorsoGroup.add(addNormalOutline(hoodOuter, 0.018), hoodInner, drawstrings);
     body.add(itadoriTorsoGroup);
     baseFormParts.push(itadoriTorsoGroup);
 
-    // --- 2. TORSO: SUKUNA WHITE KIMONO + NAVY SCARF + OBI SASH ---
     const sukunaTorsoGroup = new THREE.Group();
     const kimonoGeo = new THREE.LatheGeometry(hoodiePts, 8);
     kimonoGeo.scale(1.09, 1.0, 0.68);
     const kimonoMesh = new THREE.Mesh(kimonoGeo, kimonoMat);
     kimonoMesh.castShadow = true;
+    tagPart(kimonoMesh, 'torso');
     sukunaTorsoGroup.add(addNormalOutline(kimonoMesh, 0.02));
 
-    // Diagonal navy kimono lapel + dark obi waist sash
     const lapelGeo = mergeParts([
       { geo: new THREE.BoxGeometry(0.11, 0.95, 0.08), pos: [0.06, 1.58, 0.28], rot: [0, 0, -0.34] },
       { geo: new THREE.CylinderGeometry(0.38, 0.39, 0.24, 8), pos: [0, 1.15, 0], scale: [1.1, 1, 0.72] },
     ]);
-    sukunaTorsoGroup.add(addNormalOutline(new THREE.Mesh(lapelGeo, navyTrimMat), 0.018));
+    const lapelMesh = new THREE.Mesh(lapelGeo, navyTrimMat);
+    tagPart(lapelMesh, 'torso', { isSecondary: true });
+    sukunaTorsoGroup.add(addNormalOutline(lapelMesh, 0.018));
 
-    // Chunky folded dark navy scarf around Sukuna's neck
     const scarfGeo = mergeParts([
       { geo: new THREE.TorusGeometry(0.28, 0.085, 6, 8), pos: [0, 2.08, 0], rot: [Math.PI / 2, 0, 0] },
       { geo: new THREE.TorusGeometry(0.25, 0.075, 6, 8), pos: [0, 2.18, -0.01], rot: [Math.PI / 2, 0, 0.1] },
     ]);
-    sukunaTorsoGroup.add(addNormalOutline(new THREE.Mesh(scarfGeo, navyTrimMat), 0.018));
+    const scarfMesh = new THREE.Mesh(scarfGeo, navyTrimMat);
+    tagPart(scarfMesh, 'torso', { isSecondary: true });
+    sukunaTorsoGroup.add(addNormalOutline(scarfMesh, 0.018));
 
-    // Flowing white kimono lower skirt + hanging navy sash tail on SpringBone
     const kimonoSkirtPivot = new THREE.Group();
     kimonoSkirtPivot.position.set(0, 1.08, 0);
     const kimonoSkirtGeo = new THREE.CylinderGeometry(0.38, 0.56, 0.92, 8, 1, true);
@@ -820,10 +1010,12 @@ export function buildFighterRig(
     const kimonoSkirtMesh = new THREE.Mesh(kimonoSkirtGeo, kimonoMat);
     kimonoSkirtMesh.position.y = -0.45;
     kimonoSkirtMesh.castShadow = true;
+    tagPart(kimonoSkirtMesh, 'torso');
 
     const sashTail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 0.04), navyTrimMat);
     sashTail.position.set(-0.08, -0.44, 0.34);
     sashTail.rotation.z = 0.08;
+    tagPart(sashTail, 'torso', { isSecondary: true });
     kimonoSkirtPivot.add(addNormalOutline(kimonoSkirtMesh, 0.02), addNormalOutline(sashTail, 0.014));
     sukunaTorsoGroup.add(kimonoSkirtPivot);
     springs.push(
@@ -834,21 +1026,19 @@ export function buildFighterRig(
     body.add(sukunaTorsoGroup);
     awakenedFormParts.push(sukunaTorsoGroup);
 
-    // --- 3. HEAD: SHARED ANGULAR SKULL + ITADORI HAIR vs SUKUNA SWEPT HAIR & TATTOOS ---
     const { headGroup } = buildAnimeHead('itadori', skinMat, 0x92400e, 0.295, true);
     head = headGroup;
     head.position.set(0, 2.44, 0);
     body.add(head);
 
-    // Dark undercut cap shared by both forms
     const undercut = new THREE.Mesh(
       new THREE.SphereGeometry(0.298, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
       undercutMat
     );
     undercut.position.set(0, 0.05, -0.02);
+    tagPart(undercut, 'head', { isSecondary: true });
     head.add(undercut);
 
-    // Itadori Spiky Forward-Leaning Pink Hair
     const itadoriHairParts: Parameters<typeof mergeParts>[0] = [
       { geo: new THREE.SphereGeometry(0.312, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.44), pos: [0, 0.11, -0.01] },
     ];
@@ -860,12 +1050,13 @@ export function buildFighterRig(
         rot: [Math.sin(angle) * 0.58, 0, -Math.cos(angle) * 0.58],
       });
     }
-    const itadoriHair = addNormalOutline(new THREE.Mesh(mergeParts(itadoriHairParts), pinkHairMat), 0.016);
+    const itadoriHairRaw = new THREE.Mesh(mergeParts(itadoriHairParts), pinkHairMat);
+    tagPart(itadoriHairRaw, 'head');
+    const itadoriHair = addNormalOutline(itadoriHairRaw, 0.016);
     itadoriHair.castShadow = true;
     head.add(itadoriHair);
     baseFormParts.push(itadoriHair);
 
-    // Sukuna Swept-Back Sharp Pink Hair + Facial Tattoos + Extra Red Eyes
     const sukunaHeadGroup = new THREE.Group();
     const sukunaHairParts: Parameters<typeof mergeParts>[0] = [
       { geo: new THREE.SphereGeometry(0.31, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), pos: [0, 0.12, -0.03] },
@@ -875,14 +1066,15 @@ export function buildFighterRig(
       sukunaHairParts.push({
         geo: new THREE.ConeGeometry(0.115, 0.42, 4),
         pos: [Math.sin(spread) * 0.22, 0.33 + (1 - Math.abs(spread) * 0.3) * 0.08, -0.08 - Math.cos(spread) * 0.12],
-        rot: [-0.85, 0, -spread * 0.45], // Swept sharply backwards!
+        rot: [-0.85, 0, -spread * 0.45],
       });
     }
-    const sukunaHair = addNormalOutline(new THREE.Mesh(mergeParts(sukunaHairParts), pinkHairMat), 0.016);
+    const sukunaHairRaw = new THREE.Mesh(mergeParts(sukunaHairParts), pinkHairMat);
+    tagPart(sukunaHairRaw, 'head');
+    const sukunaHair = addNormalOutline(sukunaHairRaw, 0.016);
     sukunaHair.castShadow = true;
     sukunaHeadGroup.add(sukunaHair);
 
-    // 3D Black Sukuna Facial Marks (forehead, nose bridge, cheeks) + 2nd pair of glowing red eyes
     const marksGeo = mergeParts([
       { geo: new THREE.BoxGeometry(0.18, 0.025, 0.02), pos: [0, 0.13, 0.285] },
       { geo: new THREE.BoxGeometry(0.14, 0.022, 0.02), pos: [0, 0.03, 0.295] },
@@ -893,15 +1085,23 @@ export function buildFighterRig(
       { geo: new THREE.SphereGeometry(0.028, 6, 6), pos: [-0.11, -0.045, 0.285], scale: [1.3, 0.55, 0.4] },
       { geo: new THREE.SphereGeometry(0.028, 6, 6), pos: [0.11, -0.045, 0.285], scale: [1.3, 0.55, 0.4] },
     ]);
-    sukunaHeadGroup.add(new THREE.Mesh(marksGeo, tattooMat), new THREE.Mesh(extraEyesGeo, sukunaEyeMat));
+    const marksMesh = new THREE.Mesh(marksGeo, tattooMat);
+    tagPart(marksMesh, 'head', { isSecondary: true });
+    sukunaHeadGroup.add(marksMesh, new THREE.Mesh(extraEyesGeo, sukunaEyeMat));
     sukunaHeadGroup.visible = false;
     head.add(sukunaHeadGroup);
     awakenedFormParts.push(sukunaHeadGroup);
 
-    // --- 4. ARMS: ITADORI ROLLED-UP HOODIE SLEEVES vs SUKUNA WIDE KIMONO SLEEVES ---
-    // Base limbs (black upper hoodie sleeve, bare forearm, skin hand)
-    const lA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, false);
-    const rA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, true);
+    const lA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, false, 'body', {
+      upperSlot: 'torso',
+      lowerIsSkin: true,
+      endIsSkin: true,
+    });
+    const rA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, true, 'body', {
+      upperSlot: 'torso',
+      lowerIsSkin: true,
+      endIsSkin: true,
+    });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
     rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
     leftArm.position.set(-0.49, 1.94, 0);
@@ -909,22 +1109,32 @@ export function buildFighterRig(
     body.add(leftArm, rightArm);
     baseFormParts.push(lA.upperMesh, rA.upperMesh);
 
-    // Sukuna Wide Kimono Sleeves + Dark Wrist Rings + Sharp Claws
-    const makeSukunaSleeve = (armGroup: THREE.Group, forearmGroup: THREE.Group) => {
-      const upperSleeve = addNormalOutline(
-        new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 0.48, 6), kimonoMat),
-        0.018
+    // Aura de energia amaldiçoada nos punhos (slot: weapon)
+    for (const forearm of [leftForearm, rightForearm]) {
+      const fistEnergy = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending })
       );
+      fistEnergy.position.set(0, -0.44, 0.03);
+      fistEnergy.visible = false;
+      tagPart(fistEnergy, 'weapon', { energyOnlyWhenEquipped: true });
+      forearm.add(fistEnergy);
+      if (forearm === rightForearm) weapon = fistEnergy;
+    }
+
+    const makeSukunaSleeve = (armGroup: THREE.Group, forearmGroup: THREE.Group) => {
+      const upperRaw = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 0.48, 6), kimonoMat);
+      tagPart(upperRaw, 'torso');
+      const upperSleeve = addNormalOutline(upperRaw, 0.018);
       upperSleeve.position.y = -0.23;
       upperSleeve.castShadow = true;
       upperSleeve.visible = false;
       armGroup.add(upperSleeve);
       awakenedFormParts.push(upperSleeve);
 
-      const wideCuff = addNormalOutline(
-        new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.3, 6, 1, true), kimonoMat),
-        0.016
-      );
+      const cuffRaw = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.3, 6, 1, true), kimonoMat);
+      tagPart(cuffRaw, 'torso');
+      const wideCuff = addNormalOutline(cuffRaw, 0.016);
       wideCuff.position.y = -0.14;
       wideCuff.visible = false;
       forearmGroup.add(wideCuff);
@@ -934,23 +1144,27 @@ export function buildFighterRig(
       wristMark.rotation.x = Math.PI / 2;
       wristMark.position.y = -0.34;
       wristMark.visible = false;
+      tagPart(wristMark, 'body', { isSecondary: true });
       forearmGroup.add(wristMark);
       awakenedFormParts.push(wristMark);
 
-      // Subtle cursed claw tips on Sukuna's hands
       const clawMesh = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 5), clawMat);
       clawMesh.rotation.x = Math.PI;
       clawMesh.position.set(0, -0.5, 0.02);
       clawMesh.visible = false;
+      tagPart(clawMesh, 'body', { isSecondary: true });
       forearmGroup.add(clawMesh);
       awakenedFormParts.push(clawMesh);
     };
     makeSukunaSleeve(leftArm, leftForearm);
     makeSukunaSleeve(rightArm, rightForearm);
 
-    // --- 5. LEGS: ITADORI BAGGY PANTS & RED SNEAKERS vs SUKUNA TABI & SANDALS ---
-    const lL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, false);
-    const rL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, true);
+    const lL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, false, 'body', {
+      endIsSecondary: true,
+    });
+    const rL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, true, 'body', {
+      endIsSecondary: true,
+    });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.2, 0.96, 0);
@@ -963,7 +1177,9 @@ export function buildFighterRig(
         { geo: new THREE.BoxGeometry(0.22, 0.06, 0.34), pos: [0, -0.45, 0.08] },
         { geo: new THREE.CylinderGeometry(0.11, 0.1, 0.14, 6), pos: [0, -0.36, 0] },
       ]);
-      const sandal = addNormalOutline(new THREE.Mesh(sandalGeo, navyTrimMat), 0.016);
+      const sandalRaw = new THREE.Mesh(sandalGeo, navyTrimMat);
+      tagPart(sandalRaw, 'body', { isSecondary: true });
+      const sandal = addNormalOutline(sandalRaw, 0.016);
       sandal.visible = false;
       shinGroup.add(sandal);
       awakenedFormParts.push(sandal);
@@ -971,7 +1187,6 @@ export function buildFighterRig(
     makeSukunaSandal(leftShin);
     makeSukunaSandal(rightShin);
 
-    // --- 6. SUKUNA AWAKENING AURA EXTRAS (Malevolent Crimson & Black Slashing Rings) ---
     for (let i = 0; i < 2; i++) {
       const slashRing = new THREE.Mesh(
         new THREE.TorusGeometry(1.32 + i * 0.28, 0.045, 6, 20),
@@ -984,6 +1199,7 @@ export function buildFighterRig(
       );
       slashRing.position.y = 1.55;
       slashRing.rotation.x = Math.PI / 2.6 + i * 0.85;
+      if (i === 0) tagPart(slashRing, 'weapon');
       auraGroup.add(slashRing);
       awakeningExtras.push(slashRing);
     }
@@ -996,7 +1212,6 @@ export function buildFighterRig(
     const glassesMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const drillMat = toonMat(0x10b981, 0x059669, 0.8);
 
-    // Sculpted LatheGeometry Dai-Gurren Jacket Torso
     const torsoPts = [
       new THREE.Vector2(0.0, 1.0),
       new THREE.Vector2(0.35, 1.0),
@@ -1010,51 +1225,51 @@ export function buildFighterRig(
     torsoGeo.scale(1.04, 1.0, 0.65);
     const torsoMesh = new THREE.Mesh(torsoGeo, jacketMat);
     torsoMesh.castShadow = true;
+    tagPart(torsoMesh, 'torso');
     body.add(addNormalOutline(torsoMesh, 0.02));
 
-    // Collar cleanly at neck base (NEVER covering chin/mouth!)
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 14, 1, true), capeMat);
     collar.position.y = 2.06;
+    tagPart(collar, 'torso', { isSecondary: true });
     body.add(collar);
 
-    // Glowing Core Drill pendant on chest
     const coreDrill = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.24, 8), drillMat);
     coreDrill.rotation.x = Math.PI;
     coreDrill.position.set(0, 1.66, 0.29);
+    tagPart(coreDrill, 'weapon');
     body.add(coreDrill);
 
-    // Flowing DoubleSide Red Gurren Cape attached snugly to shoulders + gold trim properly on BACK hem!
     const capePivot = new THREE.Group();
     capePivot.position.set(0, 2.02, -0.18);
     const capeGeo = new THREE.CylinderGeometry(0.42, 0.86, 1.56, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
     const capeMesh = new THREE.Mesh(capeGeo, capeMat);
     capeMesh.position.set(0, -0.78, 0.16);
     capeMesh.castShadow = true;
+    tagPart(capeMesh, 'torso', { isSecondary: true });
     capePivot.add(addNormalOutline(capeMesh, 0.02));
 
-    // Gold trim along the exact BACK bottom arc of the cape (ZERO floating yellow banana in front!)
     const trimGeo = new THREE.CylinderGeometry(0.855, 0.875, 0.09, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
     const trimMesh = new THREE.Mesh(trimGeo, goldMat);
     trimMesh.position.set(0, -1.52, 0.16);
+    tagPart(trimMesh, 'torso', { isSecondary: true });
     capePivot.add(trimMesh);
 
     body.add(capePivot);
     springs.push(new SpringBone(capePivot, { axis: 'x', restAngle: 0.1, stiffness: 52, damping: 7.5, minAngle: -0.1, maxAngle: 0.72 }));
 
-    // Sculpted Head + 512px Face Decal + Kamina Star Sunglasses + Merged Spiky Blue Hair!
     const { headGroup } = buildAnimeHead('simon', skinMat, 0x10b981, 0.29);
     head = headGroup;
     head.position.set(0, 2.38, 0);
     body.add(head);
 
-    // Iconic Sharp Red Kamina Star Sunglasses merged into 1 mesh
     const glassesGeo = mergeParts([
       { geo: new THREE.ConeGeometry(0.13, 0.36, 3), pos: [-0.17, 0.025, 0.285], rot: [0, 0, Math.PI * 0.36] },
       { geo: new THREE.ConeGeometry(0.13, 0.36, 3), pos: [0.17, 0.025, 0.285], rot: [0, 0, -Math.PI * 0.36] },
     ]);
-    head.add(addNormalOutline(new THREE.Mesh(glassesGeo, glassesMat), 0.012));
+    const glassesMesh = new THREE.Mesh(glassesGeo, glassesMat);
+    tagPart(glassesMesh, 'head', { isSecondary: true });
+    head.add(addNormalOutline(glassesMesh, 0.012));
 
-    // All 14 spiky dark-blue hair tufts MERGED into 1 single mesh, cleanly above brows!
     const hairParts: Parameters<typeof mergeParts>[0] = [
       { geo: new THREE.SphereGeometry(0.305, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), pos: [0, 0.1, -0.01] },
     ];
@@ -1068,22 +1283,26 @@ export function buildFighterRig(
     }
     const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
     hairMesh.castShadow = true;
+    tagPart(hairMesh, 'head');
     head.add(addNormalOutline(hairMesh, 0.018));
 
-    // Articulated Limbs + Sculpted Hands
-    const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false);
-    const rA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, true);
+    const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false, 'body', {
+      endIsSecondary: true,
+    });
+    const rA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, true, 'body', {
+      endIsSecondary: true,
+    });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
     rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
     leftArm.position.set(-0.48, 1.9, 0);
     rightArm.position.set(0.48, 1.9, 0);
     body.add(leftArm, rightArm);
 
-    // Sleek, Proportional Helical Emerald Spiral Energy Drill (merged rings + cone!)
     const drillGroup = new THREE.Group();
     const drillCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, 10), drillMat);
     drillCone.rotation.x = Math.PI;
     drillCone.position.y = -0.39;
+    tagPart(drillCone, 'weapon');
     drillGroup.add(addNormalOutline(drillCone, 0.016));
 
     const drillRingsGeo = mergeParts([
@@ -1091,9 +1310,12 @@ export function buildFighterRig(
       { geo: new THREE.TorusGeometry(0.15, 0.024, 6, 14), pos: [0, -0.32, 0], rot: [Math.PI / 2, 0, 0] },
       { geo: new THREE.TorusGeometry(0.09, 0.02, 6, 14), pos: [0, -0.54, 0], rot: [Math.PI / 2, 0, 0] },
     ]);
-    drillGroup.add(
-      new THREE.Mesh(drillRingsGeo, new THREE.MeshBasicMaterial({ color: 0x6ee7b7, blending: THREE.AdditiveBlending }))
+    const drillRingsMesh = new THREE.Mesh(
+      drillRingsGeo,
+      new THREE.MeshBasicMaterial({ color: 0x6ee7b7, blending: THREE.AdditiveBlending })
     );
+    tagPart(drillRingsMesh, 'weapon', { isSecondary: true });
+    drillGroup.add(drillRingsMesh);
     drillGroup.position.set(0, -0.44, 0.04);
     rightForearm.add(drillGroup);
     spiralDrill = drillGroup;
@@ -1111,12 +1333,17 @@ export function buildFighterRig(
       );
       ring.position.y = 1.6;
       ring.rotation.x = Math.PI / 3 + i * 0.7;
+      tagPart(ring, 'weapon');
       auraGroup.add(ring);
       awakeningExtras.push(ring);
     }
 
-    const lL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, false);
-    const rL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, true);
+    const lL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, false, 'body', {
+      endIsSecondary: true,
+    });
+    const rL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, true, 'body', {
+      endIsSecondary: true,
+    });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.19, 0.96, 0);
@@ -1157,14 +1384,19 @@ export function buildFighterRig(
       if (spiralDrill) {
         spiralDrill.scale.setScalar(active ? 1.55 : 1.0);
       }
-      // Form swap (Itadori -> Sukuna)
       for (const p of baseFormParts) p.visible = !active;
       for (const p of awakenedFormParts) p.visible = active;
     },
     updateVisuals(dt: number, elapsed: number, awakened: boolean) {
-      // C. Update Secondary Spring Physics (cape, coat, tassel, mustache, hair)
       for (const s of springs) {
         s.update(dt, elapsed, awakened ? 1.0 : 0.25);
+      }
+
+      // Sincroniza pernas Magalhães caso estejam visíveis
+      for (const extra of awakeningExtras) {
+        if (typeof extra.userData?.syncMagalLegs === 'function') {
+          extra.userData.syncMagalLegs();
+        }
       }
 
       if (spiralDrill) {
