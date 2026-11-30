@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FighterId, MatchConfig, MatchMode, TrainingDummyMode } from './types';
+import { FighterId, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
 import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
@@ -185,6 +185,8 @@ export class BattleGame {
 
   // Live 3D Character Select Showcase Stage (Storm 4 / Sparking! Zero style)
   private showcaseGroup = new THREE.Group();
+  private showcaseP1Skin: FighterSkin = 'default';
+  private showcaseP2Skin: FighterSkin = 'default';
   private showcaseP1Rig: FighterRig | null = null;
   private showcaseP2Rig: FighterRig | null = null;
   private showcaseP1Id: FighterId | null = null;
@@ -333,9 +335,10 @@ export class BattleGame {
   }
 
   /** Updates the live 3D P1 & P2 models on the Character Select screen with zero memory leaks! */
-  public setMenuShowcase(p1Id: FighterId, p2Id: FighterId, awakenPreview = false) {
-    const p1Changed = this.showcaseP1Id !== p1Id;
-    const p2Changed = this.showcaseP2Id !== p2Id;
+  public setMenuShowcase(p1Id: FighterId, p2Id: FighterId, awakenPreview = false, p1Skin: FighterSkin = 'default',
+  p2Skin: FighterSkin = 'default') {
+    const p1Changed = this.showcaseP1Id !== p1Id || this.showcaseP1Skin !== p1Skin;
+    const p2Changed = this.showcaseP2Id !== p2Id || this.showcaseP2Skin !== p2Skin;
     this.showcaseAwaken = awakenPreview;
 
     if (p1Changed) {
@@ -344,11 +347,12 @@ export class BattleGame {
         disposeObject3D(this.showcaseP1Rig.root);
       }
       const cfg1 = FIGHTER_CONFIGS[p1Id];
-      this.showcaseP1Rig = buildFighterRig(cfg1.id, cfg1.scale);
+      this.showcaseP1Rig = buildFighterRig(cfg1.id, cfg1.scale, p1Skin);
       this.showcaseP1Rig.root.position.set(-2.15, 0, 3.5);
       this.showcaseP1Rig.root.rotation.y = 0.42;
       this.showcaseGroup.add(this.showcaseP1Rig.root);
       this.showcaseP1Id = p1Id;
+      this.showcaseP1Skin = p1Skin;
       this.showcaseP1Flash = 0.45;
       if (!this.running && this.vfx) {
         this.vfx.spawnShockwave(new THREE.Vector3(-2.15, 0.05, 3.5), cfg1.accentHex, 3.6, 0.35);
@@ -362,11 +366,12 @@ export class BattleGame {
         disposeObject3D(this.showcaseP2Rig.root);
       }
       const cfg2 = FIGHTER_CONFIGS[p2Id];
-      this.showcaseP2Rig = buildFighterRig(cfg2.id, cfg2.scale);
+      this.showcaseP2Rig = buildFighterRig(cfg2.id, cfg2.scale, p2Skin);
       this.showcaseP2Rig.root.position.set(2.15, 0, 3.5);
       this.showcaseP2Rig.root.rotation.y = -0.42;
       this.showcaseGroup.add(this.showcaseP2Rig.root);
       this.showcaseP2Id = p2Id;
+      this.showcaseP2Skin = p2Skin;
       this.showcaseP2Flash = 0.45;
       if (!this.running && this.vfx) {
         this.vfx.spawnShockwave(new THREE.Vector3(2.15, 0.05, 3.5), cfg2.accentHex, 3.6, 0.35);
@@ -951,8 +956,8 @@ export class BattleGame {
     const c1 = FIGHTER_CONFIGS[config.p1];
     const c2 = FIGHTER_CONFIGS[config.p2];
 
-    this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8));
-    this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8));
+    this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8), config.p1Skin ?? 'default');
+    this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8), config.p2Skin ?? 'default');
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);

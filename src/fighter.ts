@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ActionState, FighterConfig } from './types';
+import { ActionState, FighterConfig, FighterSkin } from './types';
 import { buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
@@ -142,12 +142,12 @@ export class Fighter {
     this.rig.root.rotation.y = this.yaw;
   }
 
-  constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3) {
+  constructor(slotIndex: number, config: FighterConfig, scene: THREE.Scene, startPos: THREE.Vector3, skin: FighterSkin = 'default') {
     this.slotIndex = slotIndex;
     this.config = config;
     this.hp = config.maxHp;
     this.maxHp = config.maxHp;
-    this.rig = buildFighterRig(config.id, config.scale);
+    this.rig = buildFighterRig(config.id, config.scale, skin);
     this.position.copy(startPos);
     this.rig.root.position.copy(startPos);
 

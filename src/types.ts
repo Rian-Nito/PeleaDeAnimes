@@ -2,6 +2,17 @@ export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
+export type FighterSkin = 'default' | 'magalhaes';
+
+export interface MatchConfig {
+  p1: FighterId;
+  p2: FighterId;
+  p1Skin?: FighterSkin;
+  p2Skin?: FighterSkin;
+  difficulty: Difficulty;
+  mode?: MatchMode;
+}
+
 export interface SkillDef {
   id: string;
   name: string;
@@ -79,9 +90,3 @@ export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
 export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack';
 
-export interface MatchConfig {
-  p1: FighterId;
-  p2: FighterId;
-  difficulty: Difficulty;
-  mode?: MatchMode;
-}

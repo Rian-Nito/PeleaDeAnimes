@@ -1,5 +1,5 @@
 import './style.css';
-import { Difficulty, FighterId, MatchMode } from './types';
+import { Difficulty, FighterId, FighterSkin, MatchMode } from './types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
@@ -19,7 +19,13 @@ const previewVfx = params.get('vfx') as PreviewVfx | null;
 if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   runVfxPreview(canvas, previewVfx);
-} else if (previewModel && (previewModel === 'gojo' || previewModel === 'whitebeard' || previewModel === 'simon')) {
+} else if (
+  previewModel &&
+  (previewModel === 'gojo' ||
+    previewModel === 'whitebeard' ||
+    previewModel === 'simon' ||
+    previewModel === 'itadori')
+) {
   const pose = (params.get('pose') as PreviewPose) || 'idle';
   const awakened = params.get('awaken') === '1';
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -31,6 +37,8 @@ if (previewVfx) {
 function initFullGame() {
   let selectedP1: FighterId = 'gojo';
   let selectedP2: FighterId = 'whitebeard';
+  let selectedP1Skin: FighterSkin = 'default';
+  let selectedP2Skin: FighterSkin = 'default';
   let inspectedFighter: FighterId = 'gojo';
   let awakenPreview = false;
   let selectedDiff: Difficulty = 'normal';
@@ -135,7 +143,7 @@ function initFullGame() {
     hudEl.classList.add('hidden');
     koOverlay.classList.add('hidden');
     rematchNotice.classList.add('hidden');
-    game.setMenuShowcase(selectedP1, selectedP2, awakenPreview);
+    syncShowcase();
     renderProgressionAndScore();
     renderAllCards();
     updateLobbyUiState();
@@ -196,6 +204,10 @@ function initFullGame() {
   }
 
   const game = new BattleGame(canvas, showKO, showMenu, net);
+
+  function syncShowcase() {
+    game.setMenuShowcase(selectedP1, selectedP2, awakenPreview, selectedP1Skin, selectedP2Skin);
+  }
 
   function updateLobbyUiState() {
     diffBox.classList.toggle('hidden', uiMode !== 'ai');
@@ -281,7 +293,7 @@ function initFullGame() {
         selectedP1 = msg.fighter;
       }
       sound.select();
-      game.setMenuShowcase(selectedP1, selectedP2, awakenPreview);
+      syncShowcase();
       renderAllCards();
       updateLobbyUiState();
       return;
@@ -320,7 +332,14 @@ function initFullGame() {
     showMenu();
   };
 
-  function renderCards(containerId: string, current: FighterId, isLockedColumn: boolean, onSelect: (id: FighterId) => void) {
+  function renderCards(
+    containerId: string,
+    current: FighterId,
+    currentSkin: FighterSkin,
+    isLockedColumn: boolean,
+    onSelect: (id: FighterId) => void,
+    onToggleSkin: () => void
+  ) {
     const container = document.getElementById(containerId)!;
     container.innerHTML = '';
     for (const f of FIGHTER_LIST) {
@@ -330,18 +349,37 @@ function initFullGame() {
       card.style.setProperty('--accent', f.primaryColor);
       card.style.setProperty('--accent2', f.secondaryColor);
       if (isLockedColumn) card.style.opacity = f.id === current ? '0.95' : '0.55';
+
+      const skinBtnHtml =
+        f.id === 'whitebeard'
+          ? `<span class="skin-toggle-pill" style="margin-top:6px;display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${currentSkin === 'magalhaes' ? '#f59e0b' : 'rgba(255,255,255,0.12)'};color:${currentSkin === 'magalhaes' ? '#0f172a' : '#e2e8f0'};">SKIN: ${currentSkin === 'magalhaes' ? 'MAGALHÃES 💪' : 'PADRÃO'}</span>`
+          : '';
+
       card.innerHTML = `
-        <div class="card-top">
-          <span class="card-anime">${f.anime}</span>
-          <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 800).toFixed(1).replace('.0', '')} BARRAS</span>
-        </div>
-        <div class="card-name">${f.name}</div>
-        <div class="card-desc">${f.tagline}</div>
-        <div class="card-bottom-row">
-          <div class="card-ult"><strong>ULT:</strong> ${f.ultimate.shortName}</div>
-          <div class="card-mastery">🏆 ${wins}</div>
-        </div>
-      `;
+      <div class="card-top">
+        <span class="card-anime">${f.anime}</span>
+        <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 800).toFixed(1).replace('.0', '')} BARRAS</span>
+      </div>
+      <div class="card-name">${f.name}</div>
+      <div class="card-desc">${f.tagline}</div>
+      ${skinBtnHtml}
+      <div class="card-bottom-row">
+        <div class="card-ult"><strong>ULT:</strong> ${f.ultimate.shortName}</div>
+        <div class="card-mastery">🏆 ${wins}</div>
+      </div>
+    `;
+
+      const skinPill = card.querySelector('.skin-toggle-pill');
+      skinPill?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (isLockedColumn) return;
+        sound.select();
+        onSelect(f.id);
+        onToggleSkin();
+        syncShowcase();
+        renderAllCards();
+      });
+
       card.addEventListener('mouseenter', () => {
         inspectedFighter = f.id;
         renderKitInspector();
@@ -352,7 +390,7 @@ function initFullGame() {
         if (isLockedColumn) return;
         sound.select();
         onSelect(f.id);
-        game.setMenuShowcase(selectedP1, selectedP2, awakenPreview);
+        syncShowcase();
         renderAllCards();
       });
       container.appendChild(card);
@@ -360,22 +398,40 @@ function initFullGame() {
   }
 
   function renderAllCards() {
-    const p1Locked = uiMode === 'online' && net.role === 'guest';
-    const p2Locked = uiMode === 'online' && net.role === 'host';
-    renderCards('p1-cards', selectedP1, p1Locked, (id) => {
+  const p1Locked = uiMode === 'online' && net.role === 'guest';
+  const p2Locked = uiMode === 'online' && net.role === 'host';
+  renderCards(
+    'p1-cards',
+    selectedP1,
+    selectedP1Skin,
+    p1Locked,
+    (id) => {
       selectedP1 = id;
       if (uiMode === 'online' && net.role === 'host') {
         net.send({ type: 'lobby_select', fighter: id });
       }
-    });
-    renderCards('p2-cards', selectedP2, p2Locked, (id) => {
-      selectedP2 = id;
-      if (uiMode === 'online' && net.role === 'guest') {
-        guestReady = false;
-        net.send({ type: 'lobby_select', fighter: id });
-        updateLobbyUiState();
+    },
+    () => {
+      selectedP1Skin = selectedP1Skin === 'default' ? 'magalhaes' : 'default';
+    }
+  );
+    renderCards(
+      'p2-cards',
+      selectedP2,
+      selectedP2Skin,
+      p2Locked,
+      (id) => {
+        selectedP2 = id;
+        if (uiMode === 'online' && net.role === 'guest') {
+          guestReady = false;
+          net.send({ type: 'lobby_select', fighter: id });
+          updateLobbyUiState();
+        }
+      },
+      () => {
+        selectedP2Skin = selectedP2Skin === 'default' ? 'magalhaes' : 'default';
       }
-    });
+    );
   }
 
   function activateModeTab(mode: 'ai' | 'training' | 'online') {
@@ -408,7 +464,7 @@ function initFullGame() {
     awakenPreviewBtn.textContent = awakenPreview ? '✨ VER AWAKENING: ON' : '✨ VER AWAKENING: OFF';
     if (awakenPreview) sound.awaken();
     else sound.select();
-    game.setMenuShowcase(selectedP1, selectedP2, awakenPreview);
+    syncShowcase();
     renderKitInspector();
   });
 
@@ -461,7 +517,7 @@ function initFullGame() {
 
   document.getElementById('btn-copy-code')?.addEventListener('click', () => {
     if (net.roomCode) {
-      navigator.clipboard?.writeText(net.roomCode).catch(() => {});
+      navigator.clipboard?.writeText(net.roomCode).catch(() => { });
       onlineStatus.textContent = `Código ${net.roomCode} copiado!`;
     }
   });
@@ -469,7 +525,7 @@ function initFullGame() {
   document.getElementById('btn-copy-link')?.addEventListener('click', () => {
     if (net.roomCode) {
       const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${net.roomCode}`;
-      navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+      navigator.clipboard?.writeText(inviteUrl).catch(() => { });
       onlineStatus.textContent = `Link de convite copiado! Mande pro seu amigo entrar direto!`;
       onlineStatus.style.color = '#4ade80';
     }
@@ -513,6 +569,8 @@ function initFullGame() {
     game.startMatch({
       p1: selectedP1,
       p2: selectedP2,
+      p1Skin: selectedP1Skin,
+      p2Skin: selectedP2Skin,
       difficulty: selectedDiff,
       mode: uiMode === 'training' ? 'training' : 'ai',
     });
@@ -546,7 +604,7 @@ function initFullGame() {
   });
 
   // Initial boot: render live 3D Showcase, Kit Inspector & Progression!
-  game.setMenuShowcase(selectedP1, selectedP2, awakenPreview);
+  syncShowcase();
   renderProgressionAndScore();
   renderKitInspector();
   renderAllCards();

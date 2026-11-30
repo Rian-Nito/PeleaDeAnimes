@@ -261,7 +261,11 @@ function buildAnimeHead(
   return { headGroup, eyesGroup };
 }
 
-export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
+export function buildFighterRig(
+  id: FighterId,
+  scale = 1.0,
+  skin: 'default' | 'magalhaes' = 'default'
+): FighterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -442,6 +446,127 @@ export function buildFighterRig(id: FighterId, scale = 1.0): FighterRig {
     infRing.rotation.x = Math.PI / 2.4;
     auraGroup.add(orbBlue, orbRed, infRing);
     awakeningExtras.push(orbBlue, orbRed, infRing);
+  } else if (id === 'whitebeard' && skin === 'magalhaes') {
+    // =========================================================================
+    // SKIN BARBA BRANCA: MAGALHÃES (MODO ACADEMIA)
+    // =========================================================================
+    const shirtMat = toonMat(0xf1f5f9, 0x334155, 0.05, THREE.FrontSide, true);
+    const shortsMat = toonMat(0x111827, 0x000000, 0, THREE.FrontSide, true);
+    const gymShoeMat = toonMat(0x18181b, 0x09090b, 0.08, THREE.FrontSide, true);
+    const hairMat = toonMat(0x1c1917, 0x000000, 0, THREE.FrontSide, true);
+    const beardMat = toonMat(0x271c19, 0x000000, 0, THREE.FrontSide, true);
+    const glassesFrameMat = toonMat(0x18181b);
+    const chromeMat = toonMat(0xd1d5db, 0x64748b, 0.25);
+    const plateMat = toonMat(0x1f2937, 0x000000, 0, THREE.FrontSide, true);
+
+    // Torso atlético de camiseta branca
+    const torsoPts = [
+      new THREE.Vector2(0.0, 1.05),
+      new THREE.Vector2(0.42, 1.05),
+      new THREE.Vector2(0.4, 1.38),
+      new THREE.Vector2(0.56, 1.96),
+      new THREE.Vector2(0.52, 2.12),
+      new THREE.Vector2(0.24, 2.18),
+      new THREE.Vector2(0.0, 2.18),
+    ];
+    const torsoGeo = new THREE.LatheGeometry(torsoPts, 10);
+    torsoGeo.scale(1.08, 1.0, 0.66);
+    const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
+    torsoMesh.castShadow = true;
+    body.add(addNormalOutline(torsoMesh, 0.02));
+
+    // Pescoço
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.24, 8), skinMat);
+    neck.position.y = 2.26;
+    body.add(neck);
+
+    // Cabeça
+    const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x292524, 0.3, true);
+    head = headGroup;
+    head.position.set(0, 2.5, 0);
+    body.add(head);
+
+    // Cabelo escuro volumoso com franja bagunçada
+    const hairParts: Parameters<typeof mergeParts>[0] = [
+      { geo: new THREE.SphereGeometry(0.325, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
+      { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
+      { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
+      { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
+      { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
+    ];
+    const hairMesh = addNormalOutline(new THREE.Mesh(mergeParts(hairParts), hairMat), 0.016);
+    hairMesh.castShadow = true;
+    head.add(hairMesh);
+
+    // Óculos de armação fina escura
+    const glassesGeo = mergeParts([
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [-0.105, 0.015, 0.295] },
+      { geo: new THREE.TorusGeometry(0.075, 0.011, 6, 12), pos: [0.105, 0.015, 0.295] },
+      { geo: new THREE.BoxGeometry(0.07, 0.014, 0.014), pos: [0, 0.025, 0.295] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [-0.185, 0.02, 0.18] },
+      { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.18] },
+    ]);
+    head.add(new THREE.Mesh(glassesGeo, glassesFrameMat));
+
+    // Bigode + cavanhaque
+    const goateeGeo = mergeParts([
+      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.275] },
+      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.235] },
+    ]);
+    head.add(new THREE.Mesh(goateeGeo, beardMat));
+
+    // Braços: manga curta branca em cima + antebraço de pele à mostra
+    const lA = buildTekkenLimb(shirtMat, skinMat, skinMat, 0.17, 0.135, 0.11, 1.0, false, false);
+    const rA = buildTekkenLimb(shirtMat, skinMat, skinMat, 0.17, 0.135, 0.11, 1.0, false, true);
+    leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
+    rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
+    leftArm.position.set(-0.62, 2.0, 0);
+    rightArm.position.set(0.62, 2.0, 0);
+    body.add(leftArm, rightArm);
+
+    // Arma no lugar da Bisento: Barra Olímpica com Anilhas Pesadas!
+    const barbell = new THREE.Group();
+    const barGeo = new THREE.CylinderGeometry(0.036, 0.036, 2.65, 10);
+    const barMesh = new THREE.Mesh(barGeo, chromeMat);
+    barMesh.position.y = 0.55;
+
+    const platesGeo = mergeParts([
+      // Anilhas da ponta superior
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, 1.74, 0] },
+      // Anilhas da ponta inferior
+      { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, -0.52, 0] },
+      { geo: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 14), pos: [0, -0.64, 0] },
+    ]);
+    const platesMesh = new THREE.Mesh(platesGeo, plateMat);
+    barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
+    barbell.position.set(0, -0.48, 0.1);
+    barbell.rotation.set(0.95, 0, -0.22);
+    rightForearm.add(barbell);
+    weapon = barbell;
+
+    // Bolhas de tremor Gura-Gura nos punhos no Awakening
+    const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
+    qMat.uniforms.uOpacity.value = 0.78;
+    const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
+    const qL = new THREE.Mesh(qGeo, qMat);
+    qL.position.set(0, -0.48, 0.02);
+    qL.visible = false;
+    leftForearm.add(qL);
+    const qR = new THREE.Mesh(qGeo, qMat);
+    qR.position.set(0, -0.48, 0.02);
+    qR.visible = false;
+    rightForearm.add(qR);
+    quakeFists = [qL, qR];
+
+    // Pernas: shorts preto em cima + panturrilha à mostra + tênis preto
+    const lL = buildTekkenLimb(shortsMat, skinMat, gymShoeMat, 0.175, 0.135, 0.115, 0.98, true, false);
+    const rL = buildTekkenLimb(shortsMat, skinMat, gymShoeMat, 0.175, 0.135, 0.115, 0.98, true, true);
+    leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
+    rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
+    leftLeg.position.set(-0.24, 0.98, 0);
+    rightLeg.position.set(0.24, 0.98, 0);
+    body.add(leftLeg, rightLeg);
   } else if (id === 'whitebeard') {
     const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
     const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
