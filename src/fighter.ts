@@ -1256,7 +1256,7 @@ export class Fighter {
                 opponent.velocity.z = pullVec.z * pullSpeed;
                 opponent.velocity.y = 0;
                 opponent.state = 'hitstun';
-                opponent.stateTimer = 0.34;
+                opponent.stateTimer = 0.80;
                 cb.onToast('AZUL: ATRAÇÃO!', '#38bdf8');
               }
             }
