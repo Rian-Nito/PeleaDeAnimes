@@ -1,10 +1,10 @@
 import { FighterId } from '../types';
 
 export const FIGHTER_PORTRAIT_URLS: Record<FighterId, string> = {
-  gojo: '/portraits/gojo.png',
-  whitebeard: '/portraits/whitebeard.png',
-  itadori: '/portraits/itadori.png',
-  simon: '/portraits/simon.png',
+  gojo: new URL('../../portraits/gojo.png', import.meta.url).href,
+  whitebeard: new URL('../../portraits/whitebeard.png', import.meta.url).href,
+  itadori: new URL('../../portraits/itadori.png', import.meta.url).href,
+  simon: new URL('../../portraits/simon.png', import.meta.url).href,
 };
 
 export function getPortraitUrl(fighterId: FighterId): string {

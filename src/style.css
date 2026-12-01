@@ -2806,6 +2806,15 @@ kbd {
   }
 }
 
+/* Keep the showcase focused on the fighters; selection labels live with the roster. */
+.select-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.side-stripe {
+  display: none;
+}
+
 /* === PORTRAIT ROSTER STRIP & DUAL GRIDS === */
 .roster-grid {
   display: grid;
