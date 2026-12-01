@@ -1,4 +1,4 @@
-import { FighterId } from '../types';
+import { FighterId, FighterSkin } from '../types';
 
 export const FIGHTER_PORTRAIT_URLS: Record<FighterId, string> = {
   gojo: new URL('../../portraits/gojo.png', import.meta.url).href,
@@ -7,6 +7,11 @@ export const FIGHTER_PORTRAIT_URLS: Record<FighterId, string> = {
   simon: new URL('../../portraits/simon.png', import.meta.url).href,
 };
 
-export function getPortraitUrl(fighterId: FighterId): string {
+const WHITEBEARD_MAGALHAES_PORTRAIT_URL = new URL('../../portraits/whitebeard-magalhaes.png', import.meta.url).href;
+
+export function getPortraitUrl(fighterId: FighterId, skin: FighterSkin = 'default'): string {
+  if (fighterId === 'whitebeard' && skin === 'magalhaes') {
+    return WHITEBEARD_MAGALHAES_PORTRAIT_URL;
+  }
   return FIGHTER_PORTRAIT_URLS[fighterId];
 }

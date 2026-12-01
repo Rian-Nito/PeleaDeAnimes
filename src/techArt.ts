@@ -13,7 +13,7 @@ export function createAnimeComposer(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.Camera
-): { composer: EffectComposer; bloomPass: UnrealBloomPass; resize: (w: number, h: number) => void } {
+): { composer: EffectComposer; bloomPass: UnrealBloomPass; resize: (w: number, h: number) => void; dispose: () => void } {
   const composer = new EffectComposer(renderer);
   const renderPass = new RenderPass(scene, camera);
   const bloomPass = new UnrealBloomPass(
@@ -36,6 +36,10 @@ export function createAnimeComposer(
     resize(w: number, h: number) {
       composer.setSize(w, h);
       bloomPass.resolution.set(w, h);
+    },
+    dispose() {
+      for (const pass of composer.passes) pass.dispose();
+      composer.dispose();
     },
   };
 }
@@ -75,6 +79,7 @@ export function getNormalOutlineMaterial(worldThickness = 0.022, colorHex = 0x0b
       }
     `,
   });
+  mat.userData.__sharedAsset = true;
   outlineMatCache.set(key, mat);
   return mat;
 }

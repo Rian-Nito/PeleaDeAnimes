@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fighters/itadori/effectModels';
 import type { FxEventPayload } from './net';
+import { HitSparkBurst } from './hitSparks';
 import {
   createCosmicDomainMaterial,
   createCurvedWaveGeometry,
@@ -17,6 +19,7 @@ interface VfxItem {
   age: number;
   maxAge: number;
   update: (dt: number, progress: number) => void;
+  release?: () => void;
 }
 
 interface DynamicFlashLight {
@@ -41,7 +44,7 @@ export interface Projectile {
   color: number;
   piercing: boolean;
   hitOnce: boolean;
-  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'wave';
+  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'wave' | 'arrow' | 'cursed_slash';
   tag?: 'gojo_blue' | 'gojo_red';
   controlTime?: number;
   tickCooldown?: number;
@@ -55,6 +58,8 @@ export class VfxManager {
   public onFxSpawn?: (payload: FxEventPayload) => void;
   private domainDome: THREE.Mesh | null = null;
   private domainTimer = 0;
+  private readonly sparkGeometry = new THREE.ConeGeometry(0.08, 0.75, 4).rotateX(Math.PI / 2);
+  private readonly sparkPool: HitSparkBurst[] = [];
 
   // D. Reusable Pool of 2 Dynamic PointLights (illuminates floor & fighters on impact without spawning infinite lights!)
   private lightPool: DynamicFlashLight[] = [];
@@ -90,7 +95,8 @@ export class VfxManager {
   public clear() {
     for (const item of this.items) {
       this.scene.remove(item.mesh);
-      disposeObject3D(item.mesh);
+      if (item.release) item.release();
+      else disposeObject3D(item.mesh);
     }
     this.items = [];
     for (const p of this.projectiles) {
@@ -107,6 +113,16 @@ export class VfxManager {
     for (const slot of this.lightPool) {
       slot.light.intensity = 0;
     }
+  }
+
+  public dispose() {
+    this.clear();
+    for (const spark of this.sparkPool) spark.dispose();
+    this.sparkPool.length = 0;
+    this.sparkGeometry.dispose();
+    for (const slot of this.lightPool) this.scene.remove(slot.light);
+    this.lightPool.length = 0;
+    this.onFxSpawn = undefined;
   }
 
   /** D. Temporary cracked ground crater decal (Downslam, Earthquake, Hollow Purple, Giga Drill!) */
@@ -167,46 +183,24 @@ export class VfxManager {
   }
 
   public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10) {
+    count = Math.max(0, Math.floor(count));
+    if (count === 0) return;
     this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: count });
-    const group = new THREE.Group();
-    group.position.copy(pos);
-    const vels: THREE.Vector3[] = [];
-    const meshes: THREE.Mesh[] = [];
-    // Tapered anime spark streaks instead of boxy confetti!
-    const geo = new THREE.ConeGeometry(0.08, 0.75, 4);
-    geo.rotateX(Math.PI / 2);
-
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? 0xffffff : color,
-        transparent: true,
-        opacity: 1,
-        blending: THREE.AdditiveBlending,
-      });
-      const m = new THREE.Mesh(geo, mat);
-      const dir = new THREE.Vector3(
-        (Math.random() - 0.5) * 2,
-        (Math.random() - 0.15) * 2,
-        (Math.random() - 0.5) * 2
-      ).normalize();
-      m.lookAt(dir);
-      vels.push(dir.multiplyScalar(9 + Math.random() * 15));
-      group.add(m);
-      meshes.push(m);
-    }
-    this.scene.add(group);
+    const index = this.sparkPool.findIndex((burst) => burst.capacity >= count);
+    const burst = index >= 0
+      ? this.sparkPool.splice(index, 1)[0]
+      : new HitSparkBurst(this.sparkGeometry, Math.max(32, count));
+    burst.reset(pos, color, count);
+    this.scene.add(burst.mesh);
 
     this.items.push({
-      mesh: group,
+      mesh: burst.mesh,
       age: 0,
       maxAge: 0.34,
-      update: (dt, t) => {
-        for (let i = 0; i < meshes.length; i++) {
-          meshes[i].position.addScaledVector(vels[i], dt);
-          vels[i].multiplyScalar(0.91);
-          meshes[i].scale.set(1 - t * 0.5, 1 - t * 0.5, 1 + t * 0.6);
-          (meshes[i].material as THREE.MeshBasicMaterial).opacity = 1 - t;
-        }
+      update: (dt, t) => burst.update(dt, t),
+      release: () => {
+        if (this.sparkPool.length < 8) this.sparkPool.push(burst);
+        else burst.dispose();
       },
     });
   }
@@ -250,6 +244,61 @@ export class VfxManager {
         group.rotation.z += dt * 7.5;
         outerMat.opacity = (1 - t) * 0.92;
         coreMat.opacity = (1 - t) * 0.98;
+      },
+    });
+  }
+
+  public spawnCursedCuts(pos: THREE.Vector3, yaw: number, width: number, pattern: number) {
+    this.emitFx({ fx: 'cursed_cuts', x: pos.x, y: pos.y, z: pos.z, yaw, scale: width, pattern });
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.y = yaw;
+    const angles = pattern === 0 ? [-0.37] : pattern === 1 ? [-0.64, 0.72] :
+      [-0.3, 0.77, -1.06, 0.22, -0.57, 1.12, 0.44];
+    const cuts = angles.map((angle, index) => {
+      const blade = createCursedCut(width * (1 - index % 3 * 0.15));
+      blade.rotation.z = angle;
+      blade.position.set((index % 3) * width * 0.1 - (pattern === 2 ? width * 0.1 : 0),
+        (index % 4) * 0.32, -(index % 3) * width * 0.13);
+      blade.visible = false;
+      group.add(blade);
+      return blade;
+    });
+    this.scene.add(group);
+    const duration = pattern === 2 ? 0.64 : 0.34;
+    this.items.push({
+      mesh: group, age: 0, maxAge: duration,
+      update: (_dt, progress) => {
+        cuts.forEach((cut, index) => {
+          const time = progress * duration - index * (pattern === 2 ? 0.054 : 0.06);
+          cut.visible = time >= 0 && time < 0.3;
+          if (!cut.visible) return;
+          cut.scale.x = Math.min(1.16, 0.45 + time * 12);
+          cut.scale.y = 0.7 + time * 2;
+          const fade = 1 - THREE.MathUtils.smoothstep(time, 0.065, 0.3);
+          for (const layer of cut.children) {
+            ((layer as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = fade;
+          }
+        });
+      },
+    });
+  }
+
+  public spawnMalevolentShrine(pos: THREE.Vector3, yaw: number, duration: number) {
+    this.emitFx({ fx: 'shrine', x: pos.x, y: pos.y, z: pos.z, yaw, scale: duration });
+    const shrine = createMalevolentShrine();
+    shrine.position.copy(pos);
+    shrine.rotation.y = yaw;
+    shrine.scale.y = 0.06;
+    this.scene.add(shrine);
+    this.flashLight(pos, 0xf43f5e, 18, 18, 0.45);
+    this.items.push({
+      mesh: shrine, age: 0, maxAge: duration,
+      update: (_dt, progress) => {
+        const rise = THREE.MathUtils.smoothstep(progress, 0, 0.25);
+        const sink = THREE.MathUtils.smoothstep(progress, 0.68, 1);
+        shrine.scale.y = Math.max(0.05, rise * (1 - sink));
+        shrine.position.y = pos.y - sink * 0.4;
       },
     });
   }
@@ -799,12 +848,14 @@ export class VfxManager {
   }
 
   /** B3. Gojo's KOKUSEN (Black Flash) with True Jagged Zigzag Lightning Bolts + Crimson Glow + Black Void Core! */
-  public spawnBlackFlashRays(pos: THREE.Vector3) {
-    this.emitFx({ fx: 'blackflash', x: pos.x, y: pos.y, z: pos.z });
-    this.flashLight(pos, 0xef4444, 26, 32, 0.55);
+  public spawnBlackFlashRays(pos: THREE.Vector3, intensity = 1, includeAccent = true) {
+    this.emitFx({ fx: 'blackflash', x: pos.x, y: pos.y, z: pos.z, scale: intensity });
+    this.flashLight(pos, 0xef4444, 26 * intensity, 32, 0.38 * intensity);
 
     const group = new THREE.Group();
     group.position.copy(pos);
+
+    group.scale.setScalar(intensity);
 
     // Pitch-black cursed distortion core + blazing crimson Fresnel ring
     const blackCore = new THREE.Mesh(
@@ -817,7 +868,7 @@ export class VfxManager {
 
     // 10 Jagged Zigzag Lightning Bolts (black inner core + crimson HDR outer sheath!)
     const boltPairs: { inner: THREE.Mesh; outer: THREE.Mesh }[] = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < Math.ceil(9 * intensity); i++) {
       const dir = new THREE.Vector3(
         (Math.random() - 0.5) * 2,
         (Math.random() - 0.15) * 1.6,
@@ -844,8 +895,10 @@ export class VfxManager {
     }
 
     this.scene.add(group);
-    this.spawnShockwave(pos, 0xef4444, 11, 0.45);
-    this.spawnHitSparks(pos, 0xef4444, 24);
+    if (includeAccent) {
+      this.spawnShockwave(pos, 0xef4444, 8 * intensity, 0.33);
+      this.spawnHitSparks(pos, 0xef4444, Math.round(22 * intensity));
+    }
 
     this.items.push({
       mesh: group,
@@ -999,15 +1052,16 @@ export class VfxManager {
       g.add(cone);
       g.lookAt(opts.position.clone().add(opts.velocity));
       mesh = g;
+    } else if (opts.kind === 'arrow' || opts.kind === 'cursed_slash') {
+      mesh = opts.kind === 'arrow' ? createFlameArrow(opts.radius, opts.color) : createCursedCut(opts.radius * 3.2, opts.color);
+      mesh.lookAt(opts.velocity);
+      if (opts.kind === 'cursed_slash') mesh.rotateZ(-0.45);
     } else if (opts.kind === 'slash') {
       const arc = new THREE.Mesh(
         new THREE.TorusGeometry(opts.radius * 1.1, 0.2, 6, 18, Math.PI * 0.9),
-        new THREE.MeshBasicMaterial({
-          color: opts.color,
-          blending: THREE.AdditiveBlending,
-        })
+        new THREE.MeshBasicMaterial({ color: opts.color, blending: THREE.AdditiveBlending })
       );
-      arc.lookAt(opts.position.clone().add(opts.velocity));
+      arc.lookAt(opts.velocity);
       mesh = arc;
     } else if (opts.kind === 'beam') {
       // Live GLSL plasma Hollow Purple projectile!
@@ -1098,6 +1152,12 @@ export class VfxManager {
   }
 
   public update(dt: number) {
+    this.updateEffects(dt);
+    this.updateProjectiles(dt);
+    this.expireProjectiles();
+  }
+
+  public updateEffects(dt: number) {
     // Update pooled PointLights decay
     for (const slot of this.lightPool) {
       if (slot.age < slot.maxAge) {
@@ -1116,15 +1176,30 @@ export class VfxManager {
       item.update(dt, t);
       if (item.age >= item.maxAge) {
         this.scene.remove(item.mesh);
-        disposeObject3D(item.mesh);
+        if (item.release) item.release();
+        else disposeObject3D(item.mesh);
         this.items.splice(i, 1);
       }
     }
 
+    if (this.domainDome) {
+      this.domainTimer -= dt;
+      const material = this.domainDome.material as THREE.ShaderMaterial;
+      if (material.uniforms?.uTime) material.uniforms.uTime.value += dt;
+      if (this.domainTimer <= 0) {
+        this.scene.remove(this.domainDome);
+        disposeObject3D(this.domainDome);
+        this.domainDome = null;
+      }
+    }
+  }
+
+  public updateProjectiles(dt: number) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.previousPosition.copy(p.position);
-      p.age += dt;
+      const travelTime = Math.min(dt, Math.max(0, p.maxAge - p.age));
+      p.age += travelTime;
       if (p.tickCooldown && p.tickCooldown > 0) {
         p.tickCooldown = Math.max(0, p.tickCooldown - dt);
       }
@@ -1140,10 +1215,10 @@ export class VfxManager {
         const pulse = 1.05 + Math.sin(p.age * 14) * 0.14;
         p.mesh.scale.setScalar(pulse);
       } else {
-        p.position.addScaledVector(p.velocity, dt);
+        p.position.addScaledVector(p.velocity, travelTime);
         // D. Energy ribbon trail behind moving projectiles!
         p.trailAccum = (p.trailAccum ?? 0) + dt;
-        if (p.kind !== 'wave' && p.trailAccum >= 0.045) {
+        if (p.kind !== 'wave' && p.kind !== 'cursed_slash' && p.trailAccum >= 0.045) {
           p.trailAccum = 0;
           this.spawnTrailDot(p.position, p.radius, p.color);
         }
@@ -1152,25 +1227,16 @@ export class VfxManager {
       p.mesh.position.copy(p.position);
       if (p.kind === 'drill') {
         p.mesh.rotation.z += dt * 18;
-      } else if (p.kind !== 'wave') {
+      } else if (p.kind !== 'wave' && p.kind !== 'arrow' && p.kind !== 'cursed_slash') {
         p.mesh.rotation.y += dt * 6;
-      }
-      if (p.age >= p.maxAge) {
-        this.removeProjectile(i);
       }
     }
 
-    if (this.domainDome) {
-      this.domainTimer -= dt;
-      const dMat = this.domainDome.material as THREE.ShaderMaterial;
-      if (dMat?.uniforms?.uTime) {
-        dMat.uniforms.uTime.value += dt;
-      }
-      if (this.domainTimer <= 0) {
-        this.scene.remove(this.domainDome);
-        disposeObject3D(this.domainDome);
-        this.domainDome = null;
-      }
+  }
+
+  public expireProjectiles() {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      if (this.projectiles[i].age >= this.projectiles[i].maxAge - 1e-8) this.removeProjectile(i);
     }
   }
 }

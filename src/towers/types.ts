@@ -1,15 +1,11 @@
-import { Difficulty, FighterId } from '../types';
+import { Difficulty, FighterId, TowerModifierId } from '../types';
 
-export type TowerModifierId =
-  | 'none'
-  | 'storm_surge'
-  | 'heavy_impact'
-  | 'guard_pressure'
-  | 'awakened_boss';
+export type { TowerModifierId } from '../types';
 
 export interface TowerModifier {
   id: TowerModifierId;
   label: string;
+  icon: string;
   description: string;
   accentColor: string;
   /** Multiplicador de ganho de barra Storm para ambos ou alvo */
@@ -20,6 +16,11 @@ export interface TowerModifier {
   guardDamageMult?: number;
   /** Se verdadeiro, o oponente inicia já em Awakening na luta */
   opponentStartsAwakened?: boolean;
+  /** Puxa suavemente ambos os lutadores para o ponto médio da arena. */
+  magnetism?: boolean;
+  mirrorControls?: boolean;
+  elasticGravity?: boolean;
+  stormShuffle?: boolean;
 }
 
 export interface TowerStage {
@@ -42,18 +43,27 @@ export interface TowerDefinition {
   themeColor: string;
   /** Tempo restante de rotação/janela da torre (em segundos, visual tipo MK11) */
   rotationSeconds: number;
+  permanent?: boolean;
+  arenaRadius?: number;
+  blackFlashFinisher?: boolean;
   recommendedFighter?: FighterId;
   rewardGearIds: string[];
   bonusXpOnClear: number;
   stages: TowerStage[];
+  /** Pool de modificadores reais sorteados uma vez por andar e mantidos na revanche. */
+  modifierPool?: TowerModifierId[];
+  /** One anomaly is independently selected at the beginning of each round. */
+  roundAnomalyPool?: TowerModifierId[];
 }
 
 export interface TowerRunState {
   towerId: string;
   currentStageIndex: number;
+  activeModifierId: TowerModifierId;
   winsInRun: number;
   attemptsUsed: number;
   completed: boolean;
   claimedGearIds: string[];
   bonusXpAwarded: number;
+  rotationXpMultiplier: number;
 }

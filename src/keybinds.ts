@@ -7,6 +7,7 @@ export type GameAction =
   | 'dash'
   | 'attack'
   | 'block'
+  | 'grab'
   | 'skill1'
   | 'skill2'
   | 'skill3'
@@ -29,6 +30,7 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   dash: 'ShiftLeft',
   attack: 'Mouse0',
   block: 'Mouse2',
+  grab: 'KeyE',
   skill1: 'Digit1',
   skill2: 'Digit2',
   skill3: 'Digit3',
@@ -48,6 +50,7 @@ export const ACTION_LABELS: Record<GameAction, string> = {
   dash: 'Dash / Cancel',
   attack: 'Ataque Básico',
   block: 'Guarda / Parry',
+  grab: 'Agarrão',
   skill1: 'Skill 1',
   skill2: 'Skill 2',
   skill3: 'Skill 3',
@@ -70,6 +73,10 @@ export function loadKeybinds(): KeybindMap {
         for (const action of GAME_ACTIONS) {
           const value = (parsed as Record<string, unknown>)[action];
           if (typeof value === 'string' && value.length > 0) binds[action] = value;
+        }
+        const occupied = new Set(GAME_ACTIONS.filter((action) => action !== 'grab').map((action) => binds[action]));
+        if (occupied.has(binds.grab)) {
+          binds.grab = ['KeyE', 'KeyF', 'KeyC', 'KeyV', 'KeyX', 'KeyZ'].find((code) => !occupied.has(code)) ?? '';
         }
         return binds;
       }

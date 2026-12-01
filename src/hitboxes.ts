@@ -115,7 +115,16 @@ export function hitboxIntersectsFighter(
     .clone()
     .add(new THREE.Vector3(0, originY, 0))
     .addScaledVector(forward, hitbox.range);
-  return segmentHitboxIntersectsFighter(start, end, hitbox.radius, targetPosition, targetScale);
+  if (hitbox.lateralScale === undefined) {
+    return segmentHitboxIntersectsFighter(start, end, hitbox.radius, targetPosition, targetScale);
+  }
+
+  // Test an elliptical cross-section by compressing only the target's side offset.
+  const right = new THREE.Vector3(forward.z, 0, -forward.x);
+  const lateral = (targetPosition.x - attackerPosition.x) * right.x +
+    (targetPosition.z - attackerPosition.z) * right.z;
+  const adjustedTarget = targetPosition.clone().addScaledVector(right, lateral * (1 / hitbox.lateralScale - 1));
+  return segmentHitboxIntersectsFighter(start, end, hitbox.radius, adjustedTarget, targetScale);
 }
 
 export function sweptHitboxIntersectsFighter(
@@ -126,4 +135,19 @@ export function sweptHitboxIntersectsFighter(
   targetScale: number
 ): boolean {
   return segmentHitboxIntersectsFighter(start, end, radius, targetPosition, targetScale);
+}
+
+/** First intersection of a swept point with a sphere centered at zero. */
+export function sweptSphereContact(start: THREE.Vector3, end: THREE.Vector3, radius: number): number | null {
+  const gap = start.lengthSq() - radius * radius;
+  if (gap <= 0) return 0;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const dz = end.z - start.z;
+  const travelSq = dx * dx + dy * dy + dz * dz;
+  const projection = start.x * dx + start.y * dy + start.z * dz;
+  const discriminant = projection * projection - travelSq * gap;
+  if (travelSq === 0 || projection >= 0 || discriminant < 0) return null;
+  const contact = (-projection - Math.sqrt(discriminant)) / travelSq;
+  return contact >= 0 && contact <= 1 ? contact : null;
 }

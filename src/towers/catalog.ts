@@ -4,12 +4,14 @@ export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   none: {
     id: 'none',
     label: 'DUELO LIMPO',
+    icon: '⚔️',
     description: 'Sem modificadores extras. Regras padrão da arena.',
     accentColor: '#94a3b8',
   },
   storm_surge: {
     id: 'storm_surge',
     label: 'MARÉ DE STORM',
+    icon: '⚡',
     description: 'Barra Storm carrega 50% mais rápido para Awakening e Ultimates.',
     accentColor: '#38bdf8',
     stormGainMult: 1.5,
@@ -17,6 +19,7 @@ export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   heavy_impact: {
     id: 'heavy_impact',
     label: 'IMPACTO BRUTAL',
+    icon: '💥',
     description: 'Golpes pesados causam +25% de dano.',
     accentColor: '#f97316',
     heavyDamageMult: 1.25,
@@ -24,6 +27,7 @@ export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   guard_pressure: {
     id: 'guard_pressure',
     label: 'PRESSÃO NA GUARDA',
+    icon: '🛡️',
     description: 'Dano de guarda aumentado em +35%; defender exige mais precisão.',
     accentColor: '#facc15',
     guardDamageMult: 1.35,
@@ -31,23 +35,58 @@ export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   awakened_boss: {
     id: 'awakened_boss',
     label: 'DESPERTAR SUPREMO',
+    icon: '🔥',
     description: 'Luta final: o oponente inicia desperto com aura e poder amplificados.',
     accentColor: '#ef4444',
     stormGainMult: 1.35,
     opponentStartsAwakened: true,
+  },
+  magnetism: {
+    id: 'magnetism',
+    label: 'MAGNETISMO',
+    icon: '🧲',
+    description: 'Uma força suave aproxima os dois lutadores continuamente.',
+    accentColor: '#a78bfa',
+    magnetism: true,
+  },
+  mirror_controls: {
+    id: 'mirror_controls',
+    label: 'ESPELHO DE COMANDO',
+    icon: '🪞',
+    description: 'A cada 6s, controles de movimento ficam invertidos por 2.5s. O aviso sonoro antecipa cada pulso.',
+    accentColor: '#c084fc',
+    mirrorControls: true,
+  },
+  elastic_gravity: {
+    id: 'elastic_gravity',
+    label: 'GRAVIDADE ELÁSTICA',
+    icon: '🪀',
+    description: 'A gravidade oscila em ondas: 3.2s de flutuação e 2.8s de impacto pesado.',
+    accentColor: '#38bdf8',
+    elasticGravity: true,
+  },
+  storm_shuffle: {
+    id: 'storm_shuffle',
+    label: 'STORM EMBARALHADA',
+    icon: '🔀',
+    description: 'A cada 18s, as porcentagens de Storm dos dois lutadores são trocadas, com aviso sonoro 3s antes.',
+    accentColor: '#facc15',
+    stormShuffle: true,
   },
 };
 
 export const TIME_TOWERS: TowerDefinition[] = [
   {
     id: 'tower_magal_iron',
-    name: 'TORRE DO FERRO E DO TREMOR',
-    subtitle: 'Escalada de força bruta até o domínio sísmico do Magalhães',
+    permanent: true,
+    name: 'TORRE DA ACADEMIA',
+    subtitle: 'Treino de força: assistência, impacto e combate de curta distância',
     themeColor: '#f59e0b',
     rotationSeconds: 3600,
     recommendedFighter: 'whitebeard',
     rewardGearIds: ['wb_magal_head', 'wb_magal_torso', 'wb_magal_body', 'wb_magal_weapon'],
     bonusXpOnClear: 300,
+    modifierPool: ['heavy_impact', 'guard_pressure', 'magnetism'],
     stages: [
       {
         stageNumber: 1,
@@ -94,6 +133,8 @@ export const TIME_TOWERS: TowerDefinition[] = [
     recommendedFighter: 'gojo',
     rewardGearIds: ['gojo_cyber_head', 'gojo_cyber_torso', 'gojo_cyber_body', 'gojo_cyber_weapon'],
     bonusXpOnClear: 320,
+    modifierPool: ['storm_surge', 'guard_pressure', 'magnetism'],
+    roundAnomalyPool: ['mirror_controls', 'elastic_gravity', 'storm_shuffle'],
     stages: [
       {
         stageNumber: 1,
@@ -132,6 +173,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
     recommendedFighter: 'simon',
     rewardGearIds: ['simon_gold_head', 'simon_gold_torso', 'simon_gold_body', 'simon_gold_weapon'],
     bonusXpOnClear: 320,
+    modifierPool: ['storm_surge', 'heavy_impact', 'magnetism'],
     stages: [
       {
         stageNumber: 1,
@@ -166,6 +208,8 @@ export const TIME_TOWERS: TowerDefinition[] = [
     name: 'TORRE DO GRAU ESPECIAL',
     subtitle: 'Combates diretos de alto impacto até o estágio final',
     themeColor: '#10b981',
+    arenaRadius: 21,
+    blackFlashFinisher: true,
     rotationSeconds: 4800,
     recommendedFighter: 'itadori',
     rewardGearIds: [
@@ -175,6 +219,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
       'itadori_special_weapon',
     ],
     bonusXpOnClear: 300,
+    modifierPool: ['heavy_impact', 'guard_pressure', 'magnetism'],
     stages: [
       {
         stageNumber: 1,
@@ -204,7 +249,72 @@ export const TIME_TOWERS: TowerDefinition[] = [
       },
     ],
   },
+  {
+    id: 'tower_valorant',
+    name: 'TORRE VALORANT',
+    subtitle: 'Precisão, pressão e domínio tático no multiverso',
+    themeColor: '#a78bfa',
+    rotationSeconds: 7200,
+    recommendedFighter: 'gojo',
+    rewardGearIds: ['gojo_cyber_head', 'gojo_cyber_torso', 'gojo_cyber_body', 'gojo_cyber_weapon'],
+    bonusXpOnClear: 340,
+    modifierPool: ['storm_surge', 'heavy_impact', 'guard_pressure'],
+    stages: [
+      {
+        stageNumber: 1,
+        title: 'Ângulo de Entrada',
+        opponentId: 'simon',
+        difficulty: 'easy',
+        modifierId: 'storm_surge',
+        opponentHpMult: 0.95,
+      },
+      {
+        stageNumber: 2,
+        title: 'Controle de Área',
+        opponentId: 'itadori',
+        difficulty: 'normal',
+        modifierId: 'guard_pressure',
+        opponentHpMult: 1.05,
+      },
+      {
+        stageNumber: 3,
+        title: 'LUTA FINAL • ISO: ESCUDO PERFEITO',
+        opponentId: 'gojo',
+        difficulty: 'hard',
+        modifierId: 'awakened_boss',
+        isFinalBoss: true,
+        opponentHpMult: 1.25,
+        opponentDamageMult: 1.1,
+      },
+    ],
+  },
 ];
+
+export const TOWER_ROTATION_WINDOW_MS = 4 * 60 * 60 * 1000;
+export const TOWER_ROTATION_XP_MULTIPLIER = 1.25;
+export const TOWER_ROTATION_FEATURED_COUNT = 2;
+
+export function getTowerRotationState(now = Date.now()): {
+  windowIndex: number;
+  nextRotationAt: number;
+  activeTowerIds: string[];
+} {
+  const windowIndex = Math.floor(now / TOWER_ROTATION_WINDOW_MS);
+  const rotating = TIME_TOWERS.filter((tower) => !tower.permanent);
+  if (rotating.length === 0) {
+    return { windowIndex, nextRotationAt: (windowIndex + 1) * TOWER_ROTATION_WINDOW_MS, activeTowerIds: [] };
+  }
+  const count = Math.min(TOWER_ROTATION_FEATURED_COUNT, rotating.length);
+  const start = ((windowIndex * count) % rotating.length + rotating.length) % rotating.length;
+  const activeTowerIds = Array.from({ length: count }, (_, offset) =>
+    rotating[(start + offset) % rotating.length].id
+  );
+  return {
+    windowIndex,
+    nextRotationAt: (windowIndex + 1) * TOWER_ROTATION_WINDOW_MS,
+    activeTowerIds,
+  };
+}
 
 export function getTowerById(towerId: string): TowerDefinition | undefined {
   return TIME_TOWERS.find((t) => t.id === towerId);

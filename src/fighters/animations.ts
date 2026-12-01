@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { ActionState } from '../types';
 import { FighterRig } from './models';
 import { easeInOutCubic, easeOutBack } from '../techArt';
+import type { GroundGait } from '../locomotion';
 
 export interface FighterAnimContext {
   state: ActionState;
+  gait?: GroundGait;
   elapsed: number;
   awakened: boolean;
   comboStep: number;
@@ -89,18 +91,15 @@ export function animateWhitebeardRig(rig: FighterRig, ctx: FighterAnimContext, d
     return;
   }
 
-  if (ctx.state === 'move') {
-    // Heavy, thunderous giant stride (slower cadence than rushdown fighters, powerful shoulder roll!)
-    const phase = t * 8.4;
-    const stride = Math.sin(phase);
-    const bounce = Math.abs(Math.cos(phase));
+  if (ctx.gait) {
+    const { forwardStride: stride, sideStride, forwardLean, sideLean, bounce } = ctx.gait;
 
     body.position.y = damp(body.position.y, -0.07 + bounce * 0.09, 16, dt);
-    dampRot(body, 0.16, -stride * 0.18, stride * 0.045, 16, dt);
+    dampRot(body, 0.06 + forwardLean * 0.10, -stride * 0.18, stride * 0.045 - sideLean * 0.10, 16, dt);
     dampRot(head, -0.1, stride * 0.14, 0, 16, dt);
 
-    dampRot(leftLeg, stride * 0.68, 0, -0.08, 18, dt);
-    dampRot(rightLeg, -stride * 0.68, 0, 0.08, 18, dt);
+    dampRot(leftLeg, stride * 0.68, 0, -0.08 - sideStride * 0.25, 18, dt);
+    dampRot(rightLeg, -stride * 0.68, 0, 0.08 - sideStride * 0.25, 18, dt);
     dampRot(leftShin, Math.max(0.14, -stride * 0.72 + 0.34), 0, 0, 18, dt);
     dampRot(rightShin, Math.max(0.14, stride * 0.72 + 0.34), 0, 0, 18, dt);
 

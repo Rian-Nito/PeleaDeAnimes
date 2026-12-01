@@ -7,22 +7,40 @@ function markShared<T extends { userData: Record<string, unknown> }>(obj: T): T 
   return obj;
 }
 
-/** F. Recursive WebGL disposal helper — frees all non-shared geometries & materials when a VFX expires. */
+/** Releases resources owned by the subtree, including material textures. */
 export function disposeObject3D(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry && !mesh.geometry.userData?.[SHARED_TAG]) {
-      mesh.geometry.dispose();
+      geometries.add(mesh.geometry);
     }
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) (obj as THREE.InstancedMesh).dispose();
     if (mesh.material) {
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         if (!m.userData?.[SHARED_TAG]) {
-          m.dispose();
+          materials.add(m);
         }
       }
     }
   });
+  for (const material of materials) {
+    for (const value of Object.values(material)) {
+      if (value?.isTexture && !value.userData?.[SHARED_TAG]) textures.add(value);
+    }
+    if ((material as THREE.ShaderMaterial).isShaderMaterial) {
+      for (const uniform of Object.values((material as THREE.ShaderMaterial).uniforms)) {
+        const value = uniform.value;
+        if (value?.isTexture && !value.userData?.[SHARED_TAG]) textures.add(value);
+      }
+    }
+    material.dispose();
+  }
+  for (const texture of textures) texture.dispose();
+  for (const geometry of geometries) geometry.dispose();
 }
 
 // Shared GLSL Simplex/Value Noise snippet for fast live plasma shaders

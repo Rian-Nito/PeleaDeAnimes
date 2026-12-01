@@ -36,7 +36,13 @@ export class TowerManager {
   public getCurrentStage(): TowerStage | null {
     const tower = this.getCurrentTower();
     if (!tower || !this.activeRun) return null;
-    return tower.stages[this.activeRun.currentStageIndex] ?? null;
+    const stage = tower.stages[this.activeRun.currentStageIndex];
+    return stage ? { ...stage, modifierId: this.activeRun.activeModifierId } : null;
+  }
+
+  private rollModifier(tower: TowerDefinition, stage: TowerStage): TowerStage['modifierId'] {
+    const pool = tower.modifierPool?.length ? tower.modifierPool : [stage.modifierId];
+    return pool[Math.floor(Math.random() * pool.length)] ?? stage.modifierId;
   }
 
   public getCurrentModifier(): TowerModifier {
@@ -45,7 +51,7 @@ export class TowerManager {
     return TOWER_MODIFIERS[stage.modifierId] ?? TOWER_MODIFIERS.none;
   }
 
-  public startRun(towerId: string): {
+  public startRun(towerId: string, rotationXpMultiplier = 1): {
     run: TowerRunState;
     stage: TowerStage;
     modifier: TowerModifier;
@@ -58,17 +64,21 @@ export class TowerManager {
     this.activeRun = {
       towerId: tower.id,
       currentStageIndex: 0,
+      activeModifierId: this.rollModifier(tower, tower.stages[0]),
       winsInRun: 0,
       attemptsUsed: 1,
       completed: false,
       claimedGearIds: [],
       bonusXpAwarded: 0,
+      rotationXpMultiplier: Math.max(1, rotationXpMultiplier),
     };
 
+    const stage = this.getCurrentStage();
+    if (!stage) throw new Error(`Torre "${tower.id}" não possui primeiro andar válido.`);
     return {
       run: { ...this.activeRun },
-      stage: tower.stages[0],
-      modifier: TOWER_MODIFIERS[tower.stages[0].modifierId] ?? TOWER_MODIFIERS.none,
+      stage,
+      modifier: this.getCurrentModifier(),
     };
   }
 
@@ -111,6 +121,8 @@ export class TowerManager {
 
     if (!isLastStage) {
       this.activeRun.currentStageIndex++;
+      const next = tower.stages[this.activeRun.currentStageIndex];
+      if (next) this.activeRun.activeModifierId = this.rollModifier(tower, next);
       return {
         nextStage: tower.stages[this.activeRun.currentStageIndex] ?? null,
         rewardSummary: null,
@@ -133,7 +145,8 @@ export class TowerManager {
 
     // XP bônus da torre + compensação por peças já possuídas
     const duplicateBonusXp = alreadyUnlockedGearIds.length * 45;
-    const bonusXpEarned = tower.bonusXpOnClear + duplicateBonusXp;
+    const bonusXpEarned =
+      Math.round(tower.bonusXpOnClear * this.activeRun.rotationXpMultiplier) + duplicateBonusXp;
     progression.xp += bonusXpEarned;
     saveProgression(progression);
 
@@ -166,10 +179,18 @@ export interface BuiltStageMatchConfig {
   heavyDamageMult: number;
   guardDamageMult: number;
   opponentStartsAwakened: boolean;
+  modifierId: TowerStage['modifierId'];
+  modifierIcon: string;
+  modifierLabel: string;
+  modifierDescription: string;
+  arenaRadius?: number;
+  blackFlashFinisher: boolean;
+  roundAnomalyPool?: TowerStage['modifierId'][];
 }
 
 export function buildStageMatchConfig(opts: {
   p1Fighter: FighterId;
+  tower: TowerDefinition;
   stage: TowerStage;
   modifier: TowerModifier;
 }): BuiltStageMatchConfig {
@@ -182,6 +203,13 @@ export function buildStageMatchConfig(opts: {
     stormGainMult: opts.modifier.stormGainMult ?? 1.0,
     heavyDamageMult: opts.modifier.heavyDamageMult ?? 1.0,
     guardDamageMult: opts.modifier.guardDamageMult ?? 1.0,
-    opponentStartsAwakened: Boolean(opts.modifier.opponentStartsAwakened),
+    opponentStartsAwakened: Boolean(opts.stage.isFinalBoss || opts.modifier.opponentStartsAwakened),
+    modifierId: opts.modifier.id,
+    modifierIcon: opts.modifier.icon,
+    modifierLabel: opts.modifier.label,
+    modifierDescription: opts.modifier.description,
+    arenaRadius: opts.tower.arenaRadius,
+    blackFlashFinisher: Boolean(opts.tower.blackFlashFinisher),
+    roundAnomalyPool: opts.tower.roundAnomalyPool,
   };
 }

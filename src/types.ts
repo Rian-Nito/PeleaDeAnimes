@@ -1,9 +1,21 @@
 export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori';
 
+export type TowerModifierId =
+  | 'none'
+  | 'storm_surge'
+  | 'heavy_impact'
+  | 'guard_pressure'
+  | 'awakened_boss'
+  | 'magnetism'
+  | 'mirror_controls'
+  | 'elastic_gravity'
+  | 'storm_shuffle';
+
 export type ComboRoute = 'neutral' | 'up' | 'down';
 
 export interface ComboCancelWindow {
   afterStartup: number;
+  afterEvent?: string;
   duration: number;
   toSkill?: boolean;
   toDash?: boolean;
@@ -11,7 +23,68 @@ export interface ComboCancelWindow {
   requiresHit: boolean;
 }
 
+export interface ComboHitEvent {
+  id: string;
+  /** Fraction of the interval between startup and the end of the step. */
+  at: number;
+  /** Active window in seconds. Without a duration, sample once on entry. */
+  activeFor?: number;
+  weight: number;
+  hitbox?: HitboxDefinition;
+  knockbackScale?: number;
+  swingScale?: number;
+  impactSparks?: number;
+  impactEffect?: 'divergent' | 'blackFlash';
+  requiresPriorHit?: boolean;
+}
+
+export type ComboPose = {
+  lift: number;
+  pitch: number;
+  twist: number;
+  lean: number;
+  leftArm: number;
+  rightArm: number;
+  leftElbow: number;
+  rightElbow: number;
+  leftLeg: number;
+  rightLeg: number;
+  leftKnee: number;
+  rightKnee: number;
+  leftShoulderRoll?: number;
+  rightShoulderRoll?: number;
+  leftHipRoll?: number;
+  rightHipRoll?: number;
+};
+
+export interface ComboPoseKey {
+  /** -1 is the start of anticipation, 0 the first active instant, 1 the end of recovery. */
+  at: number;
+  pose: ComboPose;
+}
+
+export type GrabPhase = 'attempt' | 'throw' | 'recover';
+
+export interface GrabDefinition {
+  reach: number;
+  radius: number;
+  stepSpeed: number;
+  windupTurnRate: number;
+  attemptRange: number;
+  inputBuffer: number;
+  windup: readonly ComboPoseKey[];
+  attacker: readonly ComboPoseKey[];
+  defender: readonly ComboPoseKey[];
+  recovery: readonly ComboPoseKey[];
+  motion: readonly { at: number; forward: number; side: number; gap: number; turn: number }[];
+}
+
 export interface ComboStepData {
+  bufferTime?: number;
+  hits?: readonly ComboHitEvent[];
+  poseKeys?: readonly ComboPoseKey[];
+  motion?: readonly { at: number; forward: number; side: number; ease?: 'smooth' }[];
+  groundHop?: { height: number; peakAt: number };
   startupMultiplier: number;
   totalMultiplier: number;
   hitstunMultiplier: number;
@@ -39,6 +112,9 @@ export interface ActiveTowerStageRules {
   totalStages: number;
   stageTitle: string;
   modifierLabel: string;
+  modifierId?: TowerModifierId;
+  modifierIcon?: string;
+  modifierDescription?: string;
   isFinalBoss?: boolean;
   opponentHpMult?: number;
   opponentDamageMult?: number;
@@ -46,6 +122,14 @@ export interface ActiveTowerStageRules {
   heavyDamageMult?: number;
   guardDamageMult?: number;
   opponentStartsAwakened?: boolean;
+  magnetism?: boolean;
+  arenaRadius?: number;
+  blackFlashFinisher?: boolean;
+  roundAnomalyPool?: TowerModifierId[];
+  roundAnomalyId?: TowerModifierId;
+  roundAnomalyLabel?: string;
+  roundAnomalyIcon?: string;
+  roundAnomalyDescription?: string;
 }
 
 export interface MatchConfig {
@@ -81,14 +165,23 @@ export interface GearItem {
 }
 
 export type FighterLoadout = Record<GearSlot, string | null>;
+export const SKILL_SLOT_CATEGORY = ['offense', 'utility', 'engage', 'signature'] as const;
+export type SkillCategory = (typeof SKILL_SLOT_CATEGORY)[number];
+export type SkillTag = 'damage' | 'multi-hit' | 'combo-starter' | 'combo-extender' | 'finisher' | 'counter' |
+  'defense' | 'mobility' | 'grab' | 'projectile' | 'area-control' | 'guard-break';
+
 export interface SkillDef {
   id: string;
+  category: SkillCategory;
+  tags: readonly SkillTag[];
   name: string;
   cooldown: number;
   damage: number;
   range: number;
   hitbox: HitboxDefinition;
   projectileRadius?: number;
+  skillCommitment?: 'grounded';
+  projectileGuardDuration?: number;
   description: string;
   color: number;
   startup: number;
@@ -97,7 +190,7 @@ export interface SkillDef {
 
 export type HitboxDefinition =
   | { shape: 'sphere'; radius: number; offsetY?: number }
-  | { shape: 'capsule'; radius: number; range: number; offsetY?: number };
+  | { shape: 'capsule'; radius: number; range: number; offsetY?: number; lateralScale?: number };
 
 export interface FrameData {
   lightStartup: number;
@@ -111,6 +204,7 @@ export interface FrameData {
   hasBrawlerArmor?: boolean;
 }
 export interface UltimateDef {
+  description: string;
   name: string;
   shortName: string;
   quote: string;
@@ -118,6 +212,64 @@ export interface UltimateDef {
   duration: number;
   colorHex: number;
   hitbox: HitboxDefinition;
+}
+export type UltimateOpeningStyle = 'domain_pulse' | 'sky_rend' | 'drill_dash' | 'kokusen_combo';
+export type UltimateCinematicStyle =
+  | 'gojo_domain'
+  | 'whitebeard_tsunami'
+  | 'simon_giga_drill'
+  | 'sukuna_shrine';
+export interface UltimateSequenceConfig {
+  openingStyle: UltimateOpeningStyle;
+  cinematicStyle: UltimateCinematicStyle;
+  baseStartup: number;
+  awakenedStartup: number;
+  baseOpeningHitbox: HitboxDefinition;
+  awakenedOpeningHitbox: HitboxDefinition;
+  baseOpeningDamage: number;
+  baseFollowup?: {
+    duration: number;
+    hits: readonly ComboHitEvent[];
+    poses: readonly ComboPoseKey[];
+    hitstun: number;
+    knockback: number;
+  };
+  awakenedOpeningDamage: number;
+  guardDamage: number;
+  baseHitstun: number;
+  awakenedOpeningHitstun: number;
+  cinematicHitstun: number;
+  baseRecovery: number;
+  baseWhiffRecovery: number;
+  awakenedWhiffRecovery: number;
+  cinematicDuration: number;
+  baseOpeningKnockback: number;
+  awakenedOpeningKnockback: number;
+  openingVerticalKnockback: number;
+  cinematicKnockback: number;
+  cinematicVerticalKnockback: number;
+}
+export type AssistActionKind = 'containment' | 'quake' | 'launcher' | 'double_strike';
+export interface AssistConfig {
+  action: AssistActionKind;
+  startup: number;
+  active: number;
+  recovery: number;
+  damage: number;
+  guardDamage: number;
+  hitstun: number;
+  range: number;
+  hitboxRadius: number;
+  knockback: number;
+  knockbackY: number;
+  launchVelocityY?: number;
+  airSuspend?: number;
+  launchForwardKnockback?: number;
+  launchCeilingY?: number;
+  launchCeilingDuration?: number;
+  heavy?: boolean;
+  secondHitDelay?: number;
+  secondHitDamageMult?: number;
 }
 export interface FighterConfig {
   id: FighterId;
@@ -135,7 +287,12 @@ export interface FighterConfig {
   attackDamage: number;
   frameData: FrameData;
   attackRoutes: Record<ComboRoute, ComboRouteData>;
+  aerialCombo?: readonly [ComboStepData, ComboStepData];
+  grab?: GrabDefinition;
+  m1ComboMode?: 'finisherInput';
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];
+  assistConfig: AssistConfig;
+  ultimateSequence: UltimateSequenceConfig;
   awakenedSkills?: [SkillDef, SkillDef, SkillDef, SkillDef];
   awakening: {
     name: string;
@@ -155,6 +312,7 @@ export type ActionState =
   | 'move'
   | 'jump'
   | 'dash'
+  | 'roll'
   | 'attack'
   | 'skill'
   | 'ultimate'
@@ -162,7 +320,9 @@ export type ActionState =
   | 'block'
   | 'hitstun'
   | 'knockdown'
-  | 'getup';
+  | 'getup'
+  | 'grab'
+  | 'captured';
 
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 

@@ -1,0 +1,89 @@
+﻿import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
+import { formatBindLabel, type GameAction, type KeybindMap } from '../keybinds';
+import type { FighterId, SkillCategory } from '../types';
+
+const CATEGORY_LABELS: Record<SkillCategory, string> = {
+  offense: 'Ofensiva',
+  utility: 'Utilidade',
+  engage: 'Engajamento',
+  signature: 'Assinatura',
+};
+
+const SKILL_ACTIONS = ['skill1', 'skill2', 'skill3', 'skill4'] as const;
+const NUMBER = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
+
+export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => KeybindMap) {
+  const dialog = document.querySelector<HTMLDialogElement>('#move-guide');
+  const picker = document.querySelector<HTMLSelectElement>('#move-guide-fighter');
+  const form = document.querySelector<HTMLSelectElement>('#move-guide-form');
+  const list = document.querySelector<HTMLElement>('#move-guide-list');
+  const toggle = document.querySelector<HTMLButtonElement>('#btn-move-guide');
+  if (!dialog || !picker || !form || !list || !toggle) return;
+
+  for (const fighter of FIGHTER_LIST) picker.add(new Option(fighter.name, fighter.id));
+
+  function render(id: FighterId, awakened: boolean, keybinds: KeybindMap) {
+    const fighter = FIGHTER_CONFIGS[id];
+    const cards = document.createDocumentFragment();
+    const bind = (action: GameAction) => formatBindLabel(keybinds[action]);
+    const seconds = (value: number) => NUMBER.format(value) + ' s';
+    const add = (input: string, category: string, title: string, description: string, stats?: string) => {
+      const card = document.createElement('article');
+      card.className = 'move-guide-card';
+      const meta = document.createElement('div');
+      meta.className = 'move-guide-card-meta';
+      const key = document.createElement('kbd');
+      key.textContent = input;
+      const role = document.createElement('span');
+      role.textContent = category;
+      meta.append(key, role);
+      const heading = document.createElement('h3');
+      heading.textContent = title;
+      const body = document.createElement('p');
+      body.textContent = description;
+      card.append(meta, heading, body);
+      if (stats) {
+        const detail = document.createElement('small');
+        detail.textContent = stats;
+        card.append(detail);
+      }
+      cards.append(card);
+    };
+
+    const back = bind('moveDown');
+    const forward = bind('moveUp');
+    const combo = fighter.m1ComboMode === 'finisherInput'
+      ? 'No chão, pressione quatro vezes. Escolha neutro, ' + forward + ' para lançar ou ' + back + ' para derrubar no quarto ataque.'
+      : 'Pressione em sequência. No primeiro comando, escolha neutro, ' + forward + ' para lançar ou ' + back + ' para derrubar.';
+    add(bind('attack'), 'Ataque básico', 'Combo M1', fighter.aerialCombo
+      ? combo + ' Se iniciar com os dois lutadores no ar, use dois ataques para derrubar.'
+      : combo);
+    if (fighter.grab) {
+      add(bind('grab'), 'Agarrão', 'Passo e arremesso',
+        'Avance para capturar um alvo no chão, inclusive em guarda. Nos momentos finais de um M1 confirmado, o comando pode ficar no buffer. Pulos, recuos e golpes durante a preparação podem frustrar a tentativa.');
+    }
+    const skills = awakened ? fighter.awakenedSkills ?? fighter.skills : fighter.skills;
+    skills.forEach((skill, index) => {
+      const damage = skill.damage > 0 ? skill.damage + ' de dano nominal base • ' : '';
+      add(bind(SKILL_ACTIONS[index]), CATEGORY_LABELS[skill.category], skill.name, skill.description,
+        damage + seconds(skill.cooldown) + ' de recarga base');
+    });
+    add(bind('awaken'), 'Transformação', fighter.awakening.name,
+      'Encha a barra Storm para trocar temporariamente as quatro habilidades e acessar a Ultimate desperta.',
+      seconds(fighter.awakening.duration) + ' de duração');
+    const ultimate = awakened ? fighter.awakenedUltimate ?? fighter.ultimate : fighter.ultimate;
+    add(bind('ultimate'), 'Ultimate', ultimate.name, ultimate.description,
+      awakened ? 'Encerra o Awakening • A abertura pode ser defendida' : '50 Storm • A abertura pode ser defendida');
+    list?.replaceChildren(cards);
+  }
+
+  const refresh = () => render(picker.value as FighterId, form.value === 'awakened', getKeybinds());
+  picker.addEventListener('change', refresh);
+  form.addEventListener('change', refresh);
+  toggle.addEventListener('click', () => {
+    picker.value = getFighter();
+    form.value = 'base';
+    refresh();
+    dialog.showModal();
+  });
+}

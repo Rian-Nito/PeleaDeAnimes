@@ -16,6 +16,7 @@ export function getToonGradient(): THREE.DataTexture {
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.needsUpdate = true;
+  tex.userData.__sharedAsset = true;
   cachedToonGradient = tex;
   return tex;
 }

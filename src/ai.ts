@@ -64,6 +64,8 @@ export class FighterAI {
   private neutralPauseTimer = 0;
   private strafeDir = 1;
   private wantBlockTimer = 0;
+  private observedGuardTime = 0;
+  private grabDecisionCooldown = 0;
   private currentRushRoute: ComboRoute = 'neutral';
   private observedComboStep = -1;
   private attemptedFollowupStep = -1;
@@ -93,6 +95,8 @@ export class FighterAI {
     if (self.hp <= 0 || target.hp <= 0) return;
 
     const profile = AI_DIFFICULTY_PROFILES[this.difficulty];
+    this.observedGuardTime = target.isBlocking ? this.observedGuardTime + dt : 0;
+    this.grabDecisionCooldown = Math.max(0, this.grabDecisionCooldown - dt);
     if (this.skillBreathTimer > 0) this.skillBreathTimer -= dt;
     if (this.neutralPauseTimer > 0) this.neutralPauseTimer -= dt;
 
@@ -112,9 +116,26 @@ export class FighterAI {
     // Sparking Zero readable pacing per difficulty
     if (self.state === 'hitstun' || self.state === 'knockdown' || self.state === 'getup') {
       this.wantBlockTimer = 0;
+      if (self.state === 'knockdown' && self.onGround && self.stateTimer < 0.3 && dist < 4.2 &&
+        this.difficulty !== 'easy') {
+        const back = dir.clone().negate();
+        if (Math.hypot(self.position.x, self.position.z) > self.arenaRadius - 6 &&
+          self.position.dot(back) > 0) {
+          back.set(-dir.z, 0, dir.x);
+          if (self.position.dot(back) > 0) back.negate();
+        }
+        self.dash(back, target, vfx, cb);
+        return;
+      }
       this.traceDecision('recovery', 'aguardar', 'lutador sem controle durante hitstun/knockdown', self, target, dist);
       return;
     }
+
+    const ultimateSequence = self.config.ultimateSequence;
+    const opening = self.awakened ? ultimateSequence.awakenedOpeningHitbox : ultimateSequence.baseOpeningHitbox;
+    const comboUltimateRange = ultimateSequence.baseFollowup
+      ? opening.radius + (opening.shape === 'capsule' ? opening.range : 0)
+      : undefined;
 
     // Single hit-confirm check per connected finisher swing (prevents 60fps per-frame spam!)
     if (
@@ -122,7 +143,7 @@ export class FighterAI {
       self.attackConnected &&
       !this.confirmCheckedForSwing &&
       self.canComboCancel('skill') &&
-      dist <= 14.5 &&
+      dist <= (comboUltimateRange ?? 14.5) &&
       this.skillBreathTimer <= 0
     ) {
       this.confirmCheckedForSwing = true;
@@ -144,6 +165,11 @@ export class FighterAI {
     }
 
     // Let the Fighter's own hit-confirm and cancel-window contracts drive every M1 continuation.
+    if (self.state === 'dash' && self.canComboCancel('m1')) {
+      this.currentRushRoute = this.chooseRushRoute(target);
+      self.attackM1(target, vfx, cb, this.currentRushRoute);
+      return;
+    }
     if (this.updateComboSequence(dt, self, target, vfx, cb, dist, profile)) {
       return;
     }
@@ -165,6 +191,12 @@ export class FighterAI {
     if (this.decisionTimer <= 0) {
       this.decisionTimer = profile.reaction + Math.random() * 0.22;
       if (Math.random() < 0.35) this.strafeDir *= -1;
+      if (self.config.grab && this.observedGuardTime >= 0.25 && dist <= self.config.grab.attemptRange &&
+        target.onGround && target.invulnTimer <= 0 && this.grabDecisionCooldown <= 0) {
+        const attemptChance = this.difficulty === 'hard' ? 0.5 : this.difficulty === 'normal' ? 0.3 : 0.12;
+        this.grabDecisionCooldown = 1.4;
+        if (Math.random() < attemptChance && self.startGrab(target)) return;
+      }
 
       // Respect wakeup invulnerability — circle cleanly instead of swinging into air!
       if (target.invulnTimer > 0.2) {
@@ -185,7 +217,7 @@ export class FighterAI {
       }
 
       // 1) Base Ultimate (50% Storm): always for K.O. confirm, otherwise only on Burst gameplan or critical HP
-      if (!self.awakened && self.stormGauge >= 50 && dist <= 14.5 && this.skillBreathTimer <= 0) {
+      if (!self.awakened && self.stormGauge >= 50 && dist <= (comboUltimateRange ?? 14.5) && this.skillBreathTimer <= 0) {
         const isKillConfirm = target.hp <= 250;
         if (isKillConfirm && Math.random() < 0.75) {
           self.activateUltimate(target, vfx, cb);
@@ -219,7 +251,7 @@ export class FighterAI {
       }
 
       // 3) Awakening True Ultimate Cash-out (near end of timer OR to finish off target)
-      if (self.awakened && dist < 18 && this.skillBreathTimer <= 0) {
+      if (self.awakened && dist < (comboUltimateRange ?? 18) && this.skillBreathTimer <= 0) {
         const shouldCashOut =
           (self.awakeningTimer < 4.5 && Math.random() < 0.45) ||
           (target.hp <= 380 && Math.random() < 0.65);
@@ -311,7 +343,7 @@ export class FighterAI {
       this.followupTimer = 0;
     }
 
-    if (self.comboStep >= 4) {
+    if (self.comboStep >= self.comboLength) {
       this.traceDecision('finalization', 'aguardar finisher', 'fim da sequência M1', self, target, dist);
       return true;
     }
@@ -322,12 +354,19 @@ export class FighterAI {
       return true;
     }
 
-    if (!self.attackHitDone || !self.attackConnected) {
+    if (!self.attackConnected) {
       this.traceDecision('recovery', 'aguardar confirmação', 'hit ainda não confirmado; whiff não continua', self, target, dist);
       return true;
     }
 
     if (this.attemptedFollowupStep === self.comboStep) return true;
+
+    if (this.pendingFollowupStep !== self.comboStep) {
+      this.pendingFollowupStep = self.comboStep;
+      this.followupTimer = profile.comboDelay;
+    }
+    this.followupTimer = Math.max(0, this.followupTimer - dt);
+    if (this.followupTimer > 0 || !self.canComboCancel('m1')) return true;
 
     const targetVulnerable = target.state === 'hitstun' || target.state === 'knockdown';
     const inFollowupRange =
@@ -350,24 +389,11 @@ export class FighterAI {
       return true;
     }
 
-    if (this.pendingFollowupStep !== self.comboStep) {
-      this.pendingFollowupStep = self.comboStep;
-      this.followupTimer = profile.comboDelay;
-    }
-    this.followupTimer = Math.max(0, this.followupTimer - dt);
-    if (this.followupTimer > 0) return true;
-
     const currentStep = self.comboStep;
-    if (!self.canComboCancel('m1')) {
-      this.attemptedFollowupStep = currentStep;
-      this.traceDecision('recovery', 'encerrar sequência', 'cancel window para M1 expirou', self, target, dist);
-      return true;
-    }
-
     self.attackM1(target, vfx, cb, this.currentRushRoute);
     this.attemptedFollowupStep = currentStep;
     this.pendingFollowupStep = -1;
-    if (self.comboStep === 4) {
+    if (self.comboStep === self.comboLength) {
       this.neutralPauseTimer = this.difficulty === 'hard' ? 0.45 : 0.75;
     }
     this.traceDecision('combo', 'M1 seguinte', `hit-confirm step ${currentStep} → ${self.comboStep}`, self, target, dist);
@@ -386,7 +412,7 @@ export class FighterAI {
 
   private getCombatState(self: Fighter, target: Fighter, dist: number): AICombatState {
     if (self.state === 'attack') {
-      if (self.comboStep >= 4) return 'finalization';
+      if (self.comboStep >= self.comboLength) return 'finalization';
       if (self.attackConnected && self.currentAttackStep?.cancelWindow?.toM1) return 'confirmation';
       return 'recovery';
     }
@@ -418,7 +444,7 @@ export class FighterAI {
       action,
       reason,
       attackId: `${self.config.id}:${self.comboRoute}:${self.comboStep}`,
-      nextAttack: self.comboStep > 0 && self.comboStep < 4 ? self.comboStep + 1 : null,
+      nextAttack: self.comboStep > 0 && self.comboStep < self.comboLength ? self.comboStep + 1 : null,
       targetState: target.state,
       distance: Number(dist.toFixed(2)),
       cancelWindow: self.currentAttackStep?.cancelWindow ?? null,

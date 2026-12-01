@@ -7,6 +7,7 @@ import { sound } from './audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
 import { characterRegistry } from './fighters/registry';
 import { getPortraitUrl } from './ui/portraits';
+import { bindMoveGuide } from './ui/moveGuide';
 import {
   ACTION_LABELS,
   formatBindLabel,
@@ -18,8 +19,10 @@ import {
 } from './keybinds';
 import {
   buildStageMatchConfig,
+  getTowerRotationState,
   TIME_TOWERS,
   TOWER_MODIFIERS,
+  TOWER_ROTATION_XP_MULTIPLIER,
   TowerManager,
 } from './towers';
 import {
@@ -49,6 +52,14 @@ if (previewVfx) {
   runModelPreview(canvas, previewModel, pose, awakened);
 } else {
   initFullGame();
+}
+
+function formatRotationCountdown(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
 }
 
 function initFullGame() {
@@ -91,6 +102,7 @@ function initFullGame() {
   const towerManager = new TowerManager();
   let towerModeActive = false;
   let towerPendingAction: 'next' | 'retry' | 'done' | null = null;
+  let lastTowerRotationWindow = getTowerRotationState().windowIndex;
   const sessionScore: SessionScoreboard = {
     p1Wins: 0,
     p2Wins: 0,
@@ -193,6 +205,8 @@ function initFullGame() {
       }
     }
   }
+
+  bindMoveGuide(() => inspectedFighter, () => keybinds);
 
   function renderKitInspector() {
     const box = document.getElementById('kit-inspector');
@@ -356,6 +370,7 @@ function initFullGame() {
       'bind-awaken': 'awaken',
       'bind-ultimate': 'ultimate',
       'bind-lockon': 'lockon',
+      'bind-grab': 'grab',
     };
     for (const [id, action] of Object.entries(labels)) {
       const el = document.getElementById(id);
@@ -1105,7 +1120,8 @@ function initFullGame() {
       for (const f of FIGHTER_LIST) {
         const isSelected = f.id === currentId;
         const isOtherPicked = side === 'p1' ? selectedP2 === f.id : selectedP1 === f.id;
-        const portraitUrl = getPortraitUrl(f.id);
+        const tileSkin = isSelected ? (side === 'p1' ? selectedP1Skin : selectedP2Skin) : 'default';
+        const portraitUrl = getPortraitUrl(f.id, tileSkin);
 
         const tile = document.createElement('button');
         tile.type = 'button';
@@ -1417,6 +1433,7 @@ function initFullGame() {
     const modifier = TOWER_MODIFIERS[stage.modifierId] ?? TOWER_MODIFIERS.none;
     const stageCfg = buildStageMatchConfig({
       p1Fighter: selectedP1,
+      tower,
       stage,
       modifier,
     });
@@ -1440,14 +1457,21 @@ function initFullGame() {
         stageNumber: stage.stageNumber,
         totalStages: tower.stages.length,
         stageTitle: stage.title,
-        modifierLabel: modifier.label,
+        modifierLabel: stageCfg.modifierLabel,
+        modifierId: stageCfg.modifierId,
+        modifierIcon: stageCfg.modifierIcon,
+        modifierDescription: stageCfg.modifierDescription,
+        roundAnomalyPool: stageCfg.roundAnomalyPool,
         isFinalBoss: stage.isFinalBoss,
         opponentHpMult: stageCfg.hpMultP2,
         opponentDamageMult: stageCfg.damageMultP2,
         stormGainMult: stageCfg.stormGainMult,
         heavyDamageMult: stageCfg.heavyDamageMult,
         guardDamageMult: stageCfg.guardDamageMult,
+        arenaRadius: stageCfg.arenaRadius,
+        blackFlashFinisher: stageCfg.blackFlashFinisher,
         opponentStartsAwakened: stageCfg.opponentStartsAwakened,
+        magnetism: modifier.magnetism,
       },
     });
   }
@@ -1455,31 +1479,93 @@ function initFullGame() {
   function renderTowersPanel() {
     const list = document.getElementById('towers-list');
     if (!list) return;
+    const rotation = getTowerRotationState();
+    lastTowerRotationWindow = rotation.windowIndex;
+    const countdown = document.getElementById('tower-rotation-countdown');
+    if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
     list.innerHTML = '';
+    const activeRun = towerManager.getActiveRun();
     for (const tower of TIME_TOWERS) {
+      const inRotation = rotation.activeTowerIds.includes(tower.id);
+      const isRunInProgress = activeRun?.towerId === tower.id && !activeRun.completed;
+      const anotherRunInProgress = Boolean(activeRun && !activeRun.completed && !isRunInProgress);
+      const available = Boolean(
+        isRunInProgress || (!anotherRunInProgress && (tower.permanent || inRotation))
+      );
       const unlocked = tower.rewardGearIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
       const boss = tower.stages[tower.stages.length - 1];
+      const pool = (tower.modifierPool ?? [...new Set(tower.stages.map((stage) => stage.modifierId))])
+        .map((id) => TOWER_MODIFIERS[id])
+        .filter((modifier) => modifier !== undefined);
+      const modifierBadges = pool
+        .slice(0, 3)
+        .map((modifier) => `<span class="tower-condition-badge" title="${escapeHtml(modifier.description)}">${modifier.icon}</span>`)
+        .join('');
+      const modifierDetails = pool
+        .map((modifier) => `<div><strong>${modifier.icon} ${escapeHtml(modifier.label)}:</strong> ${escapeHtml(modifier.description)}</div>`)
+        .join('');
       const card = document.createElement('div');
-      card.className = 'tower-card';
+      card.className = `tower-card${inRotation ? ' in-rotation' : ''}${tower.permanent ? ' permanent' : ''}${isRunInProgress ? ' run-in-progress' : ''}`;
       card.style.setProperty('--tower-color', tower.themeColor);
       card.innerHTML = `
-        <div>
-          <div class="tower-card-title">${tower.name}</div>
-          <div class="tower-card-sub">${tower.subtitle}</div>
+        <div class="tower-card-heading">
+          <div>
+            <div class="tower-card-title">${escapeHtml(tower.name)}</div>
+            <div class="tower-card-sub">${escapeHtml(tower.subtitle)}</div>
+            <div class="tower-rotation-badge">${isRunInProgress ? 'RUN EM ANDAMENTO' : tower.permanent ? 'SEMPRE DISPONÍVEL' : inRotation ? 'EM ROTAÇÃO • +25% XP' : 'FORA DA ROTAÇÃO'}</div>
+          </div>
+          <div class="tower-condition-icons">${modifierBadges}<button class="tower-info-trigger" type="button" aria-expanded="false" aria-label="Detalhes das condições de ${escapeHtml(tower.name)}">?</button></div>
         </div>
+        <div class="tower-condition-details hidden">${modifierDetails}</div>
         <div class="tower-card-meta">
-          <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase()}</strong></span>
+          <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase() ?? '—'}</strong></span>
           <span>🎁 Recompensa: ${unlocked}/${tower.rewardGearIds.length} peças • +${tower.bonusXpOnClear} XP</span>
         </div>
-        <button class="tower-start-btn" type="button">INICIAR ESCALADA</button>
+        <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'CONTINUAR ESCALADA' : 'INICIAR ESCALADA'}</button>
       `;
+      card.querySelector<HTMLButtonElement>('.tower-info-trigger')?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const button = event.currentTarget as HTMLButtonElement;
+        const details = card.querySelector('.tower-condition-details');
+        const expanded = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', String(expanded));
+        details?.classList.toggle('hidden', !expanded);
+      });
       card.querySelector('.tower-start-btn')?.addEventListener('click', () => {
-        towerManager.startRun(tower.id);
+        if (isRunInProgress) {
+          launchCurrentTowerStage();
+          return;
+        }
+        const currentRotation = getTowerRotationState();
+        const rotationActive = currentRotation.activeTowerIds.includes(tower.id);
+        const runStillInProgress = towerManager.getActiveRun();
+        if (
+          runStillInProgress &&
+          !runStillInProgress.completed &&
+          runStillInProgress.towerId !== tower.id
+        ) {
+          return;
+        }
+        if (!tower.permanent && !rotationActive) return;
+        towerManager.startRun(
+          tower.id,
+          rotationActive ? TOWER_ROTATION_XP_MULTIPLIER : 1
+        );
         launchCurrentTowerStage();
       });
       list.appendChild(card);
     }
   }
+
+  window.setInterval(() => {
+    const rotation = getTowerRotationState();
+    const countdown = document.getElementById('tower-rotation-countdown');
+    if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
+    if (rotation.windowIndex !== lastTowerRotationWindow && activeMenuPanel === 'towers') {
+      renderTowersPanel();
+    }
+    lastTowerRotationWindow = rotation.windowIndex;
+  }, 1000);
 
   document.getElementById('btn-towers-toggle')?.addEventListener('click', () => {
     sound.select();

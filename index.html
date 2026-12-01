@@ -56,6 +56,7 @@
             <div class="menu-quick-actions">
               <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
               <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
+              <button id="btn-move-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">GUIA DE GOLPES</button>
               <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
             </div>
           </div>
@@ -167,6 +168,7 @@
             <div>
               <span class="armory-kicker">DESAFIO PROGRESSIVO • RECOMPENSAS EXCLUSIVAS</span>
               <h2>🏯 TORRES DO TEMPO</h2>
+              <span id="tower-rotation-countdown" class="tower-rotation-countdown">PRÓXIMA ROTAÇÃO: --:--:--</span>
             </div>
             <button id="btn-towers-close" class="armory-close-btn" type="button">✕ VOLTAR</button>
           </div>
@@ -216,6 +218,7 @@
             <span><kbd id="bind-dash"></kbd> Dash &amp; Cancel</span>
             <span><kbd id="bind-attack"></kbd> Ataque (Neutro / <kbd id="bind-move-up-route"></kbd>↑ / <kbd id="bind-move-down-route"></kbd>↓)</span>
             <span><kbd id="bind-block"></kbd> Guarda &amp; Parry</span>
+            <span><kbd id="bind-grab"></kbd> Agarrão (Itadori)</span>
             <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Skills</span>
             <span><kbd id="bind-assist"></kbd> Assistência</span>
             <span><kbd id="bind-awaken"></kbd> Awakening</span>
@@ -226,6 +229,21 @@
 
       </div>
     </div>
+
+    <dialog id="move-guide" class="move-guide" aria-labelledby="move-guide-title">
+      <header class="move-guide-header">
+        <h2 id="move-guide-title">Guia de golpes</h2>
+        <form method="dialog"><button type="submit" aria-label="Fechar guia">Fechar</button></form>
+      </header>
+      <div class="move-guide-filters">
+        <label>Lutador <select id="move-guide-fighter"></select></label>
+        <label>Forma <select id="move-guide-form">
+          <option value="base">Base</option>
+          <option value="awakened">Desperta</option>
+        </select></label>
+      </div>
+      <div class="move-guide-list" id="move-guide-list"></div>
+    </dialog>
 
     <section id="keybinds-panel" class="keybinds-panel hidden" role="dialog" aria-modal="true" aria-labelledby="keybinds-title">
       <div class="keybinds-dialog">
@@ -285,6 +303,12 @@
         <!-- Center Timer & Lock-on indicator -->
         <div class="center-hud">
           <div class="timer-box" id="match-timer">180</div>
+          <div class="tower-condition-hud hidden" id="tower-condition-hud">
+            <span class="tower-condition-label" id="tower-condition-label"></span>
+            <button class="tower-condition-info" id="tower-condition-info" type="button"
+              aria-label="Detalhes da condição do andar" aria-expanded="false">?</button>
+            <div class="tower-condition-details hidden" id="tower-condition-details" role="status"></div>
+          </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
           <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>

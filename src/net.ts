@@ -1,5 +1,6 @@
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin } from './types';
+import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase } from './types';
+import type { VoidOrbSnapshot } from './towers/arenaHazards';
 
 export type NetRole = 'none' | 'host' | 'guest';
 
@@ -12,18 +13,30 @@ export interface FighterSnapshot {
   vz: number;
   yaw: number;
   hp: number;
+  maxHp?: number;
+  externalCombatModifiers?: {
+    meleeDamage: number;
+    meleeRange: number;
+    movement: number;
+    hurtboxScale: number;
+    hpBonus: number;
+  };
   guard: number;
   stormGauge: number;
   state: ActionState;
+  rollElapsed?: number;
+  grab?: { id: number; style: FighterId; phase: GrabPhase; elapsed: number; recovery: number };
   awakened: boolean;
   awakeningTimer: number;
   isBlocking: boolean;
   parryWindow?: boolean;
   comboStep: number;
+  comboAerial?: boolean;
   comboRoute: ComboRoute;
   attackElapsed: number;
   attackStartup: number;
   attackDuration: number;
+  actionRecovery?: number;
   activeSkillId: string;
   skillElapsed: number;
   skillStartup: number;
@@ -34,14 +47,16 @@ export interface FighterSnapshot {
 
 export type GuestAction =
   | { kind: 'jump' }
-  | { kind: 'dash'; dirX: number; dirZ: number; lateral: number }
+  | { kind: 'dash'; dirX: number; dirZ: number; lateral: number; forward?: boolean }
   | { kind: 'attack'; route: ComboRoute }
+  | { kind: 'grab' }
   | { kind: 'skill'; slot: number }
   | { kind: 'assist' }
   | { kind: 'awaken' }
   | { kind: 'ultimate' };
 
 export interface ProjectileSnapshot {
+  visual?: 'slash' | 'arrow';
   x: number;
   y: number;
   z: number;
@@ -68,9 +83,12 @@ export interface StateSyncPayload {
   p2AssistActive?: boolean;
   p1AssistCooldown?: number;
   p2AssistCooldown?: number;
+  p1AssistCooldownDuration?: number;
+  p2AssistCooldownDuration?: number;
   p2ComboCount?: number;
   p2ComboDamage?: number;
   projectiles?: ProjectileSnapshot[];
+  towerOrbs?: VoidOrbSnapshot[];
 }
 
 export type FxEventPayload = {
@@ -91,13 +109,16 @@ export type FxEventPayload = {
   | 'blackflash'
   | 'laser'
   | 'purple'
-  | 'wallsplat';
+  | 'wallsplat'
+  | 'cursed_cuts'
+  | 'shrine';
   x: number;
   y: number;
   z: number;
   color?: number;
   scale?: number;
   yaw?: number;
+  pattern?: number;
   tx?: number;
   ty?: number;
   tz?: number;
@@ -118,7 +139,7 @@ export type NetMessage =
       p1Loadout?: FighterLoadout;
       p2Loadout?: FighterLoadout;
     }
-  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; action?: GuestAction }
+  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
   | ({ type: 'reconnect_sync' } & StateSyncPayload)
   | { type: 'reconnect_ack' }
@@ -132,7 +153,7 @@ export type NetMessage =
   }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }
-  | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate' }
+  | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate'; duration?: number }
   | { type: 'event_toast'; text: string; color: string }
   | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1 }
   | {
