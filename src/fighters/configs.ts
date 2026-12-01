@@ -100,7 +100,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         range: 28,
         description: 'Disparo repulsivo rápido. Colidir com o Azul detona Vazio Roxo!',
         color: 0xf43f5e,
-        startup: 0.2,
+        startup: 0.25,
         recovery: 0.26,
       },
       {
@@ -111,7 +111,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         range: 24,
         description: 'Chão: costas com Azul. Ar: Vermelho à queima-roupa (Downslam)!',
         color: 0x818cf8,
-        startup: 0.1,
+        startup: 0.4,
         recovery: 0.24,
       },
       {
