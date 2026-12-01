@@ -1,15 +1,24 @@
 import * as THREE from 'three';
 import { FighterId, FighterLoadout, GearSlot } from '../types';
-import { createFaceDecalTexture, getToonGradient } from '../textures';
-import {
-  addNormalOutline,
-  createSculptedHandGeometry,
-  mergeParts,
-  SpringBone,
-} from '../techArt';
+import { SpringBone } from '../techArt';
 import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
 import { getGearById } from '../progression';
 import { GEAR_MESH_FACTORIES, MountedGearHandle } from './gearMeshes';
+import {
+  addNormalOutline,
+  buildAnimeHead,
+  buildArticulatedLimb,
+  createSculptedHandGeometry,
+  inferMeshSlot,
+  mergeParts,
+  tagPart,
+  toonMat,
+} from './shared';
+import { buildGojoRig } from './gojo';
+import { buildWhitebeardRig } from './whitebeard';
+
+// Re-exporta para manter compatibilidade com ./gearMeshes
+export { buildArticulatedLimb, toonMat } from './shared';
 
 export interface FighterRig {
   root: THREE.Group;
@@ -34,59 +43,6 @@ export interface FighterRig {
   mountedMeshIds?: Partial<Record<GearSlot, string | null>>;
   setAwakened: (active: boolean) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
-}
-
-export function toonMat(
-  color: number,
-  emissive = 0x000000,
-  emissiveIntensity = 0,
-  side: THREE.Side = THREE.FrontSide,
-  flatShading = false
-) {
-  if (flatShading) {
-    return new THREE.MeshPhongMaterial({
-      color,
-      emissive,
-      emissiveIntensity,
-      side,
-      flatShading: true,
-      shininess: 8,
-    });
-  }
-  return new THREE.MeshToonMaterial({
-    color,
-    emissive,
-    emissiveIntensity,
-    gradientMap: getToonGradient(),
-    side,
-  });
-}
-
-function tagPart<T extends THREE.Object3D>(
-  obj: T,
-  slot: GearSlot,
-  opts?: {
-    isSkin?: boolean;
-    isSecondary?: boolean;
-    isDefaultMesh?: boolean;
-    energyOnlyWhenEquipped?: boolean;
-  }
-): T {
-  obj.userData.gearSlot = slot;
-  if (opts?.isSkin) obj.userData.isSkin = true;
-  if (opts?.isSecondary) obj.userData.isSecondary = true;
-  if (opts?.isDefaultMesh) obj.userData.isDefaultMesh = true;
-  if (opts?.energyOnlyWhenEquipped) obj.userData.energyOnlyWhenEquipped = true;
-  return obj;
-}
-
-function inferMeshSlot(obj: THREE.Object3D): GearSlot | null {
-  let curr: THREE.Object3D | null = obj;
-  while (curr) {
-    if (curr.userData?.gearSlot) return curr.userData.gearSlot as GearSlot;
-    curr = curr.parent;
-  }
-  return null;
 }
 
 export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): void {
@@ -190,71 +146,6 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
   });
 }
 
-export function buildArticulatedLimb(
-  upperMat: THREE.Material,
-  lowerMat: THREE.Material,
-  endMat: THREE.Material,
-  rTop: number,
-  rMid: number,
-  rBot: number,
-  len: number,
-  isLeg: boolean,
-  isRight: boolean,
-  slot: GearSlot = 'body',
-  opts?: {
-    upperIsSkin?: boolean;
-    lowerIsSkin?: boolean;
-    endIsSkin?: boolean;
-    endIsSecondary?: boolean;
-  }
-): { upperGroup: THREE.Group; lowerGroup: THREE.Group } {
-  const upperGroup = new THREE.Group();
-  const half = len * 0.5;
-
-  const upperGeo = mergeParts([
-    { geo: new THREE.SphereGeometry(rTop * 1.06, 10, 8), pos: [0, 0, 0] },
-    { geo: new THREE.CylinderGeometry(rTop, rMid, half, 12), pos: [0, -half * 0.5, 0] },
-  ]);
-  const upperMesh = new THREE.Mesh(upperGeo, upperMat);
-  upperMesh.castShadow = true;
-  tagPart(upperMesh, slot, { isSkin: opts?.upperIsSkin });
-  upperGroup.add(addNormalOutline(upperMesh, 0.02));
-
-  const lowerGroup = new THREE.Group();
-  lowerGroup.position.y = -half;
-  upperGroup.add(lowerGroup);
-
-  const lowerGeo = mergeParts([
-    { geo: new THREE.SphereGeometry(rMid * 1.02, 10, 8), pos: [0, 0, 0] },
-    { geo: new THREE.CylinderGeometry(rMid, rBot, half * 0.88, 12), pos: [0, -half * 0.44, 0] },
-  ]);
-  const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
-  lowerMesh.castShadow = true;
-  tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin });
-  lowerGroup.add(addNormalOutline(lowerMesh, 0.02));
-
-  if (isLeg) {
-    const bootGeo = mergeParts([
-      { geo: new THREE.CylinderGeometry(rBot * 1.22, rBot * 1.1, 0.14, 10), pos: [0, -half * 0.72, 0] },
-      { geo: new THREE.CapsuleGeometry(rBot * 1.12, 0.22, 6, 10), pos: [0, -half * 0.92, 0.11], rot: [Math.PI / 2, 0, 0] },
-    ]);
-    const bootMesh = new THREE.Mesh(bootGeo, endMat);
-    bootMesh.castShadow = true;
-    tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
-    lowerGroup.add(addNormalOutline(bootMesh, 0.02));
-  } else {
-    const handScale = rBot / 0.095;
-    const handGeo = createSculptedHandGeometry(handScale, isRight);
-    const handMesh = new THREE.Mesh(handGeo, endMat);
-    handMesh.position.y = -half * 0.88;
-    handMesh.castShadow = true;
-    tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
-    lowerGroup.add(addNormalOutline(handMesh, 0.016));
-  }
-
-  return { upperGroup, lowerGroup };
-}
-
 function buildTekkenLimb(
   upperMat: THREE.Material,
   lowerMat: THREE.Material,
@@ -332,77 +223,6 @@ function buildTekkenLimb(
   return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh };
 }
 
-function buildAnimeHead(
-  id: FighterId,
-  skinMat: THREE.Material,
-  irisColor: number,
-  radius = 0.3,
-  angular = false
-): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
-  const headGroup = new THREE.Group();
-
-  const headPts = [
-    new THREE.Vector2(0.0, -radius * 0.98),
-    new THREE.Vector2(radius * 0.44, -radius * 0.85),
-    new THREE.Vector2(radius * 0.8, -radius * 0.45),
-    new THREE.Vector2(radius * 0.95, 0.05),
-    new THREE.Vector2(radius * 0.93, radius * 0.55),
-    new THREE.Vector2(radius * 0.65, radius * 0.92),
-    new THREE.Vector2(0.0, radius * 1.02),
-  ];
-  const skullGeo = new THREE.LatheGeometry(headPts, angular ? 10 : 18);
-  const skull = new THREE.Mesh(skullGeo, skinMat);
-  skull.castShadow = true;
-  tagPart(skull, 'head', { isSkin: true });
-  headGroup.add(addNormalOutline(skull, 0.02));
-
-  const decalTex = createFaceDecalTexture(id);
-  const decalGeo = new THREE.CylinderGeometry(
-    radius * 0.99,
-    radius * 0.88,
-    radius * 1.55,
-    14,
-    1,
-    true,
-    -Math.PI * 0.34,
-    Math.PI * 0.68
-  );
-  const decalMat = new THREE.MeshBasicMaterial({
-    map: decalTex,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-  const decalMesh = new THREE.Mesh(decalGeo, decalMat);
-  decalMesh.position.set(0, -radius * 0.04, 0.008);
-  tagPart(decalMesh, 'head', { isSkin: true });
-  headGroup.add(decalMesh);
-
-  const eyesGroup = new THREE.Group();
-  tagPart(eyesGroup, 'head', { isSkin: true });
-  const scleraMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const irisMat = new THREE.MeshBasicMaterial({ color: irisColor });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: id === 'gojo' ? 0xe0f2fe : 0x0f172a });
-
-  const scleraGeo = mergeParts([
-    { geo: new THREE.SphereGeometry(0.052, 8, 8), pos: [-0.105, 0.015, radius * 0.89], scale: [1.25, 0.72, 0.35] },
-    { geo: new THREE.SphereGeometry(0.052, 8, 8), pos: [0.105, 0.015, radius * 0.89], scale: [1.25, 0.72, 0.35] },
-  ]);
-  const irisGeo = mergeParts([
-    { geo: new THREE.SphereGeometry(0.032, 8, 8), pos: [-0.102, 0.015, radius * 0.915], scale: [1.0, 0.95, 0.35] },
-    { geo: new THREE.SphereGeometry(0.032, 8, 8), pos: [0.102, 0.015, radius * 0.915], scale: [1.0, 0.95, 0.35] },
-  ]);
-  const pupilGeo = mergeParts([
-    { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [-0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
-    { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
-  ]);
-  eyesGroup.add(new THREE.Mesh(scleraGeo, scleraMat), new THREE.Mesh(irisGeo, irisMat), new THREE.Mesh(pupilGeo, pupilMat));
-  headGroup.add(eyesGroup);
-
-  return { headGroup, eyesGroup };
-}
-
 export function buildFighterRig(
   id: FighterId,
   scale = 1.0,
@@ -412,14 +232,13 @@ export function buildFighterRig(
   const body = new THREE.Group();
   root.add(body);
 
-  const auraGroup = new THREE.Group();
+  let auraGroup = new THREE.Group();
   const awakeningExtras: THREE.Object3D[] = [];
   const springs: SpringBone[] = [];
   const baseFormParts: THREE.Object3D[] = [];
   const awakenedFormParts: THREE.Object3D[] = [];
   const mountedGear: Partial<Record<GearSlot, MountedGearHandle>> = {};
   const mountedMeshIds: Partial<Record<GearSlot, string | null>> = {};
-  root.add(auraGroup);
 
   const auraColor =
     id === 'gojo'
@@ -486,322 +305,39 @@ export function buildFighterRig(
   let weapon: THREE.Object3D | undefined;
 
   if (id === 'gojo') {
-    const suitMat = toonMat(0x24315e, 0x0f172a, 0.12);
-    const coatSideMat = toonMat(0x24315e, 0x0f172a, 0.12, THREE.DoubleSide);
-    const goldMat = toonMat(0xfbbf24, 0x92400e, 0.25);
-    const hairMat = toonMat(0xf8fafc, 0xbae6fd, 0.22);
-    const blindMat = toonMat(0x10131e);
-
-    const torsoPts = [
-      new THREE.Vector2(0.0, 1.05),
-      new THREE.Vector2(0.35, 1.05),
-      new THREE.Vector2(0.32, 1.38),
-      new THREE.Vector2(0.46, 1.92),
-      new THREE.Vector2(0.44, 2.04),
-      new THREE.Vector2(0.24, 2.08),
-      new THREE.Vector2(0.25, 2.28),
-      new THREE.Vector2(0.0, 2.28),
-    ];
-    const torsoGeo = new THREE.LatheGeometry(torsoPts, 16);
-    torsoGeo.scale(1.06, 1.0, 0.64);
-    const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
-    torsoMesh.castShadow = true;
-    tagPart(torsoMesh, 'torso', { isDefaultMesh: true });
-    body.add(addNormalOutline(torsoMesh, 0.022));
-
-    const button = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), goldMat);
-    button.position.set(0.09, 2.1, 0.23);
-    tagPart(button, 'torso', { isSecondary: true, isDefaultMesh: true });
-    body.add(button);
-
-    const coatPivot = new THREE.Group();
-    coatPivot.position.set(0, 1.12, 0);
-    const skirtGeo = new THREE.CylinderGeometry(0.35, 0.5, 0.52, 16, 1, true);
-    skirtGeo.scale(1.06, 1.0, 0.68);
-    const skirtMesh = new THREE.Mesh(skirtGeo, coatSideMat);
-    skirtMesh.position.y = -0.24;
-    tagPart(skirtMesh, 'torso', { isDefaultMesh: true });
-    coatPivot.add(addNormalOutline(skirtMesh, 0.02));
-    body.add(coatPivot);
-    springs.push(new SpringBone(coatPivot, { axis: 'x', restAngle: 0.04, stiffness: 80, damping: 10, minAngle: -0.25, maxAngle: 0.35 }));
-
-    const { headGroup, eyesGroup } = buildAnimeHead('gojo', skinMat, 0x38bdf8, 0.3);
-    head = headGroup;
-    head.position.set(0, 2.46, 0);
-    body.add(head);
-    sixEyes = eyesGroup;
-    sixEyes.visible = false;
-
-    const blindGeo = new THREE.CylinderGeometry(0.315, 0.305, 0.165, 18);
-    blindfold = new THREE.Mesh(blindGeo, blindMat);
-    blindfold.position.set(0, 0.02, 0.005);
-    tagPart(blindfold, 'head', { isSecondary: true, isDefaultMesh: true });
-    head.add(blindfold);
-
-    const hairParts: Parameters<typeof mergeParts>[0] = [
-      { geo: new THREE.SphereGeometry(0.318, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), pos: [0, 0.11, -0.01] },
-    ];
-    for (let i = 0; i < 14; i++) {
-      const layer = i < 9 ? 0 : 1;
-      const angle = (i / (layer === 0 ? 9 : 5)) * Math.PI * 2 + layer * 0.45;
-      const r = layer === 0 ? 0.2 : 0.09;
-      const tilt = layer === 0 ? 0.68 : 0.32;
-      hairParts.push({
-        geo: new THREE.ConeGeometry(0.115, layer === 0 ? 0.42 : 0.48, 6),
-        pos: [Math.cos(angle) * r, 0.33 + layer * 0.1, Math.sin(angle) * r - 0.02],
-        rot: [Math.sin(angle) * tilt, 0, -Math.cos(angle) * tilt],
-      });
-    }
-    const hairPivot = new THREE.Group();
-    const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
-    hairMesh.castShadow = true;
-    tagPart(hairMesh, 'head', { isDefaultMesh: true });
-    hairPivot.add(addNormalOutline(hairMesh, 0.018));
-    head.add(hairPivot);
-    springs.push(new SpringBone(hairPivot, { axis: 'x', restAngle: 0, stiffness: 95, damping: 11, minAngle: -0.15, maxAngle: 0.18 }));
-
-    const lA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, false, 'body', { endIsSkin: true });
-    const rA = buildArticulatedLimb(suitMat, suitMat, skinMat, 0.135, 0.11, 0.09, 0.96, false, true, 'body', { endIsSkin: true });
-    leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
-    rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
-    leftArm.position.set(-0.5, 1.96, 0);
-    rightArm.position.set(0.5, 1.96, 0);
-    body.add(leftArm, rightArm);
-
-    const handOrbL = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
-    );
-    handOrbL.position.set(0, -0.45, 0.05);
-    handOrbL.visible = false;
-    tagPart(handOrbL, 'weapon', { energyOnlyWhenEquipped: true, isDefaultMesh: true });
-    leftForearm.add(handOrbL);
-
-    const handOrbR = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
-    );
-    handOrbR.position.set(0, -0.45, 0.05);
-    handOrbR.visible = false;
-    tagPart(handOrbR, 'weapon', { energyOnlyWhenEquipped: true, isDefaultMesh: true });
-    rightForearm.add(handOrbR);
-    weapon = handOrbR;
-
-    const lL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, false, 'body', { endIsSecondary: true });
-    const rL = buildArticulatedLimb(suitMat, suitMat, bootMat, 0.155, 0.125, 0.105, 0.98, true, true, 'body', { endIsSecondary: true });
-    leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
-    rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
-    leftLeg.position.set(-0.2, 0.98, 0);
-    rightLeg.position.set(0.2, 0.98, 0);
-    tagPart(leftLeg, 'body', { isDefaultMesh: true });
-    tagPart(rightLeg, 'body', { isDefaultMesh: true });
-    body.add(leftLeg, rightLeg);
-
-    const orbBlue = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-    const orbRed = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
-    const infRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.35, 0.045, 8, 28),
-      new THREE.MeshBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
-    );
-    infRing.position.y = 1.6;
-    infRing.rotation.x = Math.PI / 2.4;
-    tagPart(orbBlue, 'weapon');
-    tagPart(orbRed, 'weapon');
-    tagPart(infRing, 'weapon');
-    auraGroup.add(orbBlue, orbRed, infRing);
-    awakeningExtras.push(orbBlue, orbRed, infRing);
+    const gojo = buildGojoRig(1.0);
+    head = gojo.head;
+    leftArm = gojo.leftArm;
+    leftForearm = gojo.leftForearm;
+    rightArm = gojo.rightArm;
+    rightForearm = gojo.rightForearm;
+    leftLeg = gojo.leftLeg;
+    leftShin = gojo.leftShin;
+    rightLeg = gojo.rightLeg;
+    rightShin = gojo.rightShin;
+    weapon = gojo.weapon;
+    blindfold = gojo.awakening.blindfold;
+    sixEyes = gojo.awakening.sixEyes;
+    awakeningExtras.push(...gojo.awakening.awakeningExtras);
+    springs.push(...gojo.springs);
+    auraGroup = gojo.awakening.auraGroup;
+    body.add(gojo.body);
   } else if (id === 'whitebeard') {
-    const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
-    const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
-    const pantsMat = toonMat(0x1f2937);
-    const bandanaMat = toonMat(0x0b0f1a);
-    const mustacheMat = toonMat(0xffffff, 0xe2e8f0, 0.2);
-    const sashMat = toonMat(0xb91c1c, 0x450a0a, 0.14);
-    const leatherBoot = toonMat(0x451a03);
-
-    // --- 1. TORSO BASE ---
-    const defaultTorsoGroup = new THREE.Group();
-    tagPart(defaultTorsoGroup, 'torso', { isDefaultMesh: true });
-
-    const torsoPts = [
-      new THREE.Vector2(0.0, 1.05),
-      new THREE.Vector2(0.46, 1.05),
-      new THREE.Vector2(0.45, 1.38),
-      new THREE.Vector2(0.68, 1.98),
-      new THREE.Vector2(0.64, 2.2),
-      new THREE.Vector2(0.26, 2.26),
-      new THREE.Vector2(0.0, 2.26),
-    ];
-    const torsoLathe = new THREE.LatheGeometry(torsoPts, 16);
-    torsoLathe.scale(1.12, 1.0, 0.65);
-    const torsoMerged = mergeParts([
-      { geo: torsoLathe },
-      { geo: new THREE.SphereGeometry(0.3, 12, 10), pos: [-0.26, 1.88, 0.24], scale: [1.05, 0.72, 0.62] },
-      { geo: new THREE.SphereGeometry(0.3, 12, 10), pos: [0.26, 1.88, 0.24], scale: [1.05, 0.72, 0.62] },
-    ]);
-    const torsoMesh = new THREE.Mesh(torsoMerged, skinMat);
-    torsoMesh.castShadow = true;
-    tagPart(torsoMesh, 'torso', { isSkin: true });
-    defaultTorsoGroup.add(addNormalOutline(torsoMesh, 0.022));
-
-    const scar = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.62, 4, 6), toonMat(0x991b1b));
-    scar.position.set(0.04, 1.78, 0.42);
-    scar.rotation.z = -0.55;
-    tagPart(scar, 'torso', { isSkin: true });
-    defaultTorsoGroup.add(scar);
-
-    const sashGeo = new THREE.CylinderGeometry(0.49, 0.52, 0.28, 16);
-    sashGeo.scale(1.1, 1, 0.68);
-    const sash = new THREE.Mesh(sashGeo, sashMat);
-    sash.position.y = 1.06;
-    tagPart(sash, 'torso', { isSecondary: true });
-    defaultTorsoGroup.add(addNormalOutline(sash, 0.02));
-
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.12), goldMat);
-    buckle.position.set(0, 1.06, 0.36);
-    tagPart(buckle, 'torso', { isSecondary: true });
-    defaultTorsoGroup.add(buckle);
-
-    const coatPivot = new THREE.Group();
-    coatPivot.position.set(0, 2.22, -0.18);
-    const coatParts: Parameters<typeof mergeParts>[0] = [
-      {
-        geo: new THREE.CylinderGeometry(0.68, 1.02, 1.78, 16, 1, true, Math.PI * 0.62, Math.PI * 0.76),
-        pos: [0, -0.9, 0.14],
-      },
-      { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [-0.74, -0.44, -0.14], rot: [0.16, 0, -0.22] },
-      { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [0.74, -0.44, -0.14], rot: [0.16, 0, 0.22] },
-    ];
-    const coatMesh = new THREE.Mesh(mergeParts(coatParts), coatMat);
-    coatMesh.castShadow = true;
-    tagPart(coatMesh, 'torso');
-    coatPivot.add(addNormalOutline(coatMesh, 0.022));
-    defaultTorsoGroup.add(coatPivot);
-    springs.push(new SpringBone(coatPivot, { axis: 'x', restAngle: 0.08, stiffness: 55, damping: 8, minAngle: -0.1, maxAngle: 0.65 }));
-
-    const epGeo = mergeParts([
-      { geo: new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12), pos: [-0.72, 2.24, -0.04] },
-      { geo: new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12), pos: [0.72, 2.24, -0.04] },
-    ]);
-    const epMesh = new THREE.Mesh(epGeo, goldMat);
-    tagPart(epMesh, 'torso', { isSecondary: true });
-    defaultTorsoGroup.add(addNormalOutline(epMesh, 0.02));
-    body.add(defaultTorsoGroup);
-
-    // --- 2. CABEÇA BASE ---
-    const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x1e293b, 0.31);
-    head = headGroup;
-    head.position.set(0, 2.52, 0);
-    body.add(head);
-
-    const defaultHeadGroup = new THREE.Group();
-    tagPart(defaultHeadGroup, 'head', { isDefaultMesh: true });
-
-    const bandana = new THREE.Mesh(
-      new THREE.SphereGeometry(0.325, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44),
-      bandanaMat
-    );
-    bandana.position.y = 0.09;
-    tagPart(bandana, 'head');
-    defaultHeadGroup.add(addNormalOutline(bandana, 0.018));
-
-    const mustacheCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.46, 0.06, 0.18),
-      new THREE.Vector3(-0.26, -0.09, 0.29),
-      new THREE.Vector3(0.0, -0.105, 0.31),
-      new THREE.Vector3(0.26, -0.09, 0.29),
-      new THREE.Vector3(0.46, 0.06, 0.18),
-    ]);
-    const mustachePivot = new THREE.Group();
-    const mustacheMesh = new THREE.Mesh(new THREE.TubeGeometry(mustacheCurve, 22, 0.055, 8, false), mustacheMat);
-    tagPart(mustacheMesh, 'head', { isSecondary: true });
-    mustachePivot.add(addNormalOutline(mustacheMesh, 0.016));
-    defaultHeadGroup.add(mustachePivot);
-    springs.push(new SpringBone(mustachePivot, { axis: 'x', restAngle: 0, stiffness: 120, damping: 12, minAngle: -0.1, maxAngle: 0.12 }));
-    head.add(defaultHeadGroup);
-
-    // --- 3. BRAÇOS ---
-    const lA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, false, 'body', {
-      upperIsSkin: true,
-      lowerIsSkin: true,
-      endIsSkin: true,
-    });
-    const rA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, true, 'body', {
-      upperIsSkin: true,
-      lowerIsSkin: true,
-      endIsSkin: true,
-    });
-    leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
-    rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
-    leftArm.position.set(-0.75, 2.06, 0);
-    rightArm.position.set(0.75, 2.06, 0);
-    body.add(leftArm, rightArm);
-
-    // --- 4. ARMA BASE (BISENTO) ---
-    const bisento = new THREE.Group();
-    tagPart(bisento, 'weapon', { isDefaultMesh: true });
-
-    const poleGeo = mergeParts([
-      { geo: new THREE.CylinderGeometry(0.045, 0.045, 2.55, 10), pos: [0, 0.35, 0] },
-      { geo: new THREE.TorusGeometry(0.14, 0.04, 8, 14), pos: [0, 1.56, 0] },
-    ]);
-    const poleMesh = new THREE.Mesh(poleGeo, goldMat);
-    tagPart(poleMesh, 'weapon', { isSecondary: true });
-
-    const bladeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 1.58, 0),
-      new THREE.Vector3(0, 1.88, 0.1),
-      new THREE.Vector3(0, 2.22, 0.02),
-      new THREE.Vector3(0, 2.48, -0.18),
-    ]);
-    const bladeMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(bladeCurve, 14, 0.085, 6, false),
-      toonMat(0xf1f5f9, 0x94a3b8, 0.28)
-    );
-    bladeMesh.scale.set(0.35, 1.0, 1.2);
-    tagPart(bladeMesh, 'weapon');
-
-    const tasselPivot = new THREE.Group();
-    tasselPivot.position.set(0, 1.5, 0.08);
-    const tasselMesh = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 8), sashMat);
-    tasselMesh.position.y = -0.16;
-    tagPart(tasselMesh, 'weapon', { isSecondary: true });
-    tasselPivot.add(tasselMesh);
-    springs.push(new SpringBone(tasselPivot, { axis: 'x', restAngle: 0.1, stiffness: 70, damping: 7, minAngle: -0.6, maxAngle: 0.8 }));
-
-    bisento.add(addNormalOutline(poleMesh, 0.016), addNormalOutline(bladeMesh, 0.016), tasselPivot);
-    bisento.position.set(0, -0.48, 0.1);
-    bisento.rotation.set(0.95, 0, -0.22);
-    rightForearm.add(bisento);
-    weapon = bisento;
-
-    const qMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.45, THREE.DoubleSide);
-    qMat.uniforms.uOpacity.value = 0.78;
-    const qGeo = new THREE.SphereGeometry(0.38, 18, 14);
-    const qL = new THREE.Mesh(qGeo, qMat);
-    qL.position.set(0, -0.48, 0.02);
-    qL.visible = false;
-    leftForearm.add(qL);
-    const qR = new THREE.Mesh(qGeo, qMat);
-    qR.position.set(0, -0.48, 0.02);
-    qR.visible = false;
-    rightForearm.add(qR);
-    quakeFists = [qL, qR];
-
-    // --- 5. PERNAS BASE ---
-    const lL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, false, 'body', {
-      endIsSecondary: true,
-    });
-    const rL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, true, 'body', {
-      endIsSecondary: true,
-    });
-    leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
-    rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
-    leftLeg.position.set(-0.27, 0.98, 0);
-    rightLeg.position.set(0.27, 0.98, 0);
-    tagPart(leftLeg, 'body', { isDefaultMesh: true });
-    tagPart(rightLeg, 'body', { isDefaultMesh: true });
-    body.add(leftLeg, rightLeg);
+  const wb = buildWhitebeardRig(1.0);
+  head = wb.head;
+  leftArm = wb.leftArm;
+  leftForearm = wb.leftForearm;
+  rightArm = wb.rightArm;
+  rightForearm = wb.rightForearm;
+  leftLeg = wb.leftLeg;
+  leftShin = wb.leftShin;
+  rightLeg = wb.rightLeg;
+  rightShin = wb.rightShin;
+  weapon = wb.weapon;
+  quakeFists = wb.awakening.quakeFists;
+  springs.push(...wb.springs);
+  auraGroup = wb.awakening.auraGroup;
+  body.add(wb.body);
   } else if (id === 'itadori') {
     const hoodieMat = toonMat(0x1b1d24, 0x090a0f, 0.08, THREE.FrontSide, true);
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
@@ -1235,6 +771,7 @@ export function buildFighterRig(
     body.add(leftLeg, rightLeg);
   }
 
+  root.add(auraGroup);
   root.scale.setScalar(scale);
 
   const rig: FighterRig = {

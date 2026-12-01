@@ -5,6 +5,7 @@ import { BattleGame } from './game';
 import { NetManager } from './net';
 import { sound } from './audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
+import { characterRegistry } from './fighters/registry';
 import {
   equipGear,
   GEAR_CATALOG,
@@ -25,13 +26,7 @@ const previewVfx = params.get('vfx') as PreviewVfx | null;
 if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   runVfxPreview(canvas, previewVfx);
-} else if (
-  previewModel &&
-  (previewModel === 'gojo' ||
-    previewModel === 'whitebeard' ||
-    previewModel === 'simon' ||
-    previewModel === 'itadori')
-) {
+} else if (previewModel && characterRegistry.has(previewModel)) {
   const pose = (params.get('pose') as PreviewPose) || 'idle';
   const awakened = params.get('awaken') === '1';
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;

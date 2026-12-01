@@ -1,0 +1,1 @@
+export { simonDefinition } from './definition';

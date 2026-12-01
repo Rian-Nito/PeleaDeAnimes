@@ -513,78 +513,82 @@ class SoundEngine {
     });
   }
 
-  /** Character-specific Ultimate Startup Cut-In Soundscape! */
+  /** Character-specific Ultimate Startup Cut-In Soundscape (Strategy Map)! */
   public ultimateStart(fighterId?: FighterId) {
-    if (fighterId === 'gojo') {
-      // Unlimited Void: Eerie spatial phase drop + crystalline domain chime!
-      this.playTone({ freqStart: 680, freqEnd: 36, duration: 0.45, type: 'sine', volume: 0.32, drive: true });
-      this.playTone({ freqStart: 1760, freqEnd: 1740, duration: 0.95, type: 'sine', volume: 0.16, delay: 0.18 });
-      this.playTone({ freqStart: 2640, freqEnd: 2660, duration: 0.85, type: 'triangle', volume: 0.11, delay: 0.24 });
-      this.playFilteredNoise({
-        duration: 0.7,
-        volume: 0.15,
-        filterType: 'bandpass',
-        freqStart: 2400,
-        freqEnd: 600,
-        q: 3.0,
-        delay: 0.12,
-      });
-    } else if (fighterId === 'whitebeard') {
-      // Cataclismo: Massive Gura air-shatter + rising ocean tsunami roar!
-      this.quake();
-      this.playFilteredNoise({
-        duration: 1.05,
-        volume: 0.26,
-        filterType: 'lowpass',
-        freqStart: 320,
-        freqEnd: 1450,
-        pink: true,
-        delay: 0.15,
-        attack: 0.25,
-      });
-    } else if (fighterId === 'simon') {
-      // Giga Drill Break: Twin-octave accelerating Spiral supersaw turbine!
-      this.playTone({ freqStart: 140, freqEnd: 880, duration: 0.95, type: 'sawtooth', volume: 0.22 });
-      this.playTone({ freqStart: 210, freqEnd: 1320, duration: 0.95, type: 'sawtooth', volume: 0.16 });
-      this.playTone({ freqStart: 280, freqEnd: 1760, duration: 0.95, type: 'triangle', volume: 0.14 });
-      this.playFilteredNoise({
-        duration: 0.9,
-        volume: 0.2,
-        filterType: 'bandpass',
-        freqStart: 800,
-        freqEnd: 3800,
-        q: 2.2,
-      });
-    } else {
-      this.ultimate();
-    }
+    const strategies: Partial<Record<FighterId, () => void>> = {
+      gojo: () => {
+        this.playTone({ freqStart: 680, freqEnd: 36, duration: 0.45, type: 'sine', volume: 0.32, drive: true });
+        this.playTone({ freqStart: 1760, freqEnd: 1740, duration: 0.95, type: 'sine', volume: 0.16, delay: 0.18 });
+        this.playTone({ freqStart: 2640, freqEnd: 2660, duration: 0.85, type: 'triangle', volume: 0.11, delay: 0.24 });
+        this.playFilteredNoise({
+          duration: 0.7,
+          volume: 0.15,
+          filterType: 'bandpass',
+          freqStart: 2400,
+          freqEnd: 600,
+          q: 3.0,
+          delay: 0.12,
+        });
+      },
+      whitebeard: () => {
+        this.quake();
+        this.playFilteredNoise({
+          duration: 1.05,
+          volume: 0.26,
+          filterType: 'lowpass',
+          freqStart: 320,
+          freqEnd: 1450,
+          pink: true,
+          delay: 0.15,
+          attack: 0.25,
+        });
+      },
+      simon: () => {
+        this.playTone({ freqStart: 140, freqEnd: 880, duration: 0.95, type: 'sawtooth', volume: 0.22 });
+        this.playTone({ freqStart: 210, freqEnd: 1320, duration: 0.95, type: 'sawtooth', volume: 0.16 });
+        this.playTone({ freqStart: 280, freqEnd: 1760, duration: 0.95, type: 'triangle', volume: 0.14 });
+        this.playFilteredNoise({
+          duration: 0.9,
+          volume: 0.2,
+          filterType: 'bandpass',
+          freqStart: 800,
+          freqEnd: 3800,
+          q: 2.2,
+        });
+      },
+    };
+    const fn = fighterId ? strategies[fighterId] : undefined;
+    if (fn) fn();
+    else this.ultimate();
   }
 
-  /** Character-specific Ultimate Detonation Finale! */
+  /** Character-specific Ultimate Detonation Finale (Strategy Map)! */
   public ultimateImpact(fighterId?: FighterId) {
-    if (fighterId === 'gojo') {
-      // Cosmic Void Implosion + Shatter
-      this.blackFlash();
-      this.playTone({ freqStart: 1320, freqEnd: 110, duration: 0.65, type: 'sawtooth', volume: 0.22 });
-    } else if (fighterId === 'whitebeard') {
-      // Sea-Splitting Tectonic Cataclysm!
-      this.quake();
-      this.downslam();
-    } else if (fighterId === 'simon') {
-      // Heavens-Piercing Spiral Detonation!
-      this.downslam();
-      this.playTone({ freqStart: 880, freqEnd: 1760, duration: 0.45, type: 'sawtooth', volume: 0.18 });
-      this.playFilteredNoise({
-        duration: 0.6,
-        volume: 0.28,
-        filterType: 'lowpass',
-        freqStart: 2800,
-        freqEnd: 220,
-        pink: true,
-      });
-    } else {
-      this.ultimate();
-    }
+    const strategies: Partial<Record<FighterId, () => void>> = {
+      gojo: () => {
+        this.blackFlash();
+        this.playTone({ freqStart: 1320, freqEnd: 110, duration: 0.65, type: 'sawtooth', volume: 0.22 });
+      },
+      whitebeard: () => {
+        this.quake();
+        this.downslam();
+      },
+      simon: () => {
+        this.downslam();
+        this.playTone({ freqStart: 880, freqEnd: 1760, duration: 0.45, type: 'sawtooth', volume: 0.18 });
+        this.playFilteredNoise({
+          duration: 0.6,
+          volume: 0.28,
+          filterType: 'lowpass',
+          freqStart: 2800,
+          freqEnd: 220,
+          pink: true,
+        });
+      },
+    };
+    const fn = fighterId ? strategies[fighterId] : undefined;
+    if (fn) fn();
+    else this.ultimate();
   }
 
   public ultimate() {

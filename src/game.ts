@@ -1443,9 +1443,9 @@ export class BattleGame {
       if (this.armoryFocusId) {
         const focusX = this.showcaseP2Id === this.armoryFocusId && this.showcaseP1Id !== this.armoryFocusId ? 2.15 : -2.15;
         // Desloca a câmera e o alvo 1.35m para a esquerda para o boneco aparecer centralizado no lado direito livre!
-        this._desiredPos.set(focusX - 1.35, 2.05, 8.35);
+        this._desiredPos.set(focusX - 2.3, 1.85, 8.8);
         this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-8 * dt));
-        this.camera.lookAt(focusX - 1.35, 1.62, 3.5);
+        this.camera.lookAt(focusX - 2.3, 1.5, 3.5);
         return;
       }
       this._desiredPos.set(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);

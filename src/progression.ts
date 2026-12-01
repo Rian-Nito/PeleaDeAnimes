@@ -30,17 +30,6 @@ export interface SessionScoreboard {
 export const GEAR_CATALOG: GearItem[] = [
   // === BARBA BRANCA: CONJUNTO MAGALHÃES (4 PARTES) ===
   {
-    id: 'wb_magal_head',
-    fighterId: 'whitebeard',
-    slot: 'head',
-    name: 'Óculos & Cavanhaque (Magalhães)',
-    setName: 'Magalhães (Maromba)',
-    rarity: 'mythic',
-    colorHex: 0x18181b,
-    secondaryHex: 0x09090b,
-    meshId: 'wb_magal_head',
-  },
-  {
     id: 'wb_magal_torso',
     fighterId: 'whitebeard',
     slot: 'torso',
@@ -50,7 +39,7 @@ export const GEAR_CATALOG: GearItem[] = [
     colorHex: 0xd4d4d8,
     secondaryHex: 0xf4f4f5,
     roughness: 0.85,
-    meshId: 'wb_magal_head',
+    meshId: 'wb_magal_torso',
   },
   {
     id: 'wb_magal_body',
@@ -61,7 +50,7 @@ export const GEAR_CATALOG: GearItem[] = [
     rarity: 'mythic',
     colorHex: 0x18181b,
     secondaryHex: 0x27272a,
-    meshId: 'wb_magal_head',
+    meshId: 'wb_magal_body',
   },
   {
     id: 'wb_magal_weapon',
@@ -74,7 +63,7 @@ export const GEAR_CATALOG: GearItem[] = [
     secondaryHex: 0x18181b,
     metalness: 0.75,
     roughness: 0.25,
-    meshId: 'wb_magal_head',
+    meshId: 'wb_magal_weapon',
   },
 
   // === BARBA BRANCA: ALMIRANTE DA MARINHA ===

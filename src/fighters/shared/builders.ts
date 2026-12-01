@@ -1,0 +1,203 @@
+import * as THREE from 'three';
+import { FighterId, GearSlot } from '../../types';
+import { createFaceDecalTexture, getToonGradient } from '../../textures';
+import {
+  addNormalOutline,
+  createSculptedHandGeometry,
+  mergeParts,
+} from '../../techArt';
+
+export interface PartTagOptions {
+  isSkin?: boolean;
+  isSecondary?: boolean;
+  isDefaultMesh?: boolean;
+  energyOnlyWhenEquipped?: boolean;
+}
+
+export interface ArticulatedLimbOptions {
+  upperIsSkin?: boolean;
+  lowerIsSkin?: boolean;
+  endIsSkin?: boolean;
+  endIsSecondary?: boolean;
+}
+
+export function toonMat(
+  color: number,
+  emissive = 0x000000,
+  emissiveIntensity = 0,
+  side: THREE.Side = THREE.FrontSide,
+  flatShading = false
+) {
+  if (flatShading) {
+    return new THREE.MeshPhongMaterial({
+      color,
+      emissive,
+      emissiveIntensity,
+      side,
+      flatShading: true,
+      shininess: 8,
+    });
+  }
+  return new THREE.MeshToonMaterial({
+    color,
+    emissive,
+    emissiveIntensity,
+    gradientMap: getToonGradient(),
+    side,
+  });
+}
+
+export function tagPart<T extends THREE.Object3D>(
+  obj: T,
+  slot: GearSlot,
+  opts?: PartTagOptions
+): T {
+  obj.userData.gearSlot = slot;
+  if (opts?.isSkin) obj.userData.isSkin = true;
+  if (opts?.isSecondary) obj.userData.isSecondary = true;
+  if (opts?.isDefaultMesh) obj.userData.isDefaultMesh = true;
+  if (opts?.energyOnlyWhenEquipped) obj.userData.energyOnlyWhenEquipped = true;
+  return obj;
+}
+
+export function inferMeshSlot(obj: THREE.Object3D): GearSlot | null {
+  let curr: THREE.Object3D | null = obj;
+  while (curr) {
+    if (curr.userData?.gearSlot) return curr.userData.gearSlot as GearSlot;
+    curr = curr.parent;
+  }
+  return null;
+}
+
+export function buildArticulatedLimb(
+  upperMat: THREE.Material,
+  lowerMat: THREE.Material,
+  endMat: THREE.Material,
+  rTop: number,
+  rMid: number,
+  rBot: number,
+  len: number,
+  isLeg: boolean,
+  isRight: boolean,
+  slot: GearSlot = 'body',
+  opts?: ArticulatedLimbOptions
+): { upperGroup: THREE.Group; lowerGroup: THREE.Group } {
+  const upperGroup = new THREE.Group();
+  const half = len * 0.5;
+
+  const upperGeo = mergeParts([
+    { geo: new THREE.SphereGeometry(rTop * 1.06, 10, 8), pos: [0, 0, 0] },
+    { geo: new THREE.CylinderGeometry(rTop, rMid, half, 12), pos: [0, -half * 0.5, 0] },
+  ]);
+  const upperMesh = new THREE.Mesh(upperGeo, upperMat);
+  upperMesh.castShadow = true;
+  tagPart(upperMesh, slot, { isSkin: opts?.upperIsSkin });
+  upperGroup.add(addNormalOutline(upperMesh, 0.02));
+
+  const lowerGroup = new THREE.Group();
+  lowerGroup.position.y = -half;
+  upperGroup.add(lowerGroup);
+
+  const lowerGeo = mergeParts([
+    { geo: new THREE.SphereGeometry(rMid * 1.02, 10, 8), pos: [0, 0, 0] },
+    { geo: new THREE.CylinderGeometry(rMid, rBot, half * 0.88, 12), pos: [0, -half * 0.44, 0] },
+  ]);
+  const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
+  lowerMesh.castShadow = true;
+  tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin });
+  lowerGroup.add(addNormalOutline(lowerMesh, 0.02));
+
+  if (isLeg) {
+    const bootGeo = mergeParts([
+      { geo: new THREE.CylinderGeometry(rBot * 1.22, rBot * 1.1, 0.14, 10), pos: [0, -half * 0.72, 0] },
+      { geo: new THREE.CapsuleGeometry(rBot * 1.12, 0.22, 6, 10), pos: [0, -half * 0.92, 0.11], rot: [Math.PI / 2, 0, 0] },
+    ]);
+    const bootMesh = new THREE.Mesh(bootGeo, endMat);
+    bootMesh.castShadow = true;
+    tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    lowerGroup.add(addNormalOutline(bootMesh, 0.02));
+  } else {
+    const handScale = rBot / 0.095;
+    const handGeo = createSculptedHandGeometry(handScale, isRight);
+    const handMesh = new THREE.Mesh(handGeo, endMat);
+    handMesh.position.y = -half * 0.88;
+    handMesh.castShadow = true;
+    tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    lowerGroup.add(addNormalOutline(handMesh, 0.016));
+  }
+
+  return { upperGroup, lowerGroup };
+}
+
+export function buildAnimeHead(
+  id: FighterId,
+  skinMat: THREE.Material,
+  irisColor: number,
+  radius = 0.3,
+  angular = false
+): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
+  const headGroup = new THREE.Group();
+
+  const headPts = [
+    new THREE.Vector2(0.0, -radius * 0.98),
+    new THREE.Vector2(radius * 0.44, -radius * 0.85),
+    new THREE.Vector2(radius * 0.8, -radius * 0.45),
+    new THREE.Vector2(radius * 0.95, 0.05),
+    new THREE.Vector2(radius * 0.93, radius * 0.55),
+    new THREE.Vector2(radius * 0.65, radius * 0.92),
+    new THREE.Vector2(0.0, radius * 1.02),
+  ];
+  const skullGeo = new THREE.LatheGeometry(headPts, angular ? 10 : 18);
+  const skull = new THREE.Mesh(skullGeo, skinMat);
+  skull.castShadow = true;
+  tagPart(skull, 'head', { isSkin: true });
+  headGroup.add(addNormalOutline(skull, 0.02));
+
+  const decalTex = createFaceDecalTexture(id);
+  const decalGeo = new THREE.CylinderGeometry(
+    radius * 0.99,
+    radius * 0.88,
+    radius * 1.55,
+    14,
+    1,
+    true,
+    -Math.PI * 0.34,
+    Math.PI * 0.68
+  );
+  const decalMat = new THREE.MeshBasicMaterial({
+    map: decalTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+  decalMesh.position.set(0, -radius * 0.04, 0.008);
+  tagPart(decalMesh, 'head', { isSkin: true });
+  headGroup.add(decalMesh);
+
+  const eyesGroup = new THREE.Group();
+  tagPart(eyesGroup, 'head', { isSkin: true });
+  const scleraMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const irisMat = new THREE.MeshBasicMaterial({ color: irisColor });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: id === 'gojo' ? 0xe0f2fe : 0x0f172a });
+
+  const scleraGeo = mergeParts([
+    { geo: new THREE.SphereGeometry(0.052, 8, 8), pos: [-0.105, 0.015, radius * 0.89], scale: [1.25, 0.72, 0.35] },
+    { geo: new THREE.SphereGeometry(0.052, 8, 8), pos: [0.105, 0.015, radius * 0.89], scale: [1.25, 0.72, 0.35] },
+  ]);
+  const irisGeo = mergeParts([
+    { geo: new THREE.SphereGeometry(0.032, 8, 8), pos: [-0.102, 0.015, radius * 0.915], scale: [1.0, 0.95, 0.35] },
+    { geo: new THREE.SphereGeometry(0.032, 8, 8), pos: [0.102, 0.015, radius * 0.915], scale: [1.0, 0.95, 0.35] },
+  ]);
+  const pupilGeo = mergeParts([
+    { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [-0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
+    { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
+  ]);
+  eyesGroup.add(new THREE.Mesh(scleraGeo, scleraMat), new THREE.Mesh(irisGeo, irisMat), new THREE.Mesh(pupilGeo, pupilMat));
+  headGroup.add(eyesGroup);
+
+  return { headGroup, eyesGroup };
+}
+
+export { addNormalOutline, createSculptedHandGeometry, mergeParts };

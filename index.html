@@ -119,36 +119,44 @@
         </div>
 
         <section id="armory-panel" class="armory-panel hidden">
-        <div class="armory-header">
-          <div>
-            <span class="armory-kicker">MULTIVERSO • CUSTOMIZAÇÃO</span>
-            <h2 id="armory-fighter-title">GOJO SATORU</h2>
-          </div>
-          <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
-          <button id="btn-armory-close" class="armory-close-btn" type="button">✕ VOLTAR À LUTA</button>
-        </div>
-        
-        <div class="armory-body">
-          <!-- Coluna Esquerda: 4 Slots Equipáveis -->
-          <div class="armory-left">
-            <div id="armory-slots" class="armory-slots"></div>
-            <div class="armory-footer-bar">
-              <span id="armory-unlock-counter">0 / 20 PEÇAS DESBLOQUEADAS</span>
-              <button id="btn-armory-unequip-all" class="armory-reset-btn" type="button">RESTAURAR PADRÃO</button>
+          <div class="armory-header">
+            <div>
+              <span class="armory-kicker">MULTIVERSO • CUSTOMIZAÇÃO</span>
+              <h2 id="armory-fighter-title">GOJO SATORU</h2>
             </div>
+            <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
+            <button id="btn-armory-close" class="armory-close-btn" type="button">✕ VOLTAR À LUTA</button>
           </div>
 
-          <!-- Coluna Direita: Peças do Slot Selecionado -->
-          <div class="armory-right">
-            <div class="armory-slot-heading">
-              <span id="armory-current-slot-label">SLOT: CABEÇA</span>
-              <span id="armory-set-bonus" class="armory-set-bonus">Visual Padrão</span>
+          <div class="armory-body">
+            <!-- Coluna Esquerda: 4 Slots Equipáveis -->
+            <div class="armory-left">
+              <div id="armory-slots" class="armory-slots"></div>
+              <div class="armory-footer-bar">
+                <span id="armory-unlock-counter">0 / 20 PEÇAS DESBLOQUEADAS</span>
+                <button id="btn-armory-unequip-all" class="armory-reset-btn" type="button">RESTAURAR PADRÃO</button>
+              </div>
             </div>
-            <div id="armory-items" class="armory-items"></div>
+
+            <!-- Coluna Direita: Peças do Slot Selecionado -->
+            <div class="armory-right">
+              <div class="armory-slot-heading">
+                <span id="armory-current-slot-label">SLOT: CABEÇA</span>
+                <span id="armory-set-bonus" class="armory-set-bonus">Visual Padrão</span>
+              </div>
+              <div id="armory-items" class="armory-items"></div>
+            </div>
           </div>
-        </div>
-      </section>
-        
+          <div id="promo-box" class="promo-box">
+            <label for="promo-input">CÓDIGO PROMOCIONAL</label>
+            <div class="promo-row">
+              <input id="promo-input" type="text" placeholder="Ex: MAGAL" maxlength="24" autocomplete="off" />
+              <button id="promo-btn" type="button">RESGATAR</button>
+            </div>
+            <span id="promo-feedback" class="promo-feedback"></span>
+          </div>
+        </section>
+
         <!-- KIT SKILL INSPECTOR + CONTROLS -->
         <div class="bottom-menu-dock">
           <div class="kit-inspector" id="kit-inspector"></div>
@@ -163,14 +171,7 @@
             <span><kbd>R</kbd> Ultimate</span>
           </div>
         </div>
-        <div id="promo-box" class="promo-box">
-          <label for="promo-input">CÓDIGO PROMOCIONAL</label>
-          <div class="promo-row">
-            <input id="promo-input" type="text" placeholder="Ex: MAGAL" maxlength="24" autocomplete="off" />
-            <button id="promo-btn" type="button">RESGATAR</button>
-          </div>
-          <span id="promo-feedback" class="promo-feedback"></span>
-        </div>
+
       </div>
     </div>
 
