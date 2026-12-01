@@ -1,6 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, FighterId, FighterLoadout, FighterSkin } from './types';
-import { ComboRoute } from './fighter';
+import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin } from './types';
 
 export type NetRole = 'none' | 'host' | 'guest';
 
@@ -19,6 +18,7 @@ export interface FighterSnapshot {
   awakened: boolean;
   awakeningTimer: number;
   isBlocking: boolean;
+  parryWindow?: boolean;
   comboStep: number;
   comboRoute: ComboRoute;
   attackElapsed: number;
@@ -49,6 +49,21 @@ export interface ProjectileSnapshot {
   vz: number;
   radius: number;
   color: number;
+}
+
+export interface StateSyncPayload {
+  seq: number;
+  matchTime: number;
+  roundNumber?: number;
+  p1Rounds?: number;
+  p2Rounds?: number;
+  roundTransition?: boolean;
+  roundTransitionTimer?: number;
+  p1: FighterSnapshot;
+  p2: FighterSnapshot;
+  p2ComboCount?: number;
+  p2ComboDamage?: number;
+  projectiles?: ProjectileSnapshot[];
 }
 
 export type FxEventPayload = {
@@ -95,20 +110,9 @@ export type NetMessage =
       p2Loadout?: FighterLoadout;
     }
   | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; action?: GuestAction }
-  | {
-      type: 'state_sync';
-      seq: number;
-      matchTime: number;
-      roundNumber?: number;
-      p1Rounds?: number;
-      p2Rounds?: number;
-      roundTransition?: boolean;
-      p1: FighterSnapshot;
-      p2: FighterSnapshot;
-      p2ComboCount?: number;
-      p2ComboDamage?: number;
-      projectiles?: ProjectileSnapshot[];
-    }
+  | ({ type: 'state_sync' } & StateSyncPayload)
+  | ({ type: 'reconnect_sync' } & StateSyncPayload)
+  | { type: 'reconnect_ack' }
   | {
     type: 'event_feel';
     shake?: number;
@@ -157,17 +161,33 @@ export class NetManager {
   private conn: DataConnection | null = null;
   private lobbyPingTimer: number | null = null;
   private connectTimeout: number | null = null;
+  private reconnectTimeout: number | null = null;
+  private reconnectAttemptTimer: number | null = null;
+  private connectionWatchdogTimer: number | null = null;
+  private reconnectDeadline = 0;
+  private reconnecting = false;
+  private reconnectPending = false;
+  private lastPongAt = 0;
 
   public role: NetRole = 'none';
   public roomCode = '';
   public connected = false;
   public rttMs = 0;
   public simulatedLatencyMs = 0;
+  public remotePeerUnavailable = false;
 
   public onStatus: (text: string, isReady?: boolean) => void = () => { };
   public onPingUpdate: (rttMs: number) => void = () => { };
   public onMessage: (msg: NetMessage) => void = () => { };
+  public onConnectionLost: () => void = () => { };
+  public onConnectionRestored: () => void = () => { };
   public onDisconnect: () => void = () => { };
+
+  public get reconnectRemainingSeconds(): number {
+    return this.reconnecting || this.reconnectPending
+      ? Math.max(0, Math.ceil((this.reconnectDeadline - Date.now()) / 1000))
+      : 0;
+  }
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -185,6 +205,61 @@ export class NetManager {
     }
   }
 
+  private clearReconnectTimers() {
+    if (this.reconnectTimeout !== null) window.clearTimeout(this.reconnectTimeout);
+    if (this.reconnectAttemptTimer !== null) window.clearTimeout(this.reconnectAttemptTimer);
+    this.reconnectTimeout = null;
+    this.reconnectAttemptTimer = null;
+  }
+
+  private clearConnectionWatchdog() {
+    if (this.connectionWatchdogTimer !== null) window.clearInterval(this.connectionWatchdogTimer);
+    this.connectionWatchdogTimer = null;
+  }
+
+  private startReconnectWindow() {
+    if (this.role === 'none') return;
+    if (this.reconnecting || this.reconnectPending) {
+      this.reconnectPending = false;
+      this.reconnecting = true;
+      this.scheduleReconnectAttempt();
+      return;
+    }
+
+    this.reconnecting = true;
+    this.reconnectDeadline = Date.now() + 15000;
+    this.remotePeerUnavailable = false;
+    this.onConnectionLost();
+    this.onStatus('Conexão perdida — tentando reconectar (15s)...', false);
+    this.reconnectTimeout = window.setTimeout(() => {
+      this.reconnecting = false;
+      this.reconnectPending = false;
+      this.clearReconnectTimers();
+      this.clearConnectionWatchdog();
+      this.onDisconnect();
+    }, 15000);
+    this.scheduleReconnectAttempt();
+  }
+
+  private scheduleReconnectAttempt() {
+    if (!this.reconnecting || this.role !== 'guest' || this.conn) return;
+    if (this.reconnectAttemptTimer !== null) window.clearTimeout(this.reconnectAttemptTimer);
+    this.reconnectAttemptTimer = window.setTimeout(() => {
+      this.reconnectAttemptTimer = null;
+      if (!this.reconnecting || this.role !== 'guest' || this.conn || !this.peer) return;
+      if (this.peer.disconnected) {
+        this.peer.reconnect();
+        this.scheduleReconnectAttempt();
+        return;
+      }
+      if (this.peer.open) {
+        this.setupConnection(this.peer.connect(ROOM_PREFIX + this.roomCode, { reliable: true }));
+      } else {
+        this.scheduleReconnectAttempt();
+      }
+    }, 1000);
+  }
+
   public createRoom() {
     this.disconnect();
     this.role = 'host';
@@ -199,7 +274,7 @@ export class NetManager {
     });
 
     peer.on('connection', (conn) => {
-      if (this.conn) {
+      if (this.conn?.open) {
         conn.close();
         return;
       }
@@ -255,8 +330,16 @@ export class NetManager {
       this.setupConnection(conn);
     });
 
+    peer.on('disconnected', () => {
+      if (this.peer && !this.peer.destroyed) this.peer.reconnect();
+      this.scheduleReconnectAttempt();
+    });
+
     peer.on('error', (err) => {
       this.clearConnectTimeout();
+      if (this.reconnecting && err.type === 'peer-unavailable') {
+        this.remotePeerUnavailable = true;
+      }
       this.onStatus(`Não foi possível entrar (${err.type}). Confira o código.`, false);
     });
   }
@@ -265,19 +348,33 @@ export class NetManager {
     this.conn = conn;
 
     conn.on('open', () => {
+      const restored = this.reconnecting;
       this.clearConnectTimeout();
+      this.clearConnectionWatchdog();
       this.connected = true;
+      this.lastPongAt = Date.now();
       this.sendPing();
       if (this.lobbyPingTimer !== null) window.clearInterval(this.lobbyPingTimer);
       this.lobbyPingTimer = window.setInterval(() => {
         if (this.connected) this.sendPing();
       }, 1500);
+      this.connectionWatchdogTimer = window.setInterval(() => {
+        if (this.connected && Date.now() - this.lastPongAt > 5000) {
+          this.conn?.close();
+        }
+      }, 1000);
+      if (restored) {
+        this.reconnecting = false;
+        this.reconnectPending = true;
+        this.remotePeerUnavailable = false;
+      }
       this.onStatus(
         this.role === 'host'
           ? `Amigo conectado na sala ${this.roomCode}! Confira os lutadores e inicie!`
           : `Conectado à sala ${this.roomCode}! Escolha seu lutador e marque PRONTO!`,
         true
       );
+      if (restored) this.onConnectionRestored();
     });
 
     conn.on('data', (data) => {
@@ -288,6 +385,7 @@ export class NetManager {
           return;
         }
         if (msg.type === 'pong') {
+          this.lastPongAt = Date.now();
           const sample = Math.max(1, Math.round(performance.now() - msg.t));
           this.rttMs = this.rttMs === 0 ? sample : Math.round(this.rttMs * 0.7 + sample * 0.3);
           this.onPingUpdate(this.rttMs);
@@ -300,10 +398,19 @@ export class NetManager {
     conn.on('error', (err) => {
       this.clearConnectTimeout();
       this.onStatus(`Erro P2P: ${err.message || err.type}`, false);
+      if (this.conn === conn && (this.connected || this.reconnecting)) {
+        this.connected = false;
+        this.conn = null;
+        this.clearConnectionWatchdog();
+        conn.close();
+        this.startReconnectWindow();
+      }
     });
 
     conn.on('close', () => {
+      if (this.conn !== conn) return;
       this.clearConnectTimeout();
+      this.clearConnectionWatchdog();
       this.connected = false;
       this.conn = null;
       this.rttMs = 0;
@@ -311,8 +418,7 @@ export class NetManager {
         window.clearInterval(this.lobbyPingTimer);
         this.lobbyPingTimer = null;
       }
-      this.onStatus('Conexão encerrada.', false);
-      this.onDisconnect();
+      this.startReconnectWindow();
     });
   }
 
@@ -336,8 +442,20 @@ export class NetManager {
     this.sendRaw(msg);
   }
 
+  public confirmReconnect() {
+    if (!this.reconnectPending) return;
+    this.reconnectPending = false;
+    this.reconnectDeadline = 0;
+    this.clearReconnectTimers();
+  }
+
   public disconnect() {
     this.clearConnectTimeout();
+    this.clearReconnectTimers();
+    this.clearConnectionWatchdog();
+    this.reconnecting = false;
+    this.reconnectPending = false;
+    this.reconnectDeadline = 0;
     this.connected = false;
     this.role = 'none';
     this.roomCode = '';

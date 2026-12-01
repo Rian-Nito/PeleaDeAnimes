@@ -970,7 +970,7 @@ function initFullGame() {
       roomCodeBox.classList.add('hidden');
     }
     updateLobbyUiState();
-    if (net.connected) sendLocalLobbySelection();
+    if (net.connected && !game.isOnlineMatchActive()) sendLocalLobbySelection();
   };
 
   net.onPingUpdate = (rtt) => {
@@ -1032,10 +1032,28 @@ function initFullGame() {
     game.handleNetMessage(msg);
   };
 
+  net.onConnectionLost = () => {
+    game.handleConnectionLost();
+  };
+
+  net.onConnectionRestored = () => {
+    if (game.isOnlineMatchActive()) {
+      game.handleNetworkReconnect();
+    } else {
+      net.confirmReconnect();
+    }
+  };
+
   net.onDisconnect = () => {
+    if (game.isOnlineMatchActive()) {
+      game.handleConnectionExpired();
+      net.disconnect();
+      return;
+    }
     guestReady = false;
     remoteP1Loadout = null;
     remoteP2Loadout = null;
+    net.disconnect();
     game.stopMatch();
     showMenu();
   };

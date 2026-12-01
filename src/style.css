@@ -26,6 +26,28 @@ body,
   display: none !important;
 }
 
+.online-reconnect-overlay {
+  position: fixed;
+  z-index: 120;
+  top: 50%;
+  left: 50%;
+  max-width: calc(100vw - 32px);
+  padding: 14px 20px;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(250, 204, 21, 0.75);
+  border-radius: 12px;
+  background: rgba(9, 13, 24, 0.94);
+  box-shadow: 0 0 28px rgba(250, 204, 21, 0.24);
+  color: #fde68a;
+  font-family: 'Orbitron', sans-serif;
+  font-size: clamp(0.7rem, 2vw, 1rem);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* OVERLAYS */
 .overlay {
   position: fixed;

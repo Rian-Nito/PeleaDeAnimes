@@ -1,13 +1,11 @@
 import * as THREE from 'three';
-import { ActionState, FighterConfig, FighterLoadout, FighterSkin } from './types';
+import { ActionState, ComboRoute, ComboStepData, FighterConfig, FighterLoadout, FighterSkin } from './types';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
 import { easeInOutCubic, easeOutBack } from './techArt';
-
-export type ComboRoute = 'neutral' | 'up' | 'down';
 
 export interface CombatCallbacks {
   onHit: (attacker: Fighter, defender: Fighter, damage: number, isHeavy: boolean, blocked: boolean, parried: boolean) => void;
@@ -57,6 +55,9 @@ export class Fighter {
   public attackElapsed = 0;
   public attackStartup = 0.1;
   public attackDuration = 0.26;
+  public currentAttackStep: ComboStepData | null = null;
+  private bufferedM1Timer = 0;
+  private bufferedM1Route: ComboRoute = 'neutral';
   public airSuspendTimer = 0; // keeps airborne fighters floating briefly during air combos
   public groundBouncePending = false;
 
@@ -75,6 +76,8 @@ export class Fighter {
   public blockStartTime = -10;
   public parryCooldown = 0;
   public isBlocking = false;
+  public counterWindowTimer = 0;
+  public guestParryWindow = false;
 
   public skillCooldowns = [0, 0, 0, 0];
   public awakened = false;
@@ -118,6 +121,8 @@ export class Fighter {
     this.attackHitDone = false;
     this.attackConnected = false;
     this.attackElapsed = 0;
+    this.currentAttackStep = null;
+    this.bufferedM1Timer = 0;
     this.airSuspendTimer = 0;
     this.groundBouncePending = false;
     this.dashCooldown = 0;
@@ -129,6 +134,7 @@ export class Fighter {
     this.comboRecoveryResetTimer = 0;
     this.isBlocking = false;
     this.wantBlock = false;
+    this.counterWindowTimer = 0;
     this.parryCooldown = 0;
     this.skillCooldowns = [0, 0, 0, 0];
     this.activeSkillId = '';
@@ -165,12 +171,15 @@ export class Fighter {
     this.attackHitDone = false;
     this.attackConnected = false;
     this.attackElapsed = 0;
+    this.currentAttackStep = null;
+    this.bufferedM1Timer = 0;
     this.airSuspendTimer = 0;
     this.groundBouncePending = false;
     this.hitsTakenInCombo = 0;
     this.comboRecoveryResetTimer = 0;
     this.isBlocking = false;
     this.wantBlock = false;
+    this.counterWindowTimer = 0;
     this.skillCooldowns = [0, 0, 0, 0];
     this.activeSkillId = '';
     this.skillElapsed = 0;
@@ -279,36 +288,54 @@ export class Fighter {
     );
   }
 
-  /** Can cancel current attack (after active frame) OR skill recovery into Dash, Skill, Jump, or Ultimate! */
-  public canComboCancel(): boolean {
+  public isParryWindowActive(): boolean {
+    return this.isBlocking && this.elapsed - this.blockStartTime <= 0.15;
+  }
+
+  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening'): boolean {
+    if (this.state === 'skill') return target !== 'm1' && this.stateTimer < 0.28;
+    if (this.state !== 'attack' || !this.currentAttackStep?.cancelWindow) return false;
+
+    const window = this.currentAttackStep.cancelWindow;
+    const elapsedAfterStartup = this.attackElapsed - this.attackStartup;
+    const targetAllowed =
+      (target === 'skill' && window.toSkill) ||
+      (target === 'dash' && window.toDash) ||
+      (target === 'm1' && window.toM1);
     return (
-      (this.state === 'attack' && this.attackElapsed >= this.attackStartup) ||
-      (this.state === 'skill' && this.stateTimer < 0.28)
+      !!targetAllowed &&
+      elapsedAfterStartup >= window.afterStartup &&
+      elapsedAfterStartup <= window.afterStartup + window.duration &&
+      (!window.requiresHit || this.attackConnected)
     );
   }
 
   public setBlocking(active: boolean) {
-    this.wantBlock = active;
-    if (active) {
-      if (this.canAct() && this.guard > 6) {
-        if (!this.isBlocking) {
-          if (this.parryCooldown <= 0) {
-            this.blockStartTime = this.elapsed;
-            this.parryCooldown = 0.65;
-            this.guard = Math.max(0, this.guard - 8);
-          } else {
-            // On parry cooldown: standard block only (prevents F/RMB mash spam!)
-            this.blockStartTime = this.elapsed - 1.0;
-          }
-        }
-        this.isBlocking = true;
-        this.state = 'block';
-      }
-    } else {
+    if (!active) {
+      this.wantBlock = false;
       if (this.isBlocking) {
         this.isBlocking = false;
         if (this.state === 'block') this.state = this.onGround ? 'idle' : 'jump';
       }
+      return;
+    }
+
+    if (!this.canAct() || this.guard <= 6) {
+      this.wantBlock = false;
+      return;
+    }
+
+    this.wantBlock = true;
+    if (!this.isBlocking) {
+      if (this.parryCooldown <= 0) {
+        this.blockStartTime = this.elapsed;
+        this.parryCooldown = 0.65;
+        this.guard = Math.max(0, this.guard - 8);
+      } else {
+        this.blockStartTime = this.elapsed - 1.0;
+      }
+      this.isBlocking = true;
+      this.state = 'block';
     }
   }
 
@@ -346,7 +373,7 @@ export class Fighter {
   }
 
   public jump() {
-    if ((!this.canAct() && !this.canComboCancel()) || this.isBlocking) return;
+    if ((!this.canAct() && !this.canComboCancel('jump')) || this.isBlocking) return;
     if (this.onGround && this.jumpsRemaining > 0) {
       this.velocity.y = 16.2;
       this.onGround = false;
@@ -364,7 +391,7 @@ export class Fighter {
   public dash(dir: THREE.Vector3, opponent: Fighter, vfx: VfxManager, _cb?: CombatCallbacks, lateralInput = 0) {
     if (this.state === 'ultimate' || this.state === 'awakening') return;
 
-    const isCancel = this.canComboCancel();
+    const isCancel = this.canComboCancel('dash');
     if (!this.canAct() && !isCancel) return;
     if (isCancel && this.stormGauge < 10) return;
     if (this.dashCooldown > 0 && !isCancel) return;
@@ -374,10 +401,11 @@ export class Fighter {
     }
 
     this.isBlocking = false;
+    this.wantBlock = false;
     this.state = 'dash';
     this.stateTimer = 0.22;
     this.dashCooldown = this.awakened ? 0.75 : 1.05;
-    this.invulnTimer = 0.26;
+    this.invulnTimer = 0.14;
 
     const toOpp = opponent.position.clone().sub(this.position);
     const distToOpp = toOpp.length();
@@ -428,31 +456,46 @@ export class Fighter {
    * - up (holding W):   3rd/4th hit launches enemy sky-high for Air Chase!
    * - down (holding S): 3rd/4th hit slams enemy into the ground with bounce!
    */
-  public attackM1(opponent: Fighter, vfx: VfxManager, _cb: CombatCallbacks, route: ComboRoute = 'neutral') {
+  public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
     if (this.isBlocking) return;
-    // Strict Frame Data chain window: only chain in the final 0.11s of recovery after the swing lands!
-    const canChainM1 =
-      this.state === 'attack' &&
-      this.attackHitDone &&
-      this.stateTimer <= 0.11 &&
-      this.comboStep < 4;
+    const isM1Cancel = this.canComboCancel('m1');
     const canExtendFromSkill = this.state === 'skill' && this.stateTimer < 0.18;
-    if (!this.canAct() && !canChainM1 && !canExtendFromSkill) return;
+    if (this.state === 'attack' && !isM1Cancel) {
+      if (this.currentAttackStep?.cancelWindow?.toM1 && this.bufferedM1Timer <= 0) {
+        this.bufferedM1Timer = 0.2;
+        this.bufferedM1Route = route;
+      }
+      return;
+    }
+    if (!this.canAct() && !isM1Cancel && !canExtendFromSkill) return;
 
     this.faceTarget(opponent);
+    this.wantBlock = false;
+    const isGuardCounter = this.counterWindowTimer > 0;
+    this.counterWindowTimer = 0;
+    if (isGuardCounter) cb.onToast('CONTRA-ATAQUE!', '#38bdf8');
 
-    if (canExtendFromSkill) {
+    if (isM1Cancel) {
+      this.comboStep = Math.min(4, this.comboStep + 1);
+    } else if (canExtendFromSkill) {
       this.comboStep = 1;
     } else {
-      this.comboStep = this.comboResetTimer > 0 ? (this.comboStep % 4) + 1 : 1;
+      this.comboStep = 1;
     }
-    this.comboRoute = route;
+    if (this.comboStep === 1) this.comboRoute = route;
+    const activeRoute = this.config.attackRoutes[this.comboRoute];
+    this.currentAttackStep = activeRoute.steps[this.comboStep - 1];
     const fd = this.config.frameData;
     const isFinisher = this.comboStep === 4;
     const speedDiv = this.awakened ? 1.08 : 1.0;
 
-    this.attackStartup = (isFinisher ? fd.heavyStartup : fd.lightStartup) / speedDiv;
-    this.attackDuration = (isFinisher ? fd.heavyTotal : fd.lightTotal) / speedDiv;
+    this.attackStartup =
+      (isFinisher ? fd.heavyStartup : fd.lightStartup) *
+      this.currentAttackStep.startupMultiplier / speedDiv *
+      (isGuardCounter ? 0.8 : 1);
+    this.attackDuration =
+      (isFinisher ? fd.heavyTotal : fd.lightTotal) *
+      this.currentAttackStep.totalMultiplier / speedDiv;
     this.attackElapsed = 0;
 
     this.comboResetTimer = Math.max(1.4, this.attackDuration + 0.85);
@@ -474,6 +517,8 @@ export class Fighter {
 
     const fd = this.config.frameData;
     const isFinisher = this.comboStep === 4;
+    const stepData = this.currentAttackStep;
+    if (!stepData) return;
     const toOpp = opponent.position.clone().sub(this.position);
     const flatDist = Math.hypot(toOpp.x, toOpp.z);
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -509,9 +554,7 @@ export class Fighter {
     }
 
     const range = fd.meleeRange * (isFinisher ? 1.18 : 1.0);
-    const dist = this.position.distanceTo(opponent.position);
-    if (dist <= range) {
-      this.attackConnected = true;
+    if (flatDist <= range && Math.abs(toOpp.y) <= 4.5) {
       if (isFinisher && this.comboRoute === 'up') {
         sound.launch();
       } else if (isFinisher && this.comboRoute === 'down') {
@@ -534,23 +577,20 @@ export class Fighter {
 
       if (isAirGroundFinisher) {
         impulse = new THREE.Vector3(flatDir.x * 8, -32, flatDir.z * 8);
-        opponent.groundBouncePending = true;
         this.airSuspendTimer = 0;
         this.airComboHits = 0;
         vfx.spawnShockwave(opponent.position, this.config.secondaryHex, 8.5, 0.45);
         sound.downslam();
         cb.onFinisherZoom(this, opponent);
       } else if (isFinisher && this.comboRoute === 'up') {
-        impulse = new THREE.Vector3(flatDir.x * 5, 22, flatDir.z * 5);
-        opponent.airSuspendTimer = 0.15;
+        impulse = new THREE.Vector3(flatDir.x * stepData.knockbackX, stepData.knockbackY, flatDir.z * stepData.knockbackX);
       } else if (isFinisher && this.comboRoute === 'down') {
-        impulse = new THREE.Vector3(flatDir.x * 7, -26, flatDir.z * 7);
-        opponent.groundBouncePending = true;
+        impulse = new THREE.Vector3(flatDir.x * stepData.knockbackX, stepData.knockbackY, flatDir.z * stepData.knockbackX);
         vfx.spawnShockwave(opponent.position, 0xf59e0b, 8.5, 0.45);
         cb.onFinisherZoom(this, opponent);
       } else if (isFinisher) {
         // Dramatic M1 Finisher with Storm 4 / Demon Slayer Camera Zoom + Signature Blast!
-        impulse = new THREE.Vector3(flatDir.x * 32, 7.5, flatDir.z * 32);
+        impulse = new THREE.Vector3(flatDir.x * stepData.knockbackX, stepData.knockbackY, flatDir.z * stepData.knockbackX);
         const hitPos = opponent.position.clone().add(new THREE.Vector3(0, 1.6, 0));
         if (this.config.id === 'whitebeard') {
           vfx.spawnQuakeCrack(hitPos, 5.2);
@@ -560,7 +600,7 @@ export class Fighter {
         vfx.spawnHitSparks(hitPos, this.config.accentHex, 22);
         cb.onFinisherZoom(this, opponent);
       } else {
-        impulse = new THREE.Vector3(flatDir.x * 4.8, !opponent.onGround ? 2.5 : 0.6, flatDir.z * 4.8);
+        impulse = new THREE.Vector3(flatDir.x * stepData.knockbackX, !opponent.onGround ? 2.5 : stepData.knockbackY, flatDir.z * stepData.knockbackX);
         if (!this.onGround) {
           this.airSuspendTimer = 0.26;
           this.velocity.y = Math.max(this.velocity.y, 0.8);
@@ -570,7 +610,32 @@ export class Fighter {
         }
       }
 
-      const hitResult = opponent.receiveHit(this, dmg, impulse, isFinisher || isAirGroundFinisher, vfx, cb);
+      const hitResult = opponent.receiveHit(
+        this,
+        dmg,
+        impulse,
+        isFinisher || isAirGroundFinisher,
+        vfx,
+        cb,
+        false,
+        {
+          guardDamage: Math.round(
+            (isFinisher ? fd.guardDamageHeavy : fd.guardDamageLight) * stepData.guardDamageMultiplier
+          ),
+          hitstun:
+            (isFinisher || isAirGroundFinisher ? 0.72 : fd.hitstunLight) *
+            stepData.hitstunMultiplier,
+          blockRecovery: stepData.blockRecovery,
+          blockPushback: stepData.blockPushback,
+        }
+      );
+      this.attackConnected = hitResult === 'hit';
+      if (hitResult === 'hit') {
+        if (isAirGroundFinisher || (isFinisher && this.comboRoute === 'down')) {
+          opponent.groundBouncePending = true;
+        }
+        if (isFinisher && this.comboRoute === 'up') opponent.airSuspendTimer = 0.15;
+      }
 
       // Gojo Awakening Finisher: KOKUSEN (Black Flash!) — only on clean unblocked/unparried hit!
       if (this.config.id === 'gojo' && this.awakened && isFinisher && hitResult === 'hit') {
@@ -586,30 +651,40 @@ export class Fighter {
         opponent.hp = Math.max(0, opponent.hp - bonus);
         cb.onHit(this, opponent, bonus, true, false, false);
       }
+      if (hitResult === 'ignored') {
+        this.stateTimer += stepData.whiffRecovery;
+      }
+    } else {
+      this.stateTimer += stepData.whiffRecovery;
     }
   }
 
-  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, _cb: CombatCallbacks) {
+  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
     if (slot < 0 || slot > 3) return;
     if (this.isBlocking) return;
     if (this.globalSkillLock > 0) return;
-    const isCancel = this.canComboCancel();
+    const isCancel = this.canComboCancel('skill');
     if (!this.canAct() && !isCancel) return;
     if (this.skillCooldowns[slot] > 0) return;
 
     const skill = this.activeSkills[slot];
+    const isGuardCounter = this.counterWindowTimer > 0;
+    const skillStartup = skill.startup * (isGuardCounter ? 0.8 : 1);
+    this.counterWindowTimer = 0;
+    if (isGuardCounter) cb.onToast('CONTRA-ATAQUE!', '#38bdf8');
     this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
     this.globalSkillLock = 0.9;
     this.faceTarget(opponent);
+    this.wantBlock = false;
 
     // Real Skill Frame Data: Startup wind-up -> Active execution -> Recovery!
     this.state = 'skill';
     this.activeSkillId = skill.id;
     this.skillElapsed = 0;
-    this.skillStartup = skill.startup;
+    this.skillStartup = skillStartup;
     this.pendingSkillSlot = slot;
-    this.pendingSkillTimer = skill.startup;
-    this.stateTimer = skill.startup + skill.recovery;
+    this.pendingSkillTimer = skillStartup;
+    this.stateTimer = skillStartup + skill.recovery;
     this.comboStep = 0;
     this.comboResetTimer = 1.45;
     this.velocity.x *= 0.25;
@@ -802,10 +877,10 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: toOpponent.multiplyScalar(25),
-          radius: 1.7,
+          radius: 1.5,
           damage: dmg,
           knockback: 24,
-          maxAge: 1.4,
+          maxAge: skill.range / 25,
           color: 0xbae6fd,
           kind: 'orb',
         });
@@ -815,7 +890,7 @@ export class Fighter {
       case 'bisento_spin': {
         sound.punch(true);
         this.stateTimer = 0.45;
-        this.bisentoSpinTimer = 1.65; // Fica girando por 1.65s causando dano contínuo!
+        this.bisentoSpinTimer = 1.35;
         this.bisentoTickTimer = 0;
         vfx.spawnShockwave(this.position, 0xfbbf24, 9.5, 0.55);
         break;
@@ -835,11 +910,11 @@ export class Fighter {
       case 'air_shatter': {
         sound.quake();
         this.stateTimer = 0.55;
-        const targetPos = opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0));
-        vfx.spawnQuakeCrack(targetPos, 5.2);
-        vfx.spawnShockwave(opponent.position, 0xffffff, 11, 0.6);
-        cb.onShake(0.8);
         if (this.position.distanceTo(opponent.position) <= skill.range) {
+          const targetPos = opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+          vfx.spawnQuakeCrack(targetPos, 5.2);
+          vfx.spawnShockwave(opponent.position, 0xffffff, 11, 0.6);
+          cb.onShake(0.8);
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = 0.4;
           opponent.receiveHit(this, dmg, dir.multiplyScalar(28), true, vfx, cb);
@@ -883,7 +958,7 @@ export class Fighter {
             radius: 2.1,
             damage: Math.round(dmg * 0.55),
             knockback: 24,
-            maxAge: 1.45,
+            maxAge: skill.range / 25,
             color: 0x0ea5e9,
             piercing: true,
             kind: 'wave',
@@ -956,7 +1031,7 @@ export class Fighter {
         sound.drill();
         this.velocity.x = forward.x * 38;
         this.velocity.z = forward.z * 38;
-        this.invulnTimer = 0.25;
+        this.invulnTimer = 0.12;
         vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
         vfx.spawnProjectile({
           ownerId: this.slotIndex,
@@ -1017,7 +1092,7 @@ export class Fighter {
         sound.drill();
         this.velocity.x = forward.x * 40;
         this.velocity.z = forward.z * 40;
-        this.invulnTimer = 0.16;
+        this.invulnTimer = 0.1;
         vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
         vfx.spawnShockwave(this.position, 0x34d399, 8.5, 0.45);
         vfx.spawnCraterDecal(this.position, 6.0, 4.0);
@@ -1085,7 +1160,7 @@ export class Fighter {
   }
 
   public activateAwakening(vfx: VfxManager, cb: CombatCallbacks): boolean {
-    if (this.awakened || this.stormGauge < 100 || (!this.canAct() && !this.canComboCancel())) return false;
+    if (this.awakened || this.stormGauge < 100 || (!this.canAct() && !this.canComboCancel('awakening'))) return false;
     this.stormGauge = 0;
     this.awakened = true;
     this.awakeningTimer = this.config.awakening.duration;
@@ -1106,7 +1181,7 @@ export class Fighter {
   }
 
   public activateUltimate(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
-    if (!this.canAct() && !this.canComboCancel()) return false;
+    if (!this.canAct() && !this.canComboCancel('ultimate')) return false;
 
     const isTrueUlt = this.awakened;
     if (!isTrueUlt && this.stormGauge < 50) return false;
@@ -1266,15 +1341,20 @@ export class Fighter {
     isHeavy: boolean,
     vfx: VfxManager,
     cb: CombatCallbacks,
-    unblockable = false
+    unblockable = false,
+    hitProperties?: {
+      guardDamage?: number;
+      hitstun?: number;
+      blockRecovery?: number;
+      blockPushback?: number;
+    }
   ): 'hit' | 'blocked' | 'parried' | 'ignored' {
     if (this.invulnTimer > 0 && !unblockable) return 'ignored';
     if (this.hp <= 0) return 'ignored';
 
     // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
-      const blockAge = this.elapsed - this.blockStartTime;
-      if (blockAge <= 0.15) {
+      if (this.isParryWindowActive()) {
         sound.parry();
         this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
         if (!this.awakened && this.stormExhaustionTimer <= 0) {
@@ -1285,6 +1365,9 @@ export class Fighter {
         attacker.state = 'hitstun';
         attacker.stateTimer = 0.72;
         attacker.velocity.set(0, 0, 0);
+        attacker.attackConnected = false;
+        attacker.comboStep = 0;
+        attacker.comboResetTimer = 0;
 
         vfx.spawnShockwave(this.position, 0xfacc15, 8.5, 0.42);
         vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.7, 0)), 0xfacc15, 20);
@@ -1298,23 +1381,44 @@ export class Fighter {
 
       // Standard Hold Block (uses attacker's Frame Data guard pressure!)
       const attFd = attacker.config.frameData;
-      const guardDamage = rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight;
+      const guardDamage =
+        hitProperties?.guardDamage ??
+        (rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight);
       this.guard -= guardDamage;
       const chip = Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
       this.velocity.addScaledVector(impulse, 0.22);
+      if (attacker.state === 'attack') attacker.attackConnected = false;
       if (this.guard <= 0) {
         this.guard = 0;
         this.isBlocking = false;
         this.wantBlock = false;
         this.state = 'hitstun';
         this.stateTimer = 1.15;
+        if (attacker.state === 'attack') {
+          attacker.comboStep = 0;
+          attacker.comboResetTimer = 0;
+        }
         sound.guardBreak();
         cb.onFovKick(10);
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
         cb.onShake(0.55);
       } else {
         sound.block();
+        if (attacker.state === 'attack') {
+          this.counterWindowTimer = 0.35;
+          const pushback = attacker.position.clone().sub(this.position).setY(0);
+          if (pushback.lengthSq() < 0.01) pushback.set(0, 0, 1);
+          pushback.normalize();
+          const blockPushback = hitProperties?.blockPushback ?? 8;
+          attacker.velocity.x = pushback.x * blockPushback;
+          attacker.velocity.z = pushback.z * blockPushback;
+          attacker.state = 'hitstun';
+          attacker.stateTimer = hitProperties?.blockRecovery ?? 0.18;
+          attacker.comboStep = 0;
+          attacker.comboResetTimer = 0;
+          attacker.attackHitDone = true;
+        }
       }
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x38bdf8, 8);
       cb.onHit(attacker, this, chip, false, true, false);
@@ -1345,7 +1449,7 @@ export class Fighter {
 
     // Direct Hit with Sparking! Zero Combo Damage Scaling & Anti-Infinite Protection!
     this.hitsTakenInCombo++;
-    this.comboRecoveryResetTimer = 1.35;
+    this.comboRecoveryResetTimer = 1.6;
 
     const isUltHit = rawDamage >= 240;
     const rawScale = 1 - Math.max(0, this.hitsTakenInCombo - 4) * 0.12;
@@ -1356,29 +1460,39 @@ export class Fighter {
 
     this.hp = Math.max(0, this.hp - finalDamage);
     this.isBlocking = false;
+    this.counterWindowTimer = 0;
+    this.attackConnected = false;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.currentAttackStep = null;
     this.pendingSkillSlot = -1;
     this.pendingSkillTimer = 0;
 
     // ANTI-INFINITE: At 9 consecutive hits (except Ultimate finishers), auto-blowback + recovery invulnerability!
-    const triggeredRecovery = !isUltHit && this.hitsTakenInCombo >= 9;
+    const triggeredRecovery = !isUltHit && this.hitsTakenInCombo >= 7;
     if (triggeredRecovery) {
       this.hitsTakenInCombo = 0;
-      this.invulnTimer = 0.95;
+      this.comboRecoveryResetTimer = 0;
+      this.invulnTimer = 0.9;
       this.groundBouncePending = false;
       const away = this.position.clone().sub(attacker.position).setY(0);
       if (away.lengthSq() < 0.01) away.set(0, 0, 1);
       away.normalize();
-      this.velocity.set(away.x * 26, 9, away.z * 26);
+      this.velocity.set(away.x * 34, 10.5, away.z * 34);
       this.onGround = false;
       this.state = 'knockdown';
       this.stateTimer = 0.58;
       vfx.spawnShockwave(this.position, 0xe0f2fe, 9, 0.45);
+      cb.onHitstop(0.1);
+      cb.onShake(0.65);
       cb.onToast('RECUPERAÇÃO!', '#e0f2fe');
     } else {
       this.velocity.copy(impulse);
       if (impulse.y > 2) this.onGround = false;
       this.state = isHeavy ? 'knockdown' : 'hitstun';
-      this.stateTimer = isHeavy ? 0.72 : attacker.config.frameData.hitstunLight;
+      this.stateTimer =
+        hitProperties?.hitstun ??
+        (isHeavy ? 0.72 : attacker.config.frameData.hitstunLight);
     }
 
     // Cadência ABA / Hinokami 2: atacante ganha ~2x mais que o defensor; Ultimates não geram barra
@@ -1492,10 +1606,12 @@ export class Fighter {
     if (this.vanishCooldown > 0) this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
     if (this.wallSplatCooldown > 0) this.wallSplatCooldown = Math.max(0, this.wallSplatCooldown - dt);
     if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    if (this.counterWindowTimer > 0) this.counterWindowTimer = Math.max(0, this.counterWindowTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.airSuspendTimer > 0) this.airSuspendTimer = Math.max(0, this.airSuspendTimer - dt);
+    if (this.bufferedM1Timer > 0) this.bufferedM1Timer = Math.max(0, this.bufferedM1Timer - dt);
     if (this.comboRecoveryResetTimer > 0) {
       this.comboRecoveryResetTimer -= dt;
       if (this.comboRecoveryResetTimer <= 0 && this.state !== 'hitstun' && this.state !== 'knockdown') {
@@ -1572,7 +1688,7 @@ export class Fighter {
         cb.onHitstop(0.12);
         const dir = target.position.clone().sub(this.position).normalize();
         dir.y = 0.45;
-        target.receiveHit(this, Math.round(128 * this.damageMult), dir.multiplyScalar(30), true, vfx, cb);
+        target.receiveHit(this, Math.round(84 * this.damageMult), dir.multiplyScalar(30), true, vfx, cb);
       }
     }
 
@@ -1590,10 +1706,10 @@ export class Fighter {
         vfx.spawnShockwave(slamPos, 0xfbbf24, 15, 0.65);
         cb.onShake(0.95);
         cb.onHitstop(0.09);
-        if (slamPos.distanceTo(target.position) <= 11.5) {
+        if (slamPos.distanceTo(target.position) <= 9.5) {
           const dir = target.position.clone().sub(this.position).normalize();
           dir.y = 0.6;
-          target.receiveHit(this, Math.round(85 * this.damageMult), dir.multiplyScalar(28), true, vfx, cb);
+          target.receiveHit(this, Math.round(65 * this.damageMult), dir.multiplyScalar(28), true, vfx, cb);
         }
       }
     }
@@ -1607,9 +1723,9 @@ export class Fighter {
         this.bisentoTickTimer = 0.34;
         vfx.spawnSlashArc(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), this.elapsed * 8, 0xfbbf24, 4.8);
         sound.swing(true, true);
-        if (opponent && this.position.distanceTo(opponent.position) <= 8.5) {
+        if (opponent && this.position.distanceTo(opponent.position) <= 7) {
           const isFinalTick = this.bisentoSpinTimer <= 0.36;
-          const tickDmg = Math.round(20 * this.damageMult);
+          const tickDmg = Math.round(16 * this.damageMult);
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = isFinalTick ? 0.35 : 0.12;
           opponent.receiveHit(this, tickDmg, dir.multiplyScalar(isFinalTick ? 22 : 5), isFinalTick, vfx, cb);
@@ -1629,6 +1745,13 @@ export class Fighter {
       if (!this.attackHitDone && this.attackElapsed >= this.attackStartup && opponent) {
         this.triggerActiveMeleeSwing(opponent, vfx, cb);
       }
+    }
+    if (this.bufferedM1Timer > 0 && this.canComboCancel('m1') && opponent) {
+      const bufferedRoute = this.bufferedM1Route;
+      this.bufferedM1Timer = 0;
+      this.attackM1(opponent, vfx, cb, bufferedRoute);
+    } else if (this.state !== 'attack') {
+      this.bufferedM1Timer = 0;
     }
     if (this.state === 'getup') {
       this.getupElapsed += dt;
@@ -1705,7 +1828,7 @@ export class Fighter {
     if (this.isBlocking) {
       const guardPct = this.guard / this.maxGuard;
       const mat = this.guardShield.material as THREE.MeshBasicMaterial;
-      const isParryWindow = this.elapsed - this.blockStartTime <= 0.15;
+      const isParryWindow = this.isParryWindowActive();
       mat.color.setHex(isParryWindow ? 0xfacc15 : guardPct > 0.35 ? 0x38bdf8 : 0xef4444);
       mat.opacity = isParryWindow ? 0.48 : 0.26;
       this.guardShield.rotation.y += dt * 3;
@@ -1753,8 +1876,10 @@ export class Fighter {
     if (this.isBlocking) {
       const guardPct = this.guard / this.maxGuard;
       const mat = this.guardShield.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(guardPct > 0.35 ? 0x38bdf8 : 0xef4444);
-      mat.opacity = 0.28;
+      mat.color.setHex(
+        this.guestParryWindow ? 0xfacc15 : guardPct > 0.35 ? 0x38bdf8 : 0xef4444
+      );
+      mat.opacity = this.guestParryWindow ? 0.52 : 0.28;
       this.guardShield.rotation.y += dt * 3;
       this.guardShield.scale.setScalar(0.85 + guardPct * 0.25);
     }

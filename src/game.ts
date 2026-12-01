@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { ActiveTowerStageRules, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
+import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
-import { Fighter, CombatCallbacks, ComboRoute } from './fighter';
+import { Fighter, CombatCallbacks } from './fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
 import { disposeObject3D } from './vfxShaders';
 import { sound } from './audio';
-import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot } from './net';
+import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
 import { createAnimeComposer } from './techArt';
 import { formatBindLabel, KeybindMap, loadKeybinds } from './keybinds';
 import { getPortraitUrl } from './ui/portraits';
@@ -127,6 +127,8 @@ export class BattleGame {
   private pingAccum = 0;
   private netSeq = 0;
   private lastSyncSeq = -1;
+  private onlineDisconnectPaused = false;
+  private reconnectOverlay: HTMLDivElement | null = null;
   private remoteMoveVec = new THREE.Vector3();
   private remoteBlocking = false;
   private guestP1TargetPos = new THREE.Vector3(-8, 0, 8);
@@ -229,6 +231,7 @@ export class BattleGame {
     this.net = net ?? null;
 
     this.hud = this.cacheHudElements();
+    this.createReconnectOverlay();
     this.updateKeybindHud();
     this.combatCallbacks = this.createCombatCallbacks();
 
@@ -591,10 +594,71 @@ export class BattleGame {
     this.sendGuestInputNow(undefined, action);
   }
 
+  private createReconnectOverlay() {
+    const overlay = document.createElement('div');
+    overlay.className = 'online-reconnect-overlay hidden';
+    overlay.setAttribute('role', 'alert');
+    overlay.setAttribute('aria-live', 'assertive');
+    document.body.appendChild(overlay);
+    this.reconnectOverlay = overlay;
+  }
+
+  public isOnlineMatchActive(): boolean {
+    return this.running && !this.matchEnded &&
+      (this.matchMode === 'online_host' || this.matchMode === 'online_guest');
+  }
+
+  public handleConnectionLost() {
+    if (!this.isOnlineMatchActive()) return;
+    this.onlineDisconnectPaused = true;
+    this.keys.clear();
+    this.p1?.setBlocking(false);
+    this.p2?.setBlocking(false);
+    this.remoteMoveVec.set(0, 0, 0);
+    this.remoteBlocking = false;
+    this.reconnectOverlay?.classList.remove('hidden');
+    this.updateReconnectOverlay();
+  }
+
+  public handleNetworkReconnect() {
+    if (this.matchMode !== 'online_host' || !this.onlineDisconnectPaused || !this.net) return;
+    this.net.send({ type: 'reconnect_sync', ...this.createStateSyncPayload() });
+  }
+
+  public handleConnectionExpired() {
+    if (!this.isOnlineMatchActive() || !this.p1 || !this.p2) return;
+    this.onlineDisconnectPaused = false;
+    this.reconnectOverlay?.classList.add('hidden');
+    this.matchEnded = true;
+    const winnerSlot: 0 | 1 =
+      this.matchMode === 'online_guest' && this.net?.remotePeerUnavailable ? 1 : 0;
+    const winner = winnerSlot === 0 ? this.p1 : this.p2;
+    const subtitle = 'Vitória por W.O. (adversário desconectou)';
+    this.net?.send({ type: 'event_ko', winner: winner.config.name, subtitle, winnerSlot });
+    sound.ko();
+    this.onMatchEndCallback(winner.config.name, subtitle, winnerSlot);
+  }
+
+  private updateReconnectOverlay() {
+    if (!this.reconnectOverlay) return;
+    const seconds = this.net?.reconnectRemainingSeconds ?? 15;
+    this.reconnectOverlay.textContent =
+      `CONEXÃO PERDIDA — TENTANDO RECONECTAR (${seconds}s)`;
+  }
+
   public handleNetMessage(msg: NetMessage) {
     if (!this.running || !this.p1 || !this.p2) return;
 
+    if (this.matchMode === 'online_host' && msg.type === 'reconnect_ack' && this.onlineDisconnectPaused) {
+      this.onlineDisconnectPaused = false;
+      this.net?.confirmReconnect();
+      this.reconnectOverlay?.classList.add('hidden');
+      this.showToast('CONEXÃO RESTABELECIDA!', '#4ade80');
+      return;
+    }
+
     if (this.matchMode === 'online_host' && msg.type === 'guest_input') {
+      if (this.onlineDisconnectPaused) return;
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
       if (msg.action && !this.matchEnded) {
@@ -613,14 +677,14 @@ export class BattleGame {
     }
 
     if (this.matchMode === 'online_guest') {
-      if (msg.type === 'state_sync') {
+      if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
         if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
         this.lastSyncSeq = msg.seq;
         this.matchTime = msg.matchTime;
         if (msg.roundNumber !== undefined) this.roundNumber = msg.roundNumber;
         if (msg.p1Rounds !== undefined) this.p1Rounds = msg.p1Rounds;
         if (msg.p2Rounds !== undefined) this.p2Rounds = msg.p2Rounds;
-        this.roundTransitionTimer = msg.roundTransition ? 0.5 : 0;
+        this.roundTransitionTimer = msg.roundTransitionTimer ?? (msg.roundTransition ? 0.5 : 0);
         this.updateRoundHud();
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
@@ -630,6 +694,13 @@ export class BattleGame {
           this.comboTimer = 2.0;
         }
         this.syncGuestProjectiles(msg.projectiles ?? []);
+        if (msg.type === 'reconnect_sync' && this.onlineDisconnectPaused) {
+          this.onlineDisconnectPaused = false;
+          this.net?.confirmReconnect();
+          this.reconnectOverlay?.classList.add('hidden');
+          this.net?.send({ type: 'reconnect_ack' });
+          this.showToast('CONEXÃO RESTABELECIDA!', '#4ade80');
+        }
       } else if (msg.type === 'event_feel') {
         if (msg.shake) this.shakeIntensity = Math.max(this.shakeIntensity, msg.shake);
         if (msg.hitstop) this.hitstopTimer = Math.max(this.hitstopTimer, msg.hitstop);
@@ -713,6 +784,7 @@ export class BattleGame {
       awakened: f.awakened,
       awakeningTimer: f.awakeningTimer,
       isBlocking: f.isBlocking,
+      parryWindow: f.isParryWindowActive(),
       comboStep: f.comboStep,
       comboRoute: f.comboRoute,
       attackElapsed: f.attackElapsed,
@@ -729,6 +801,33 @@ export class BattleGame {
         f.skillCooldowns[2],
         f.skillCooldowns[3],
       ],
+    };
+  }
+
+  private createStateSyncPayload(): StateSyncPayload {
+    if (!this.p1 || !this.p2) throw new Error('Cannot sync a match without both fighters.');
+    return {
+      seq: ++this.netSeq,
+      matchTime: this.matchTime,
+      roundNumber: this.roundNumber,
+      p1Rounds: this.p1Rounds,
+      p2Rounds: this.p2Rounds,
+      roundTransition: this.roundTransitionTimer > 0,
+      roundTransitionTimer: this.roundTransitionTimer,
+      p1: this.captureSnapshot(this.p1),
+      p2: this.captureSnapshot(this.p2),
+      p2ComboCount: this.p2ComboCount,
+      p2ComboDamage: this.p2ComboDamage,
+      projectiles: this.vfx.projectiles.map((p) => ({
+        x: p.position.x,
+        y: p.position.y,
+        z: p.position.z,
+        vx: p.velocity.x,
+        vy: p.velocity.y,
+        vz: p.velocity.z,
+        radius: p.radius,
+        color: p.color,
+      })),
     };
   }
 
@@ -789,6 +888,7 @@ export class BattleGame {
     f.awakeningTimer = s.awakeningTimer;
     f.isBlocking = s.isBlocking;
     f.wantBlock = s.isBlocking;
+    f.guestParryWindow = s.parryWindow ?? false;
     f.comboStep = s.comboStep;
     f.comboRoute = s.comboRoute;
     f.attackStartup = s.attackStartup;
@@ -826,6 +926,10 @@ export class BattleGame {
       'keydown',
       (e) => {
         const code = e.code;
+        if (this.onlineDisconnectPaused) {
+          this.keys.clear();
+          return;
+        }
         this.keys.add(code);
         if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
 
@@ -896,7 +1000,7 @@ export class BattleGame {
   }
 
   private handleActionDown(code: string) {
-    if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+    if (!this.running || this.matchEnded || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
     const kb = this.keybinds;
 
     if (code === kb.lockon) {
@@ -1080,6 +1184,8 @@ export class BattleGame {
 
     this.matchMode = config.mode ?? 'ai';
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
+    this.onlineDisconnectPaused = false;
+    this.reconnectOverlay?.classList.add('hidden');
     this.remoteMoveVec.set(0, 0, 0);
     this.remoteBlocking = false;
     this.netSyncAccum = 0;
@@ -1163,6 +1269,8 @@ export class BattleGame {
 
   public stopMatch() {
     this.running = false;
+    this.onlineDisconnectPaused = false;
+    this.reconnectOverlay?.classList.add('hidden');
     this.activeTowerRules = null;
     this.clearFighters();
     this.vfx.clear();
@@ -1922,6 +2030,13 @@ export class BattleGame {
     let dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    if (this.onlineDisconnectPaused) {
+      this.updateReconnectOverlay();
+      this.updateCamera(dt);
+      this.postFx.composer.render();
+      return;
+    }
+
     // Impact Frame (2-3 frames B&W high-contrast anime flash!)
     if (this.impactFrameTimer > 0) {
       this.impactFrameTimer -= dt;
@@ -2041,29 +2156,7 @@ export class BattleGame {
           this.netSyncAccum += dt;
           if (this.netSyncAccum >= 0.033) {
             this.netSyncAccum = 0;
-            this.net.send({
-              type: 'state_sync',
-              seq: ++this.netSeq,
-              matchTime: this.matchTime,
-              roundNumber: this.roundNumber,
-              p1Rounds: this.p1Rounds,
-              p2Rounds: this.p2Rounds,
-              roundTransition: this.roundTransitionTimer > 0,
-              p1: this.captureSnapshot(this.p1),
-              p2: this.captureSnapshot(this.p2),
-              p2ComboCount: this.p2ComboCount,
-              p2ComboDamage: this.p2ComboDamage,
-              projectiles: this.vfx.projectiles.map((p) => ({
-                x: p.position.x,
-                y: p.position.y,
-                z: p.position.z,
-                vx: p.velocity.x,
-                vy: p.velocity.y,
-                vz: p.velocity.z,
-                radius: p.radius,
-                color: p.color,
-              })),
-            });
+            this.net.send({ type: 'state_sync', ...this.createStateSyncPayload() });
           }
         }
       }
@@ -2096,6 +2189,8 @@ export class BattleGame {
     });
     this.guestProjMeshes = [];
     this.guestProjStates = [];
+    this.reconnectOverlay?.remove();
+    this.reconnectOverlay = null;
     this.renderer.dispose();
   }
 }

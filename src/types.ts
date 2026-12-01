@@ -1,5 +1,33 @@
 export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori';
 
+export type ComboRoute = 'neutral' | 'up' | 'down';
+
+export interface ComboCancelWindow {
+  afterStartup: number;
+  duration: number;
+  toSkill?: boolean;
+  toDash?: boolean;
+  toM1?: boolean;
+  requiresHit: boolean;
+}
+
+export interface ComboStepData {
+  startupMultiplier: number;
+  totalMultiplier: number;
+  hitstunMultiplier: number;
+  guardDamageMultiplier: number;
+  knockbackX: number;
+  knockbackY: number;
+  whiffRecovery: number;
+  blockRecovery: number;
+  blockPushback: number;
+  cancelWindow?: ComboCancelWindow;
+}
+
+export interface ComboRouteData {
+  steps: [ComboStepData, ComboStepData, ComboStepData, ComboStepData];
+}
+
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
 export type FighterSkin = 'default' | 'magalhaes';
@@ -96,6 +124,7 @@ export interface FighterConfig {
   scale: number;
   attackDamage: number;
   frameData: FrameData;
+  attackRoutes: Record<ComboRoute, ComboRouteData>;
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];
   awakenedSkills?: [SkillDef, SkillDef, SkillDef, SkillDef];
   awakening: {
@@ -128,4 +157,3 @@ export type ActionState =
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
 export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack';
-
