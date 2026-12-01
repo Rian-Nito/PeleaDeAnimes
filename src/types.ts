@@ -173,6 +173,7 @@ export type SkillTag = 'damage' | 'multi-hit' | 'combo-starter' | 'combo-extende
 export interface SkillDef {
   id: string;
   category: SkillCategory;
+  hudName?: string;
   tags: readonly SkillTag[];
   name: string;
   cooldown: number;
@@ -322,4 +323,4 @@ export type ActionState =
 
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
-export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack';
+export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack' | 'jump' | 'parry' | 'backdash';

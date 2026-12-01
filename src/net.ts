@@ -37,6 +37,7 @@ export interface FighterSnapshot {
   attackStartup: number;
   attackDuration: number;
   actionRecovery?: number;
+  skillInputMask?: number;
   stateRemaining?: number;
   invulnerabilityRemaining?: number;
   comboHitsTaken?: number;
@@ -86,7 +87,8 @@ export interface StateSyncPayload {
   p2AssistActive?: boolean;
   p1AssistCooldown?: number;
   p2AssistCooldown?: number;
-  assistBreakerCharges?: [number, number];
+  assistCharges?: [number, number];
+  practiceOptions?: { zeroCd: boolean; fullStorm: boolean; autoHp: boolean };
   p1AssistCooldownDuration?: number;
   p2AssistCooldownDuration?: number;
   p2ComboCount?: number;
@@ -155,6 +157,7 @@ export type NetMessage =
     impactFrame?: number;
     fovKick?: number;
     finisherSlot?: 0 | 1;
+    breakerSlot?: 0 | 1;
   }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }

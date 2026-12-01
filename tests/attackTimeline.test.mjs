@@ -560,7 +560,7 @@ test('summoned support performs its signature move in a regular match and in the
     const game = Object.assign(Object.create(BattleGame.prototype), {
       p1: attacker, p2: target, vfx, combatCallbacks: cb, showToast: noOp,
       assistFighters: [assist, null], assistCooldowns: [0, 0], assistCooldownDurations: [0, 0],
-      assistActiveTimers: [0, 0], roundTransitionTimer: 0, academyDumbbells: [null, null],
+      assistActiveTimers: [0, 0], assistCharges: [2, 2], roundTransitionTimer: 0, academyDumbbells: [null, null],
       activeTowerRules: academy ? { towerId: ACADEMY_TOWER_ID } : undefined,
     });
     assert.equal(game.summonAssist(0), true);
@@ -1362,13 +1362,13 @@ test('assist breaker spends exactly two match charges and stops a combo with no 
   const game = Object.assign(Object.create(BattleGame.prototype), {
     p1: owner, p2: aggressor, vfx, combatCallbacks: cb, showToast: noOp,
     assistFighters: [assist, null], assistCooldowns: [8, 0], assistCooldownDurations: [14, 14],
-    assistBreakerCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0,
+    assistCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0,
   });
   aggressor.state = 'attack';
   owner.state = 'hitstun';
   owner.hitsTakenInCombo = 1;
   assert.equal(game.summonAssist(0), false);
-  assert.deepEqual(game.assistBreakerCharges, [2, 2]);
+  assert.deepEqual(game.assistCharges, [2, 2]);
   for (const remaining of [1, 0]) {
     owner.state = 'hitstun';
     owner.hitsTakenInCombo = 3;
@@ -1376,7 +1376,7 @@ test('assist breaker spends exactly two match charges and stops a combo with no 
     aggressor.state = 'attack';
     aggressor.attackConnected = true;
     assert.equal(game.summonAssist(0), true);
-    assert.equal(game.assistBreakerCharges[0], remaining);
+    assert.equal(game.assistCharges[0], remaining);
     assert.equal(owner.canAct(), true);
     assert.equal(aggressor.state, 'hitstun');
     assert.ok(aggressor.velocity.z > 0);
@@ -1396,13 +1396,64 @@ test('assist breaker refuses an active ultimate and preserves the charge', () =>
   const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
   const game = Object.assign(Object.create(BattleGame.prototype), {
     p1: owner, p2: aggressor, vfx, combatCallbacks: cb,
-    assistFighters: [assist, null], assistCooldowns: [0, 0], assistBreakerCharges: [2, 2],
+    assistFighters: [assist, null], assistCooldowns: [0, 0], assistCharges: [2, 2],
     assistActiveTimers: [0, 0], roundTransitionTimer: 0,
   });
   owner.state = 'hitstun';
   owner.hitsTakenInCombo = 3;
   aggressor.state = 'ultimate';
   assert.equal(game.summonAssist(0), false);
-  assert.equal(game.assistBreakerCharges[0], 2);
+  assert.equal(game.assistCharges[0], 2);
   assert.equal(owner.state, 'hitstun');
+});
+
+test('assist attack and breaker spend the same charges and CD Zero bypasses both limits', () => {
+  const { attacker: owner, target, vfx, cb } = makeMatch();
+  const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: owner, p2: target, vfx, combatCallbacks: cb, showToast: noOp,
+    assistFighters: [assist, null], assistCooldowns: [0, 0], assistCooldownDurations: [14, 14],
+    assistCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0, matchMode: 'training',
+  });
+  assert.equal(game.summonAssist(0), true);
+  assert.deepEqual(game.assistCharges, [1, 2]);
+  game.dismissAssists();
+  owner.state = 'hitstun';
+  owner.hitsTakenInCombo = 2;
+  assert.equal(game.summonAssist(0), true);
+  assert.deepEqual(game.assistCharges, [0, 2]);
+  game.dismissAssists();
+  game.assistCooldowns[0] = 0;
+  assert.equal(game.summonAssist(0), false);
+  game.trainingZeroCd = true;
+  owner.invulnTimer = 0;
+  assert.equal(game.summonAssist(0), true);
+  assert.deepEqual(game.assistCharges, [0, 2]);
+  assert.equal(game.assistCooldowns[0], 0);
+  game.dismissAssists();
+  owner.state = 'hitstun';
+  owner.hitsTakenInCombo = 2;
+  assert.equal(game.summonAssist(0), true);
+  assert.deepEqual(game.assistCharges, [0, 2]);
+});
+
+test('online practice options apply cooldown, health and Storm to both sides', () => {
+  const { attacker, target } = makeMatch();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, matchMode: 'online_host',
+    practiceOptions: { zeroCd: true, fullStorm: true, autoHp: true },
+  });
+  for (const fighter of [attacker, target]) {
+    fighter.hp -= 100;
+    fighter.stormGauge = 12;
+    fighter.skillCooldowns.fill(8);
+    fighter.dashCooldown = 4;
+  }
+  game.applyPracticeOptions(0.1);
+  for (const fighter of [attacker, target]) {
+    assert.equal(fighter.hp, fighter.maxHp);
+    assert.equal(fighter.stormGauge, 100);
+    assert.deepEqual(fighter.skillCooldowns, [0, 0, 0, 0]);
+    assert.equal(fighter.dashCooldown, 0);
+  }
 });

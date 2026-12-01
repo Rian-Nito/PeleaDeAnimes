@@ -44,4 +44,6 @@ No menu, **Guia de golpes** mostra os comandos configurados, categorias e descri
 
 O painel de diagnóstico mostra RTT no online, distância e diferença de altura, estado e tempo restante dos lutadores, HP, Storm, invulnerabilidade, recargas e último contato registrado. Host e Guest podem abrir o painel independentemente.
 
-Na HUD de partida, as skills ficam abaixo das barras do lado local. A tecla e o nome continuam visíveis enquanto a recarga aparece em segundos. O retrato maior do assist mostra quando está em campo, a recarga e os dois usos de Combo Breaker.
+Na HUD de partida, as skills do jogador local ficam no centro inferior, com ícones de categoria e recarga sobre o ícone. O jogador local aparece no topo esquerdo, inclusive como Guest. O tempo de recarga do assist aparece junto do retrato, e as duas cargas compartilhadas entre ataque do assist e Combo Breaker ficam ao lado do retrato. No treino, clique em Treino ou pressione T para abrir e recolher o painel.
+
+No treino, CD Zero inclui o assist e o breaker. O dummy pode pular, tentar parry ou recuar com backdash. A distância escolhida é usada ao resetar as posições. No online, F2 abre o diagnóstico para os dois. O Host pode ativar Modo teste, CD Zero, Storm 100%, Auto-vida ou Resetar luta. O modo teste pausa o cronômetro e o nocaute não dá ponto.

@@ -1147,7 +1147,15 @@ export class Fighter {
     return false;
   }
 
-  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+  public clearPracticeCooldowns() {
+    this.skillCooldowns.fill(0);
+    this.globalSkillLock = 0;
+    this.dashCooldown = 0;
+    this.parryCooldown = 0;
+    this.vanishCooldown = 0;
+  }
+
+  public canUseSkill(slot: number): boolean {
     if (slot < 0 || slot > 3) return false;
     if (this.isBlocking) return false;
     if (this.globalSkillLock > 0) return false;
@@ -1157,6 +1165,12 @@ export class Fighter {
 
     const skill = this.activeSkills[slot];
     if (skill.skillCommitment && (!this.onGround || isCancel)) return false;
+    return true;
+  }
+
+  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+    if (!this.canUseSkill(slot)) return false;
+    const skill = this.activeSkills[slot];
     const isGuardCounter = this.counterWindowTimer > 0;
     const skillStartup = skill.startup * (isGuardCounter ? 0.8 : 1);
     this.counterWindowTimer = 0;

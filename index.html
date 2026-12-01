@@ -268,36 +268,41 @@
       <div class="top-bars">
         <!-- Player 1 Bar -->
         <div class="fighter-hud p1-hud">
-          <div class="fighter-meta">
-            <div class="fighter-portrait-cluster">
-              <div class="portrait" id="p1-portrait"></div>
-              <div class="hud-assist-badge on-cooldown" id="p1-assist-portrait" title="Assistência P1">
+          <div class="portrait" id="p1-portrait"></div>
+          <div class="fighter-resources">
+            <div class="fighter-meta">
+              <div class="name-block">
+                <div class="fighter-name" id="p1-name">GOJO</div>
+                <div class="fighter-title" id="p1-title">O Mais Forte</div>
+              </div>
+              <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
+            </div>
+            <div class="hp-bar-outer">
+              <div class="hp-bar-under" id="p1-hp-under"></div>
+              <div class="hp-bar-damage" id="p1-hp-trail"></div>
+              <div class="hp-bar-fill" id="p1-hp-fill"></div>
+              <span class="hp-text" id="p1-hp-text">2400 / 2400</span>
+            </div>
+            <div class="hp-pips-row" id="p1-hp-pips"></div>
+            <div class="sub-bars">
+              <div class="guard-bar-outer" title="Guarda">
+                <div class="guard-bar-fill" id="p1-guard-fill"></div>
+              </div>
+              <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
+                <div class="storm-bar-fill" id="p1-storm-fill"></div>
+                <span class="storm-label" id="p1-storm-text">STORM 0%</span>
+              </div>
+            </div>
+          </div>
+          <div class="fighter-support">
+            <div class="hud-assist-badge on-cooldown" id="p1-assist-portrait" title="Assistência P1">
                 <img alt="" />
                 <span class="hud-assist-key" id="p1-assist-key">Q</span>
                 <span class="hud-assist-status">PRONTO</span>
-                <span class="hud-assist-breakers">BREAKER 2/2</span>
               </div>
-            </div>
-            <div class="name-block">
-              <div class="fighter-name" id="p1-name">GOJO</div>
-              <div class="fighter-title" id="p1-title">O Mais Forte</div>
-            </div>
-            <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
-          </div>
-          <div class="hp-bar-outer">
-            <div class="hp-bar-under" id="p1-hp-under"></div>
-            <div class="hp-bar-damage" id="p1-hp-trail"></div>
-            <div class="hp-bar-fill" id="p1-hp-fill"></div>
-            <span class="hp-text" id="p1-hp-text">2400 / 2400</span>
-          </div>
-          <div class="hp-pips-row" id="p1-hp-pips"></div>
-          <div class="sub-bars">
-            <div class="guard-bar-outer" title="Guarda">
-              <div class="guard-bar-fill" id="p1-guard-fill"></div>
-            </div>
-            <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
-              <div class="storm-bar-fill" id="p1-storm-fill"></div>
-              <span class="storm-label" id="p1-storm-text">STORM 0%</span>
+            <div class="hud-breaker" id="p1-breaker" aria-label="2 de 2 cargas de assistência">
+              <span class="hud-breaker-label">Cargas Q</span>
+              <span class="hud-breaker-pips" aria-hidden="true"><i></i><i></i></span>
             </div>
           </div>
         </div>
@@ -313,42 +318,48 @@
           </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
           <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
+          <div id="practice-indicator" class="practice-indicator hidden">Modo teste</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
           <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
         </div>
 
         <!-- Player 2 (CPU) Bar -->
         <div class="fighter-hud p2-hud">
-          <div class="fighter-meta">
-            <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
-            <div class="name-block right">
-              <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
-              <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
+          <div class="portrait" id="p2-portrait"></div>
+          <div class="fighter-resources">
+            <div class="fighter-meta">
+              <div class="name-block right">
+                <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
+                <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
+              </div>
+              <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
             </div>
-            <div class="fighter-portrait-cluster">
-              <div class="portrait" id="p2-portrait"></div>
-              <div class="hud-assist-badge on-cooldown" id="p2-assist-portrait" title="Assistência P2">
-                <img alt="" />
-                <span class="hud-assist-key" id="p2-assist-key">Q</span>
-                <span class="hud-assist-status">PRONTO</span>
-                <span class="hud-assist-breakers">BREAKER 2/2</span>
+            <div class="hp-bar-outer">
+              <div class="hp-bar-under" id="p2-hp-under"></div>
+              <div class="hp-bar-damage" id="p2-hp-trail"></div>
+              <div class="hp-bar-fill" id="p2-hp-fill"></div>
+              <span class="hp-text" id="p2-hp-text">3000 / 3000</span>
+            </div>
+            <div class="hp-pips-row right" id="p2-hp-pips"></div>
+            <div class="sub-bars">
+              <div class="storm-bar-outer">
+                <div class="storm-bar-fill" id="p2-storm-fill"></div>
+                <span class="storm-label" id="p2-storm-text">STORM 0%</span>
+              </div>
+              <div class="guard-bar-outer">
+                <div class="guard-bar-fill" id="p2-guard-fill"></div>
               </div>
             </div>
           </div>
-          <div class="hp-bar-outer">
-            <div class="hp-bar-under" id="p2-hp-under"></div>
-            <div class="hp-bar-damage" id="p2-hp-trail"></div>
-            <div class="hp-bar-fill" id="p2-hp-fill"></div>
-            <span class="hp-text" id="p2-hp-text">3000 / 3000</span>
-          </div>
-          <div class="hp-pips-row right" id="p2-hp-pips"></div>
-          <div class="sub-bars">
-            <div class="storm-bar-outer">
-              <div class="storm-bar-fill" id="p2-storm-fill"></div>
-              <span class="storm-label" id="p2-storm-text">STORM 0%</span>
-            </div>
-            <div class="guard-bar-outer">
-              <div class="guard-bar-fill" id="p2-guard-fill"></div>
+          <div class="fighter-support">
+            <div class="hud-assist-badge on-cooldown" id="p2-assist-portrait" title="Assistência P2">
+                <img alt="" />
+                <span class="hud-assist-key" id="p2-assist-key">Q</span>
+                <span class="hud-assist-status">PRONTO</span>
+              </div>
+            <div class="hud-breaker" id="p2-breaker" aria-label="2 de 2 cargas de assistência">
+              <span class="hud-breaker-label">Breaker</span>
+              <span class="hud-breaker-pips" aria-hidden="true"><i></i><i></i></span>
             </div>
           </div>
         </div>
@@ -364,9 +375,21 @@
       <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
       <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
 
-      <pre id="combat-debug" class="combat-debug hidden" aria-label="Diagnóstico de combate"></pre>
+      <section id="combat-debug" class="combat-debug hidden" aria-label="Diagnóstico de combate">
+        <pre id="combat-debug-data"></pre>
+        <div class="debug-controls hidden" id="debug-controls">
+          <button id="debug-practice" type="button" aria-pressed="false">Modo teste online</button>
+          <div class="debug-options hidden" id="debug-options">
+            <button type="button" data-practice="zeroCd" aria-pressed="false">CD Zero</button>
+            <button type="button" data-practice="fullStorm" aria-pressed="false">Storm 100%</button>
+            <button type="button" data-practice="autoHp" aria-pressed="false">Auto-vida</button>
+            <button type="button" id="debug-reset">Resetar luta</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Training Mode Control Panel (visible only in Training Mode) -->
+      <button type="button" id="training-toggle" class="training-toggle hidden" aria-controls="training-panel" aria-expanded="false">Treino <kbd>T</kbd></button>
       <div id="training-panel" class="training-panel hidden">
         <div class="tp-header">
           <span>MODO TREINO</span>
@@ -379,6 +402,9 @@
             <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
             <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
             <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
+            <button class="tp-btn" data-dummy="jump">PULAR</button>
+            <button class="tp-btn" data-dummy="parry">PARRY</button>
+            <button class="tp-btn" data-dummy="backdash">BACKDASH</button>
           </div>
         </div>
         <div class="tp-section">
@@ -395,38 +421,47 @@
           <div class="tp-stat-row"><span>COMBO MÁX.</span><strong id="tp-max-combo">0 DMG</strong></div>
           <div class="tp-stat-row"><span>DUMMY STATE</span><strong id="tp-dummy-state">IDLE</strong></div>
         </div>
+        <label class="tp-distance">Distância no reset
+          <select id="tp-distance"><option value="4">Perto</option><option value="10">Média</option><option value="22.627" selected>Longe</option></select>
+        </label>
         <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
       </div>
 
-      <!-- Local skills below the fighter HUD -->
-      <div class="hotbar-container combat-skills">
+      <!-- Local skill dock -->
+      <div class="hotbar-container combat-skills" aria-label="Habilidades do jogador local">
         <div class="skill-slot" data-slot="0">
+          <span class="skill-icon" aria-hidden="true">◈</span>
           <div class="skill-key" id="skill-key-0">1</div>
           <div class="skill-name" id="skill-name-0">Azul</div>
           <div class="skill-cd" id="skill-cd-0"></div>
         </div>
         <div class="skill-slot" data-slot="1">
+          <span class="skill-icon" aria-hidden="true">▣</span>
           <div class="skill-key" id="skill-key-1">2</div>
           <div class="skill-name" id="skill-name-1">Vermelho</div>
           <div class="skill-cd" id="skill-cd-1"></div>
         </div>
         <div class="skill-slot" data-slot="2">
+          <span class="skill-icon" aria-hidden="true">➤</span>
           <div class="skill-key" id="skill-key-2">3</div>
           <div class="skill-name" id="skill-name-2">Teleporte</div>
           <div class="skill-cd" id="skill-cd-2"></div>
         </div>
         <div class="skill-slot" data-slot="3">
+          <span class="skill-icon" aria-hidden="true">✦</span>
           <div class="skill-key" id="skill-key-3">4</div>
           <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
           <div class="skill-cd" id="skill-cd-3"></div>
         </div>
-        <div class="skill-divider"></div>
+
         <div class="skill-slot special-slot" id="slot-awaken">
+          <span class="skill-icon" aria-hidden="true">◇</span>
           <div class="skill-key" id="awaken-key">G</div>
           <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
           <div class="skill-cd" id="awaken-cd"></div>
         </div>
         <div class="skill-slot ult-slot" id="slot-ult">
+          <span class="skill-icon" aria-hidden="true">◆</span>
           <div class="skill-key" id="ult-key">R</div>
           <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
           <div class="skill-cd" id="ult-cd"></div>

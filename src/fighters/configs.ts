@@ -242,6 +242,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'blue',
         category: 'utility',
+        hudName: 'Azul',
         tags: ['combo-starter', 'area-control'],
         name: 'Azul (Atração)',
         cooldown: 7.5,
@@ -256,6 +257,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'teleport',
         category: 'engage',
+        hudName: 'Teleporte',
         tags: ['mobility', 'combo-extender'],
         name: 'Infinito / Teleporte',
         cooldown: 7.5,
@@ -270,6 +272,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'purple',
         category: 'signature',
+        hudName: 'Vazio Roxo',
         tags: ['damage', 'finisher'],
         name: 'Vazio Roxo',
         cooldown: 14.0,
@@ -311,6 +314,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'blue',
         category: 'utility',
+        hudName: 'Azul',
         tags: ['combo-starter', 'area-control'],
         name: 'Azul (Controle)',
         cooldown: 8.0,
@@ -326,6 +330,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'teleport',
         category: 'engage',
+        hudName: 'Teleporte',
         tags: ['mobility', 'combo-extender'],
         name: 'Teleporte / Queima-Roupa',
         cooldown: 6.5,
@@ -340,6 +345,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'purple',
         category: 'signature',
+        hudName: 'Vazio Roxo',
         tags: ['damage', 'finisher'],
         name: 'Vazio Roxo (Laser)',
         cooldown: 12.0,
@@ -457,6 +463,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'bisento_spin',
         category: 'utility',
+        hudName: 'Murakumogiri',
         tags: ['area-control', 'multi-hit'],
         name: 'Giro Murakumogiri',
         cooldown: 10.0,
@@ -472,6 +479,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'seaquake',
         category: 'engage',
+        hudName: 'Propulsão',
         tags: ['damage', 'mobility', 'finisher'],
         name: 'Propulsão Sísmica',
         cooldown: 11.0,
@@ -512,6 +520,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'triple_tsunami',
         category: 'offense',
+        hudName: 'Tsunamis',
         tags: ['projectile', 'area-control', 'multi-hit'],
         name: '3 Mini Tsunamis',
         cooldown: 8.0,
@@ -555,6 +564,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'bisento_quake_combo',
         category: 'signature',
+        hudName: 'Bisento Quake',
         tags: ['damage', 'mobility', 'multi-hit'],
         name: 'Bisento + Quake',
         cooldown: 10.5,
@@ -657,6 +667,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'drill_rush',
         category: 'offense',
+        hudName: 'Avanço',
         tags: ['damage', 'mobility', 'projectile'],
         name: 'Avanço Perfurador',
         cooldown: 7.5,
@@ -672,6 +683,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'core_throw',
         category: 'utility',
+        hudName: 'Broca Alta',
         tags: ['counter', 'defense'],
         name: 'Broca Ascendente',
         cooldown: 8.0,
@@ -701,6 +713,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'drill_barrage',
         category: 'signature',
+        hudName: 'Chuva Brocas',
         tags: ['area-control', 'combo-starter'],
         name: 'Chuva de Brocas',
         cooldown: 13.0,
@@ -741,6 +754,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'spiral_boomerang',
         category: 'utility',
+        hudName: 'Barreira',
         tags: ['defense', 'multi-hit', 'area-control'],
         name: 'Barreira Perfurante',
         cooldown: 8.0,
@@ -757,6 +771,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'tengen_upper',
         category: 'engage',
+        hudName: 'Gancho Toppa',
         tags: ['mobility', 'combo-starter'],
         name: 'Gancho Tengen Toppa',
         cooldown: 8.5,
@@ -771,6 +786,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'arc_gurren_barrage',
         category: 'signature',
+        hudName: 'Brocas Cósmicas',
         tags: ['area-control', 'combo-starter'],
         name: 'Brocas Cósmicas',
         cooldown: 12.5,
@@ -876,6 +892,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'divergent_fist',
         category: 'offense',
+        hudName: 'Divergente',
         tags: ['damage', 'multi-hit', 'combo-starter'],
         name: 'Punho Divergente',
         cooldown: 7.0,
@@ -890,6 +907,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'manji_kick',
         category: 'utility',
+        hudName: 'Manji',
         tags: ['counter', 'combo-starter'],
         name: 'Chute Manji',
         cooldown: 8.5,
@@ -904,6 +922,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'cursed_rush',
         category: 'engage',
+        hudName: 'Rajada',
         tags: ['mobility', 'multi-hit', 'combo-extender'],
         name: 'Rajada Marcial',
         cooldown: 8.0,
@@ -918,6 +937,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'black_flash',
         category: 'signature',
+        hudName: 'Kokusen',
         tags: ['damage', 'finisher'],
         name: 'Kokusen (Black Flash)',
         cooldown: 12.0,
@@ -957,6 +977,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'sukuna_rush',
         category: 'utility',
+        hudName: 'Corte em Teia',
         tags: ['area-control'],
         name: 'Corte em Teia',
         cooldown: 9.0,
@@ -985,6 +1006,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'fuga_arrow',
         category: 'signature',
+        hudName: 'Fuga',
         tags: ['projectile', 'finisher'],
         name: 'Fuga (Flecha de Fogo)',
         cooldown: 13.0,

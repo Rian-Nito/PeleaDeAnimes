@@ -32,7 +32,7 @@ const ASSIST_COOLDOWN = 14;
 const ASSIST_COMBO_COOLDOWN = 16;
 const ASSIST_ACTIVE_DURATION = 2.5;
 const ASSIST_MAX_DISTANCE = 14;
-const ASSIST_BREAKER_LIMIT = 2;
+const ASSIST_CHARGE_LIMIT = 2;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -150,7 +150,7 @@ export class BattleGame {
   private assistFighters: [Fighter | null, Fighter | null] = [null, null];
   private assistIds: [FighterId, FighterId] = ['whitebeard', 'gojo'];
   private assistActiveTimers: [number, number] = [0, 0];
-  private assistBreakerCharges: [number, number] = [ASSIST_BREAKER_LIMIT, ASSIST_BREAKER_LIMIT];
+  private assistCharges: [number, number] = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
   private assistCooldowns: [number, number] = [0, 0];
   private assistCooldownDurations: [number, number] = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
   private academyAssistStacks: [number, number] = [0, 0];
@@ -162,6 +162,8 @@ export class BattleGame {
   private debugVisible = false;
   private debugRefresh = 0;
   private debugLastContact = '';
+  private practiceOptions: StateSyncPayload['practiceOptions'];
+  private trainingStartDistance = Math.sqrt(512);
   private difficulty: MatchConfig['difficulty'] = 'normal';
   private aiAssistSeenHit = false;
   private ai: FighterAI | null = null;
@@ -194,7 +196,10 @@ export class BattleGame {
   private trainingInfStorm = true;
   private trainingZeroCd = false;
   private trainingAutoHp = true;
-  private trainingPanelVisible = true;
+  private trainingPanelVisible = false;
+  private guestSkillInputMask: number | undefined;
+  private assistViews: Array<{ status: HTMLElement | null; image: HTMLImageElement | null; breaker: HTMLElement | null }> = [];
+  private lastHudSkillStates = ['', '', '', ''];
   private trainingMaxComboDmg = 0;
   private trainingLastHitText = '—';
   private trainingFrameDataText = '—';
@@ -585,8 +590,19 @@ export class BattleGame {
     this.p1PedestalRing.rotation.z += dt * 0.9;
     this.p2PedestalRing.rotation.z -= dt * 0.9;
   }
+  private syncTrainingPanel() {
+    const training = this.matchMode === 'training' && this.running;
+    const toggle = document.getElementById('training-toggle');
+    toggle?.classList.toggle('hidden', !training);
+    toggle?.setAttribute('aria-expanded', String(training && this.trainingPanelVisible));
+    this.hud.trainingPanel?.classList.toggle('hidden', !training || !this.trainingPanelVisible);
+  }
   private bindTrainingUi() {
     const { signal } = this.abortController;
+    document.getElementById('training-toggle')?.addEventListener('click', () => {
+      this.trainingPanelVisible = !this.trainingPanelVisible;
+      this.syncTrainingPanel();
+    }, { signal });
     const dummyBtns = document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn');
     dummyBtns.forEach((btn) => {
       btn.addEventListener(
@@ -622,6 +638,30 @@ export class BattleGame {
     toggleBtn('tp-zero-cd', () => this.trainingZeroCd, (v) => (this.trainingZeroCd = v));
     toggleBtn('tp-auto-hp', () => this.trainingAutoHp, (v) => (this.trainingAutoHp = v));
 
+    document.querySelector<HTMLSelectElement>('#tp-distance')?.addEventListener('change', (event) => {
+      this.trainingStartDistance = Number((event.currentTarget as HTMLSelectElement).value);
+      this.resetTrainingPositions();
+    }, { signal });
+    const isHost = () => this.running && !this.matchEnded && this.matchMode === 'online_host';
+    document.getElementById('debug-practice')?.addEventListener('click', () => {
+      if (!isHost()) return;
+      this.practiceOptions = this.practiceOptions ? undefined : { zeroCd: false, fullStorm: false, autoHp: false };
+      this.resetPracticePositions(10);
+      this.debugRefresh = 0;
+      this.combatCallbacks.onToast(this.practiceOptions ? 'MODO TESTE ATIVO' : 'MODO TESTE ENCERRADO', '#9ddcff');
+    }, { signal });
+    document.querySelectorAll<HTMLButtonElement>('#debug-options [data-practice]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (!isHost() || !this.practiceOptions) return;
+        const option = button.dataset.practice as keyof NonNullable<StateSyncPayload['practiceOptions']>;
+        this.practiceOptions[option] = !this.practiceOptions[option];
+        this.debugRefresh = 0;
+      }, { signal });
+    });
+    document.getElementById('debug-reset')?.addEventListener('click', () => {
+      if (isHost() && this.practiceOptions) this.resetPracticePositions(10);
+    }, { signal });
+
     document.getElementById('tp-reset-btn')?.addEventListener(
       'click',
       () => {
@@ -632,14 +672,26 @@ export class BattleGame {
   }
 
   private resetTrainingPositions() {
-    if (this.matchMode !== 'training' || !this.p1 || !this.p2) return;
+    if (this.matchMode !== 'training') return;
+    this.resetPracticePositions(this.trainingStartDistance);
+    if (this.p1 && this.trainingInfStorm) this.p1.stormGauge = 100;
+    this.p2?.setBlocking(this.dummyMode === 'block');
+  }
+
+  private resetPracticePositions(distance: number) {
+    if (!this.p1 || !this.p2) return;
+    const half = distance / (2 * Math.SQRT2);
     this.localRenderReady = false;
     this.vfx.clear();
     this.clearTowerEntities();
-    this.p1.resetForTraining(new THREE.Vector3(-8, 0, 8), this.p2);
-    this.p2.resetForTraining(new THREE.Vector3(8, 0, -8), this.p1);
-    if (this.trainingInfStorm && !this.p1.awakened) this.p1.stormGauge = 100;
-    this.p2.setBlocking(this.dummyMode === 'block');
+    this.dismissAssists();
+    this.p1.resetForTraining(new THREE.Vector3(-half, 0, half), this.p2);
+    this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
+    this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
+    this.assistCooldowns = [0, 0];
+    this.p2ComboCount = 0;
+    this.p2ComboDamage = 0;
+    this.p2ComboTimer = 0;
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
@@ -740,19 +792,29 @@ export class BattleGame {
       ? this.assistFighters[side]?.rig.root.visible === true : this.assistActiveTimers[side] > 0;
     element.classList.toggle('ready', cooldown <= 0 && !assistActive);
     element.classList.toggle('assist-active', assistActive);
-    const status = element.querySelector<HTMLElement>('.hud-assist-status');
-    const statusText = assistActive ? 'EM CAMPO' : cooldown > 0 ? cooldown.toFixed(1) + ' s' : 'PRONTO';
+    const view = this.assistViews[side] ??= {
+      status: element.querySelector('.hud-assist-status'),
+      image: element.querySelector('img'),
+      breaker: document.getElementById(side === 0 ? 'p1-breaker' : 'p2-breaker'),
+    };
+    const { status, image: img, breaker } = view;
+    const statusText = assistActive ? 'Em campo' : this.assistCharges[side] <= 0 && !this.zeroCooldowns
+      ? 'Sem carga' : cooldown > 0 ? cooldown.toFixed(1) + ' s' : 'Pronto';
     if (status && status.textContent !== statusText) status.textContent = statusText;
-    const charge = element.querySelector<HTMLElement>('.hud-assist-breakers');
-    const count = this.assistBreakerCharges[side];
-    const chargeText = 'BREAKER ' + count + '/2';
-    if (charge && charge.textContent !== chargeText) charge.textContent = chargeText;
-    element.classList.toggle('breaker-empty', count === 0);
+    const count = this.assistCharges[side];
+    const chargeText = this.zeroCooldowns ? 'Assistência e breaker com uso ilimitado' : count + ' de 2 cargas de assistência';
+    const visibleCharges = this.zeroCooldowns ? '2' : String(count);
+    if (breaker?.dataset.charges !== visibleCharges || breaker?.getAttribute('aria-label') !== chargeText) {
+      if (breaker) {
+        breaker.dataset.charges = visibleCharges;
+        breaker.classList.toggle('unlimited', this.zeroCooldowns);
+        breaker.setAttribute('aria-label', chargeText);
+      }
+    }
     const fighter = side === 0 ? this.p1 : this.p2;
     const opponent = side === 0 ? this.p2 : this.p1;
-    element.classList.toggle('breaker-ready', count > 0 && !assistActive &&
+    breaker?.classList.toggle('breaker-ready', (count > 0 || this.zeroCooldowns) && !assistActive &&
       fighter?.canUseAssistBreaker === true && opponent?.state !== 'ultimate');
-    const img = element.querySelector('img');
     const fighterConfig = FIGHTER_CONFIGS[fighterId];
     if (img && img.dataset.fighterId !== fighterId) {
       img.src = getPortraitUrl(fighterId);
@@ -774,11 +836,15 @@ export class BattleGame {
     this.academyDumbbells[side]?.scale.setScalar(1 + stacks * 0.16);
   }
 
+  private get zeroCooldowns(): boolean {
+    return this.matchMode === 'training' ? this.trainingZeroCd : this.practiceOptions?.zeroCd === true;
+  }
+
   private tryAssistBreaker(side: 0 | 1, owner: Fighter, attacker: Fighter, assist: Fighter): boolean {
-    if (this.assistBreakerCharges[side] <= 0 || this.assistActiveTimers[side] > 0 ||
+    if ((!this.zeroCooldowns && this.assistCharges[side] <= 0) || this.assistActiveTimers[side] > 0 ||
       !owner.canUseAssistBreaker || attacker.state === 'ultimate') return false;
 
-    this.assistBreakerCharges[side]--;
+    if (!this.zeroCooldowns) this.assistCharges[side]--;
     owner.escapeWithAssist();
     const dx = attacker.position.x - owner.position.x;
     const dz = attacker.position.z - owner.position.z;
@@ -786,7 +852,7 @@ export class BattleGame {
       (attacker.state === 'attack' || attacker.state === 'skill' || attacker.state === 'dash')) {
       attacker.receiveAssistBreaker(owner);
     }
-    const cooldown = Math.max(this.assistCooldowns[side], ASSIST_COOLDOWN);
+    const cooldown = this.zeroCooldowns ? 0 : Math.max(this.assistCooldowns[side], ASSIST_COOLDOWN);
     this.assistCooldowns[side] = cooldown;
     this.assistCooldownDurations[side] = Math.max(this.assistCooldownDurations[side], cooldown);
     assist.clearAssistAction();
@@ -809,6 +875,7 @@ export class BattleGame {
     this.combatCallbacks.onHitstop(0.075);
     this.combatCallbacks.onShake(0.46);
     this.combatCallbacks.onToast('COMBO BREAKER!', '#7eeeff');
+    if (this.matchMode === 'online_host') this.net?.send({ type: 'event_feel', breakerSlot: side });
     sound.parry();
     if (side === 0) {
       this.p2ComboCount = 0;
@@ -827,7 +894,8 @@ export class BattleGame {
     const assist = this.assistFighters[side];
     if (!owner || !target || !assist || this.roundTransitionTimer > 0) return false;
     if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
-    if (this.assistCooldowns[side] > 0 || this.assistActiveTimers[side] > 0) return false;
+    if (this.assistActiveTimers[side] > 0 || (!this.zeroCooldowns &&
+      (this.assistCooldowns[side] > 0 || this.assistCharges[side] <= 0))) return false;
     if (
       owner.state === 'knockdown' ||
       owner.state === 'getup' ||
@@ -865,8 +933,10 @@ export class BattleGame {
     assist.rig.root.rotation.y = assist.yaw;
     assist.rig.root.visible = true;
     this.assistActiveTimers[side] = ASSIST_ACTIVE_DURATION;
-    this.assistCooldowns[side] = isComboExtender ? ASSIST_COMBO_COOLDOWN : ASSIST_COOLDOWN;
-    this.assistCooldownDurations[side] = this.assistCooldowns[side];
+    if (!this.zeroCooldowns) this.assistCharges[side]--;
+    const cooldown = isComboExtender ? ASSIST_COMBO_COOLDOWN : ASSIST_COOLDOWN;
+    this.assistCooldowns[side] = this.zeroCooldowns ? 0 : cooldown;
+    this.assistCooldownDurations[side] = cooldown;
     this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
     this.vfx.spawnShockwave(assist.position, assist.config.accentHex, 3.4, 0.34);
 
@@ -881,7 +951,7 @@ export class BattleGame {
 
   private updateAssists(dt: number) {
     for (const side of [0, 1] as const) {
-      this.assistCooldowns[side] = Math.max(0, this.assistCooldowns[side] - dt);
+      this.assistCooldowns[side] = this.zeroCooldowns ? 0 : Math.max(0, this.assistCooldowns[side] - dt);
       const assist = this.assistFighters[side];
       const target = side === 0 ? this.p2 : this.p1;
       if (!assist || !target || this.assistActiveTimers[side] <= 0) continue;
@@ -1016,14 +1086,8 @@ export class BattleGame {
           p2Assist.rig.root.visible = msg.p2AssistActive ?? false;
         }
         if (msg.p1AssistCooldown !== undefined) this.assistCooldowns[0] = msg.p1AssistCooldown;
-        if (msg.assistBreakerCharges) {
-          if (msg.assistBreakerCharges[0] < this.assistBreakerCharges[0]) {
-            this.comboCount = 0;
-            this.comboDamage = 0;
-            this.comboTimer = 0;
-          }
-          this.assistBreakerCharges = [...msg.assistBreakerCharges];
-        }
+        if (msg.assistCharges) this.assistCharges = [...msg.assistCharges];
+        this.practiceOptions = msg.practiceOptions;
         if (msg.p2AssistCooldown !== undefined) this.assistCooldowns[1] = msg.p2AssistCooldown;
         if (msg.p1AssistCooldownDuration !== undefined) this.assistCooldownDurations[0] = msg.p1AssistCooldownDuration;
         if (msg.p2AssistCooldownDuration !== undefined) this.assistCooldownDurations[1] = msg.p2AssistCooldownDuration;
@@ -1042,6 +1106,11 @@ export class BattleGame {
           this.showToast('CONEXÃO RESTABELECIDA!', '#4ade80');
         }
       } else if (msg.type === 'event_feel') {
+        if (msg.breakerSlot === 0) {
+          this.comboCount = 0;
+          this.comboDamage = 0;
+          this.comboTimer = 0;
+        }
         if (msg.shake) this.shakeIntensity = Math.max(this.shakeIntensity, msg.shake);
         if (msg.hitstop) this.hitstopTimer = Math.max(this.hitstopTimer, msg.hitstop);
         if (msg.fovKick) this.fovKick = Math.max(this.fovKick, msg.fovKick);
@@ -1139,6 +1208,7 @@ export class BattleGame {
       attackStartup: f.attackStartup,
       attackDuration: f.attackDuration,
       actionRecovery: f.actionRecovery,
+      skillInputMask: f.activeSkills.reduce((mask, _, slot) => mask | (f.canUseSkill(slot) ? 1 << slot : 0), 0),
       stateRemaining: Math.round(Math.max(0, f.stateTimer) * 100) / 100,
       invulnerabilityRemaining: Math.round(f.invulnTimer * 100) / 100,
       comboHitsTaken: f.hitsTakenInCombo,
@@ -1174,7 +1244,8 @@ export class BattleGame {
       p2AssistActive: this.assistActiveTimers[1] > 0,
       p1AssistCooldown: this.assistCooldowns[0],
       p2AssistCooldown: this.assistCooldowns[1],
-      assistBreakerCharges: [...this.assistBreakerCharges],
+      assistCharges: [...this.assistCharges],
+      practiceOptions: this.practiceOptions,
       p1AssistCooldownDuration: this.assistCooldownDurations[0],
       p2AssistCooldownDuration: this.assistCooldownDurations[1],
       p2ComboCount: this.p2ComboCount,
@@ -1296,6 +1367,7 @@ export class BattleGame {
     f.attackStartup = s.attackStartup;
     f.attackDuration = s.attackDuration || 0.36;
     f.guestActionRecovery = s.actionRecovery ?? 0;
+    if (!isP1 && !isAssist) this.guestSkillInputMask = s.skillInputMask;
     f.stateTimer = s.stateRemaining ?? 0;
     f.invulnTimer = s.invulnerabilityRemaining ?? 0;
     f.hitsTakenInCombo = s.comboHitsTaken ?? 0;
@@ -1362,7 +1434,7 @@ export class BattleGame {
         const isBoundAction = Object.values(this.keybinds).includes(code);
         if (!isBoundAction && code === 'KeyT' && this.matchMode === 'training') {
           this.trainingPanelVisible = !this.trainingPanelVisible;
-          this.hud.trainingPanel?.classList.toggle('hidden', !this.trainingPanelVisible);
+          this.syncTrainingPanel();
         } else if (!isBoundAction && code === 'Backspace' && this.matchMode === 'training') {
           e.preventDefault();
           this.resetTrainingPositions();
@@ -1385,6 +1457,7 @@ export class BattleGame {
     this.canvas.addEventListener(
       'mousedown',
       (e) => {
+        if (e.target instanceof Element && e.target.closest('#training-panel, #training-toggle, #debug-controls')) return;
         if (!this.running && this.armoryFocusId && e.button === 0) {
           this.armoryDragging = true;
           this.armoryLastMouseX = e.clientX;
@@ -1534,7 +1607,7 @@ export class BattleGame {
           this.trainingFrameDataText = `${stF}f / ${totF}f`;
         }
         if (defender.hp <= 0 && !this.matchEnded && this.roundTransitionTimer <= 0) {
-          if (this.matchMode === 'training') {
+          if (this.matchMode === 'training' || this.practiceOptions) {
             defender.hp = defender.maxHp;
           } else {
             const winningFighter = attacker.slotIndex === 0 ? this.p1 : this.p2;
@@ -1659,10 +1732,11 @@ export class BattleGame {
     this.assistFighters[1]!.rig.root.visible = false;
     this.assistActiveTimers = [0, 0];
     this.assistCooldowns = [0, 0];
-    this.assistBreakerCharges = [ASSIST_BREAKER_LIMIT, ASSIST_BREAKER_LIMIT];
+    this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
     this.assistCooldownDurations = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
     this.difficulty = config.difficulty;
     this.debugLastContact = '';
+    this.practiceOptions = undefined;
     this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
@@ -1721,6 +1795,8 @@ export class BattleGame {
     this.lastSpeedlinesVisible = false;
     this.lastSkillNames.fill('');
     this.lastSkillCdTexts.fill('__dirty__');
+    this.lastHudSkillStates.fill('');
+    this.guestSkillInputMask = undefined;
     this.lastUltSlotName = '';
     this.lastPingText = '';
     this.lastP1StormText = '';
@@ -1764,7 +1840,9 @@ export class BattleGame {
     if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = 'LOCK-ON: ON';
     const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest';
     this.hud.netPingPill?.classList.toggle('hidden', !isOnline);
-    this.hud.trainingPanel?.classList.toggle('hidden', this.matchMode !== 'training' || !this.trainingPanelVisible);
+    this.trainingPanelVisible = false;
+    this.syncTrainingPanel();
+    document.getElementById('hud')?.classList.toggle('guest-view', this.matchMode === 'online_guest');
     if (this.matchMode === 'training') {
       this.p2.setBlocking(this.dummyMode === 'block');
     }
@@ -1787,6 +1865,7 @@ export class BattleGame {
     this.showcaseGroup.visible = true;
     this.hud.cinematicBanner?.classList.add('hidden');
     this.hud.trainingPanel?.classList.add('hidden');
+    document.getElementById('training-toggle')?.classList.add('hidden');
     this.hud.netPingPill?.classList.add('hidden');
   }
 
@@ -2589,6 +2668,7 @@ export class BattleGame {
     const textEl = isP1 ? this.hud.p1HpText : this.hud.p2HpText;
 
     if (fillEl) {
+      fillEl.parentElement?.classList.toggle('health-critical', hp > 0 && hp / maxHp <= 0.22);
       fillEl.style.width = `${Math.max(0, fillPct)}%`;
       fillEl.style.background = HP_BAR_GRADIENTS[Math.min(activeIdx, HP_BAR_GRADIENTS.length - 1)];
     }
@@ -2631,8 +2711,19 @@ export class BattleGame {
     if (this.debugRefresh > 0) return;
     this.debugRefresh = 0.1;
     const panel = document.getElementById('combat-debug');
-    if (!panel) return;
+    const data = document.getElementById('combat-debug-data');
+    if (!panel || !data) return;
     panel.classList.remove('hidden');
+    const host = this.matchMode === 'online_host';
+    document.getElementById('debug-controls')?.classList.toggle('hidden', !host);
+    document.getElementById('debug-options')?.classList.toggle('hidden', !host || !this.practiceOptions);
+    document.getElementById('debug-practice')?.setAttribute('aria-pressed', String(Boolean(this.practiceOptions)));
+    if (host && this.practiceOptions) {
+      document.querySelectorAll<HTMLButtonElement>('#debug-options [data-practice]').forEach((button) => {
+        const option = button.dataset.practice as keyof NonNullable<StateSyncPayload['practiceOptions']>;
+        button.setAttribute('aria-pressed', String(this.practiceOptions?.[option] === true));
+      });
+    }
     const seconds = (time: number) => Math.max(0, time).toFixed(2);
     const summarise = (fighter: Fighter) => {
       const label = fighter.state === 'skill' || fighter.state === 'ultimate' ? ' ' + fighter.activeSkillId :
@@ -2640,11 +2731,15 @@ export class BattleGame {
       return 'P' + (fighter.slotIndex + 1) + ' ' + fighter.config.name + ' | ' + fighter.state + label +
         ' [' + seconds(fighter.stateTimer) + 's]\nHP ' + Math.ceil(fighter.hp) + ' · Storm ' +
         Math.floor(fighter.stormGauge) + '% · inv ' + seconds(fighter.invulnTimer) + 's\nCD 1–4 ' +
-        fighter.skillCooldowns.map(seconds).join(' / ') + ' · assist ' + seconds(this.assistCooldowns[fighter.slotIndex]);
+        fighter.skillCooldowns.map(seconds).join(' / ') + ' · assist ' + seconds(this.assistCooldowns[fighter.slotIndex]) +
+        ' · Q ' + (this.zeroCooldowns ? '∞' : this.assistCharges[fighter.slotIndex] + '/2');
     };
     const gap = Math.hypot(p1.position.x - p2.position.x, p1.position.z - p2.position.z);
     const mode = this.matchMode === 'online_host' ? 'HOST' : this.matchMode === 'online_guest' ? 'GUEST' : 'LOCAL';
-    panel.textContent = mode + ' · F2 fechar' + (this.net?.rttMs ? ' · RTT ' + this.net.rttMs + ' ms' : '') +
+    const options = this.practiceOptions;
+    const practiceLabel = options ? '\nTESTE ONLINE · ' +
+      ([options.zeroCd && 'CD Zero', options.fullStorm && 'Storm 100%', options.autoHp && 'Auto-vida'].filter(Boolean).join(' · ') || 'regras padrão') : '';
+    data.textContent = mode + practiceLabel + ' · F2 fechar' + (this.net?.rttMs ? ' · RTT ' + this.net.rttMs + ' ms' : '') +
       '\nDistância ' + gap.toFixed(2) + ' · Altura Δ ' + Math.abs(p1.position.y - p2.position.y).toFixed(2) +
       '\n\n' + summarise(p1) + '\n\n' + summarise(p2) +
       '\n\nÚltimo contato · ' + (this.debugLastContact || '—');
@@ -2653,6 +2748,7 @@ export class BattleGame {
   private updateHud(dt: number) {
     if (!this.p1 || !this.p2) return;
     this.updateCombatDebug(dt, this.p1, this.p2);
+    document.getElementById('practice-indicator')?.classList.toggle('hidden', !this.practiceOptions);
 
     this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, this.p1.hp, Math.min(1, dt * 4.5));
     this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, this.p2.hp, Math.min(1, dt * 4.5));
@@ -2668,11 +2764,7 @@ export class BattleGame {
       ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s`
       : this.p1.stormExhaustionTimer > 0
         ? `EXAUSTO ${this.p1.stormExhaustionTimer.toFixed(1)}s`
-        : this.p1.stormGauge >= 100
-          ? `PRONTO! [${formatBindLabel(this.keybinds.awaken)}] / [${formatBindLabel(this.keybinds.ultimate)}]`
-          : this.p1.stormGauge >= 50
-            ? `ULT [${formatBindLabel(this.keybinds.ultimate)}] • ${Math.floor(this.p1.stormGauge)}%`
-            : `STORM ${Math.floor(this.p1.stormGauge)}%`;
+        : `Storm ${Math.floor(this.p1.stormGauge)}%`;
     if (p1StormTxt !== this.lastP1StormText) {
       this.lastP1StormText = p1StormTxt;
       if (this.hud.p1StormText) this.hud.p1StormText.textContent = p1StormTxt;
@@ -2685,11 +2777,7 @@ export class BattleGame {
       ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s`
       : this.p2.stormExhaustionTimer > 0
         ? `EXAUSTO ${this.p2.stormExhaustionTimer.toFixed(1)}s`
-        : this.p2.stormGauge >= 100
-          ? `PRONTO! [${formatBindLabel(this.keybinds.awaken)}] / [${formatBindLabel(this.keybinds.ultimate)}]`
-          : this.p2.stormGauge >= 50
-            ? `ULT [${formatBindLabel(this.keybinds.ultimate)}] • ${Math.floor(this.p2.stormGauge)}%`
-            : `STORM ${Math.floor(this.p2.stormGauge)}%`;
+        : `Storm ${Math.floor(this.p2.stormGauge)}%`;
     if (p2StormTxt !== this.lastP2StormText) {
       this.lastP2StormText = p2StormTxt;
       if (this.hud.p2StormText) this.hud.p2StormText.textContent = p2StormTxt;
@@ -2707,32 +2795,49 @@ export class BattleGame {
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     this.hud.hotbarContainer?.classList.toggle('awakened-active', localFighter.awakened);
-    this.hud.hotbarContainer?.classList.toggle('on-right', this.matchMode === 'online_guest');
     this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], this.assistCooldowns[0], this.assistCooldownDurations[0], 0);
     this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], this.assistCooldowns[1], this.assistCooldownDurations[1], 1);
     for (let i = 0; i < 4; i++) {
-      const skillName = localFighter.activeSkills[i].name;
+      const skill = localFighter.activeSkills[i];
+      const skillName = skill.name;
       if (skillName !== this.lastSkillNames[i]) {
         this.lastSkillNames[i] = skillName;
+        this.lastHudSkillStates[i] = '';
         const nameEl = this.hud.skillNames[i];
-        if (nameEl) nameEl.textContent = skillName;
+        if (nameEl) {
+          nameEl.textContent = skill.hudName ?? skillName;
+          nameEl.parentElement?.setAttribute('title', skillName);
+        }
       }
       const cd = localFighter.skillCooldowns[i];
-      const cdText = cd > 0 ? cd.toFixed(1) + ' s' : 'PRONTA';
+      const cdText = cd > 0 ? cd.toFixed(1) : '';
+      const active = localFighter.state === 'skill' && localFighter.activeSkillId === skill.id;
+      const inputAllowed = this.matchMode === 'online_guest' && this.guestSkillInputMask !== undefined
+        ? (this.guestSkillInputMask & (1 << i)) !== 0 : localFighter.canUseSkill(i);
+      const visualState = active ? 'active' : cd > 0 ? 'cooldown' : inputAllowed ? 'ready' : 'unavailable';
+      const cdEl = this.hud.skillCds[i];
+      const slot = cdEl?.parentElement;
+      if (slot && this.lastHudSkillStates[i] !== visualState) {
+        this.lastHudSkillStates[i] = visualState;
+        slot.dataset.state = visualState;
+        slot.setAttribute('aria-label', skillName + ', ' + ({
+          active: 'em execução', cooldown: 'em recarga', ready: 'disponível', unavailable: 'indisponível',
+        })[visualState]);
+      }
       if (cdText !== this.lastSkillCdTexts[i]) {
         this.lastSkillCdTexts[i] = cdText;
-        const cdEl = this.hud.skillCds[i];
-        if (cdEl) {
-          cdEl.textContent = cdText;
-          cdEl.parentElement?.classList.toggle('skill-ready', cd <= 0);
-        }
+        if (cdEl) cdEl.textContent = cdText;
+        if (slot) slot.style.setProperty('--skill-charge', (100 * (1 - Math.min(1, cd /
+          Math.max(0.01, skill.cooldown * localFighter.cooldownMult)))).toFixed(0) + '%');
       }
     }
 
     const awakenReady = !localFighter.awakened && localFighter.stormGauge >= 100;
     const ultReady = localFighter.awakened || localFighter.stormGauge >= 50;
-    this.hud.slotAwaken?.classList.toggle('ready', awakenReady);
-    this.hud.slotUlt?.classList.toggle('ready', ultReady);
+    if (this.hud.slotAwaken) this.hud.slotAwaken.dataset.state = localFighter.awakened
+      ? 'active' : awakenReady ? 'ready' : 'unavailable';
+    if (this.hud.slotUlt) this.hud.slotUlt.dataset.state = localFighter.state === 'ultimate'
+      ? 'active' : ultReady ? 'ready' : 'unavailable';
     const ultName = localFighter.activeUltimate.shortName;
     if (ultName !== this.lastUltSlotName) {
       this.lastUltSlotName = ultName;
@@ -2800,15 +2905,19 @@ export class BattleGame {
     }
   }
 
+  private applyPracticeOptions(dt: number) {
+    if (!this.p1 || !this.p2 || (!this.zeroCooldowns && !this.practiceOptions)) return;
+    for (const fighter of [this.p1, this.p2]) {
+      if (this.zeroCooldowns) fighter.clearPracticeCooldowns();
+      if (this.practiceOptions?.fullStorm && !fighter.awakened) fighter.stormGauge = 100;
+      if (this.practiceOptions?.autoHp && fighter.canAct()) fighter.hp = Math.min(fighter.maxHp, fighter.hp + dt * 1100);
+    }
+  }
+
   private updateTrainingMode(dt: number, cb: CombatCallbacks) {
     if (!this.p1 || !this.p2) return;
     if (this.trainingInfStorm && !this.p1.awakened) {
       this.p1.stormGauge = 100;
-    }
-    for (let i = 0; i < 4; i++) {
-      if (this.p1.skillCooldowns[i] > 0) {
-        this.p1.skillCooldowns[i] = this.trainingZeroCd ? 0 : Math.max(0, this.p1.skillCooldowns[i] - dt);
-      }
     }
     if (this.trainingAutoHp && this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && (this.p2.state === 'idle' || this.p2.state === 'block')) {
       this.p2.hp = Math.min(this.p2.maxHp, this.p2.hp + dt * 1100);
@@ -2819,6 +2928,19 @@ export class BattleGame {
     if (this.dummyMode === 'block') {
       this.p2.setBlocking(true);
       this.p2.faceTarget(this.p1);
+    } else if (this.dummyMode === 'parry') {
+      this.p2.faceTarget(this.p1);
+      const telegraph = this.p1.state === 'attack' && this.p1.attackStartup - this.p1.attackElapsed <= 0.12 &&
+        this.p1.attackStartup >= this.p1.attackElapsed;
+      this.p2.setBlocking(telegraph);
+    } else if (this.dummyMode === 'jump' || this.dummyMode === 'backdash') {
+      this.p2.setBlocking(false);
+      this.dummyActionTimer -= dt;
+      if (this.dummyActionTimer <= 0 && this.p2.canAct() && this.p2.onGround) {
+        this.dummyActionTimer = 0.85;
+        if (this.dummyMode === 'jump') this.p2.jump();
+        else this.p2.dash(this._v1.copy(this.p2.position).sub(this.p1.position).setY(0).normalize(), this.p1, this.vfx, cb);
+      }
     } else if (this.dummyMode === 'counter') {
       this.p2.setBlocking(false);
       if (p2InStun) {
@@ -2884,7 +3006,9 @@ export class BattleGame {
     );
     if (this.roundTransitionTimer > 0) {
       this.updateRoundTransition(dt);
-    } else if (this.matchMode !== 'training') {
+    } else if (this.matchMode === 'training') {
+      this.updateTrainingMode(dt, cb);
+    } else if (!this.practiceOptions) {
       this.matchTime = Math.max(0, this.matchTime - dt);
       if (this.matchTime <= 0) {
         const p1Pct = this.p1.hp / this.p1.maxHp;
@@ -2893,10 +3017,9 @@ export class BattleGame {
         const loser = winner === this.p1 ? this.p2 : this.p1;
         this.handleRoundEnd(winner, loser, 'Tempo esgotado!');
       }
-    } else {
-      this.updateTrainingMode(dt, cb);
     }
 
+    this.applyPracticeOptions(dt);
     this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
     if (this.matchMode === 'ai') {
       if (this.roundTransitionTimer > 0) {
