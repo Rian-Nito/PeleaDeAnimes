@@ -244,8 +244,8 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
   const rightShin = rL.lowerGroup;
   leftLeg.position.set(-0.27, 0.98, 0);
   rightLeg.position.set(0.27, 0.98, 0);
-  tagPart(leftLeg, 'body', { isDefaultMesh: true });
-  tagPart(rightLeg, 'body', { isDefaultMesh: true });
+  tagPart(leftLeg, 'body');
+  tagPart(rightLeg, 'body');
   body.add(leftLeg, rightLeg);
 
   const awakening = createWhitebeardAwakening(0xf59e0b, leftForearm, rightForearm);

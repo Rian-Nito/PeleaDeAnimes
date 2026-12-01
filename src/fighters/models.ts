@@ -73,8 +73,10 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
 
     if (targetMeshId && GEAR_MESH_FACTORIES[targetMeshId]) {
       rig.mountedGear[slot] = GEAR_MESH_FACTORIES[targetMeshId](rig);
+      rig.mountedMeshIds[slot] = targetMeshId;
+    } else {
+      rig.mountedMeshIds[slot] = null;
     }
-    rig.mountedMeshIds[slot] = targetMeshId;
   }
 
   // 2. Alterna malhas padrão substituíveis e aplica cores/emissive por slot
@@ -584,8 +586,8 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.2, 0.96, 0);
     rightLeg.position.set(0.2, 0.96, 0);
-    tagPart(leftLeg, 'body', { isDefaultMesh: true });
-    tagPart(rightLeg, 'body', { isDefaultMesh: true });
+    tagPart(leftLeg, 'body');
+    tagPart(rightLeg, 'body');
     body.add(leftLeg, rightLeg);
     baseFormParts.push(lL.endMesh, rL.endMesh);
 
@@ -766,8 +768,8 @@ export function buildFighterRig(
     rightLeg = rL.upperGroup; rightShin = rL.lowerGroup;
     leftLeg.position.set(-0.19, 0.96, 0);
     rightLeg.position.set(0.19, 0.96, 0);
-    tagPart(leftLeg, 'body', { isDefaultMesh: true });
-    tagPart(rightLeg, 'body', { isDefaultMesh: true });
+    tagPart(leftLeg, 'body');
+    tagPart(rightLeg, 'body');
     body.add(leftLeg, rightLeg);
   }
 

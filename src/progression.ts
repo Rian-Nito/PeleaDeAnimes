@@ -30,6 +30,17 @@ export interface SessionScoreboard {
 export const GEAR_CATALOG: GearItem[] = [
   // === BARBA BRANCA: CONJUNTO MAGALHÃES (4 PARTES) ===
   {
+    id: 'wb_magal_head',
+    fighterId: 'whitebeard',
+    slot: 'head',
+    name: 'Cabelo & Óculos do Magalhães',
+    setName: 'Magalhães (Maromba)',
+    rarity: 'mythic',
+    colorHex: 0x1c1917,
+    secondaryHex: 0x09090b,
+    meshId: 'wb_magal_head',
+  },
+  {
     id: 'wb_magal_torso',
     fighterId: 'whitebeard',
     slot: 'torso',
@@ -50,7 +61,6 @@ export const GEAR_CATALOG: GearItem[] = [
     rarity: 'mythic',
     colorHex: 0x18181b,
     secondaryHex: 0x27272a,
-    meshId: 'wb_magal_body',
   },
   {
     id: 'wb_magal_weapon',
