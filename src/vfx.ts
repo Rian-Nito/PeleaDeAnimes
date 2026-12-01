@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fighters/itadori/effectModels';
+import type { Fighter } from './fighter';
 import type { FxEventPayload } from './net';
 import { HitSparkBurst } from './hitSparks';
 import {
@@ -49,6 +50,7 @@ export interface Projectile {
   controlTime?: number;
   tickCooldown?: number;
   trailAccum?: number;
+  assist?: { fighter: Fighter; guardDamage: number; hitstun: number };
 }
 
 export class VfxManager {
@@ -1028,6 +1030,7 @@ export class VfxManager {
     piercing?: boolean;
     kind: Projectile['kind'];
     tag?: Projectile['tag'];
+    assist?: Projectile['assist'];
     controlTime?: number;
   }) {
     let mesh: THREE.Object3D;
@@ -1093,6 +1096,7 @@ export class VfxManager {
     this.projectiles.push({
       mesh,
       ownerId: opts.ownerId,
+      assist: opts.assist,
       position: opts.position.clone(),
       previousPosition: opts.position.clone(),
       velocity: opts.velocity.clone(),

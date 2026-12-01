@@ -564,12 +564,11 @@ test('summoned support performs its signature move in a regular match and in the
       activeTowerRules: academy ? { towerId: ACADEMY_TOWER_ID } : undefined,
     });
     assert.equal(game.summonAssist(0), true);
-    assert.equal(assist.state, 'attack');
+    assert.equal(assist.state, 'skill');
+    assert.equal(assist.activeSkillId, 'drill_barrage');
     assert.equal(attacker.activeSkillId === 'academy_lift', academy);
-    for (let frame = 0; frame < 16; frame++) game.updateAssists(tick);
-    assert.equal(contacts.length, 1);
-    assert.equal(contacts[0].damage, 58);
-    assert.ok(target.velocity.y > 20);
+    for (let frame = 0; frame < 28; frame++) game.updateAssists(tick);
+    assert.deepEqual(contacts.map(({ damage }) => damage), [33, 25]);
   }
 });
 
@@ -1227,4 +1226,65 @@ test('Whitebeard headbutt avoids extending hitstun and still pressures a grounde
     run(match, 42);
     assert.equal(contacts.length, expected);
   }
+});
+
+test('Simon recovers before his opponent on rising drill hit while landing remains punishable on whiff', () => {
+  for (const whiff of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'simon');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = whiff ? 15 : 3.35;
+    attacker.useSkill(1, target, vfx, cb);
+    run(match, 74);
+    assert.equal(contacts.length, whiff ? 0 : 1);
+    assert.equal(attacker.onGround, true);
+    assert.equal(attacker.canAct(), false);
+    assert.ok(attacker.actionRecovery > 0);
+    assert.equal(target.canAct(), whiff);
+    if (!whiff) assert.ok(target.position.z - attacker.position.z > 4.5);
+    run(match, 13);
+    assert.equal(attacker.canAct(), true);
+    assert.equal(target.canAct(), whiff);
+  }
+});
+
+test('AI prioritizes Simons situational utility and filters invulnerability and cooldown', async () => {
+  const { rankAvailableSkills } = await vite.ssrLoadModule('/src/aiSkillPolicy.ts');
+  const { attacker: simon, target, vfx } = makeMatch(undefined, 'neutral', true, 'simon');
+  target.onGround = false;
+  assert.equal(rankAvailableSkills(simon, target, 3, [])[0].skill.id, 'core_throw');
+  simon.skillCooldowns[1] = 5;
+  assert.ok(rankAvailableSkills(simon, target, 3, []).every(({ slot }) => slot !== 1));
+  simon.awakened = true;
+  simon.skillCooldowns[1] = 0;
+  vfx.spawnProjectile({ ownerId: 1, position: new Vector3(0, 1.3, 14),
+    velocity: new Vector3(0, 0, -35), radius: 0.6, damage: 60, knockback: 5, maxAge: 1,
+    kind: 'orb', color: 0xffffff });
+  assert.equal(rankAvailableSkills(simon, target, 14, vfx.projectiles)[0].skill.id, 'spiral_boomerang');
+  target.invulnTimer = 1;
+  assert.deepEqual(rankAvailableSkills(simon, target, 14, vfx.projectiles), []);
+});
+
+test('all four assists resolve their signature instead of the generic support move', () => {
+  for (const [id, expected] of [['gojo', [58]], ['whitebeard', [76]], ['simon', [33, 25]], ['itadori', [62]]]) {
+    const match = makeMatch(undefined, 'neutral', true, id);
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.startAssistAction(target);
+    const projectileUpdate = projectileTick(match);
+    for (let frame = 0; frame < 65; frame++) {
+      match.step();
+      projectileUpdate();
+    }
+    assert.deepEqual(contacts.map(({ damage }) => damage), expected, id);
+  }
+});
+
+test('tower hazard avoidance steers away from armed red orbs and ignores safe orb states', async () => {
+  const { TowerArenaHazards } = await vite.ssrLoadModule('/src/towers/arenaHazards.ts');
+  const hazards = new TowerArenaHazards(new Scene());
+  const location = new Vector3(2, 0, 0);
+  hazards.syncRemote([{ id: 1, kind: 'red', x: 0, z: 0, age: 0.9, pulsed: false }]);
+  assert.ok(hazards.avoidanceDirection(location, 32)?.x > 0.9);
+  hazards.syncRemote([{ id: 2, kind: 'blue', x: 0, z: 0, age: 0.9, pulsed: false }]);
+  assert.equal(hazards.avoidanceDirection(location, 32), null);
+  hazards.clear();
 });

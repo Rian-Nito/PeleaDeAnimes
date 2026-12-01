@@ -3634,3 +3634,20 @@ kbd {
   border: 1px solid #537189;
   border-radius: 4px;
 }
+
+.combat-debug {
+  position: absolute;
+  top: clamp(5rem, 16vh, 10rem);
+  right: 0.8rem;
+  z-index: 20;
+  max-width: calc(100vw - 1.6rem);
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid #6fade1;
+  border-radius: 6px;
+  background: #07121deb;
+  color: #d9efff;
+  font: 0.75rem/1.4 ui-monospace, monospace;
+  white-space: pre-wrap;
+  pointer-events: none;
+}

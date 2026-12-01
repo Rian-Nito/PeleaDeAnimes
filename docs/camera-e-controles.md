@@ -16,6 +16,7 @@
 | `Q` (padrão, configurável) | Chamar assistência do roster atual |
 | `G` (padrão, configurável) | Awakening |
 | `R` (padrão, configurável) | Ultimate |
+| `F2` | Painel local de diagnóstico de combate, inclusive no online |
 | `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
 | `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
@@ -40,3 +41,5 @@ Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do
 - **Limites da Arena & Wall Splat:** plataforma circular de raio `ARENA_RADIUS = 32` (`src/arena.ts`) com cortina sutil de contenção energética para leitura espacial de *Wall Splat*.
 
 No menu, **Guia de golpes** mostra os comandos configurados, categorias e descrições das formas base e desperta de cada lutador.
+
+O painel de diagnóstico mostra RTT no online, distância e diferença de altura, estado e tempo restante dos lutadores, HP, Storm, invulnerabilidade, recargas e último contato registrado. Host e Guest podem abrir o painel independentemente.

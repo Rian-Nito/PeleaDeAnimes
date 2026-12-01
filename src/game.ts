@@ -157,6 +157,9 @@ export class BattleGame {
   private guestAssist2TargetPos = new THREE.Vector3();
   private guestAssist1TargetYaw = 0;
   private guestAssist2TargetYaw = 0;
+  private debugVisible = false;
+  private debugRefresh = 0;
+  private debugLastContact = '';
   private difficulty: MatchConfig['difficulty'] = 'normal';
   private aiAssistSeenHit = false;
   private ai: FighterAI | null = null;
@@ -928,6 +931,7 @@ export class BattleGame {
         this.updateRoundHud();
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
+        this.debugLastContact = msg.lastContact ?? '';
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist && msg.p1Assist) {
@@ -1054,6 +1058,8 @@ export class BattleGame {
       attackStartup: f.attackStartup,
       attackDuration: f.attackDuration,
       actionRecovery: f.actionRecovery,
+      stateRemaining: Math.round(Math.max(0, f.stateTimer) * 100) / 100,
+      invulnerabilityRemaining: Math.round(f.invulnTimer * 100) / 100,
       activeSkillId: f.activeSkillId,
       skillElapsed: f.skillElapsed,
       skillStartup: f.skillStartup,
@@ -1102,6 +1108,7 @@ export class BattleGame {
         visual: p.kind === 'cursed_slash' ? 'slash' : p.kind === 'arrow' ? 'arrow' : undefined,
       })),
       towerOrbs: this.towerHazards.snapshots(),
+      lastContact: this.debugLastContact || undefined,
     };
   }
 
@@ -1206,6 +1213,8 @@ export class BattleGame {
     f.attackStartup = s.attackStartup;
     f.attackDuration = s.attackDuration || 0.36;
     f.guestActionRecovery = s.actionRecovery ?? 0;
+    f.stateTimer = s.stateRemaining ?? 0;
+    f.invulnTimer = s.invulnerabilityRemaining ?? 0;
     f.activeSkillId = s.activeSkillId || '';
     f.skillStartup = s.skillStartup || 0.3;
     // Avoid micro-stutter: only snap attackElapsed / skillElapsed when entering a new action or drift > 80ms
@@ -1258,6 +1267,7 @@ export class BattleGame {
         }
         this.keys.add(code);
         if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+        if (code === 'F2' && e.repeat) return;
 
         if (code === 'Escape') {
           this.stopMatch();
@@ -1329,6 +1339,13 @@ export class BattleGame {
     if (!this.running || this.matchEnded || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
     const kb = this.keybinds;
 
+    if (code === 'F2') {
+      this.debugVisible = !this.debugVisible;
+      this.debugRefresh = 0;
+      const panel = document.getElementById('combat-debug');
+      panel?.classList.toggle('hidden', !this.debugVisible);
+      return;
+    }
     if (code === kb.lockon) {
       this.lockedOn = !this.lockedOn;
       if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
@@ -1397,6 +1414,15 @@ export class BattleGame {
     };
     return {
       onHit: (attacker, defender, damage, isHeavy, blocked, parried, environmental = false, throwRelease = false) => {
+        if (this.debugVisible || this.matchMode === 'online_host') {
+          const move = this.assistFighters.includes(attacker) ? attacker.config.skills[3].name :
+            throwRelease ? 'Agarrão' : environmental ? 'Arena' : attacker.state === 'ultimate'
+              ? attacker.activeUltimate.shortName : attacker.state === 'skill'
+                ? attacker.activeSkills.find((skill) => skill.id === attacker.activeSkillId)?.name ?? attacker.activeSkillId
+                : attacker.state === 'attack' ? 'M1 ' + attacker.comboStep : 'Impacto';
+          this.debugLastContact = 'P' + (attacker.slotIndex + 1) + ' ' + move + ' · ' +
+            (parried ? 'Parry' : blocked ? damage + ' chip' : damage + ' dano');
+        }
         if (this.activeTowerRules && !parried && !blocked && damage > 0 && !throwRelease) {
   if (isHeavy && this.activeTowerRules.heavyDamageMult && this.activeTowerRules.heavyDamageMult > 1) {
     const bonus = Math.round(damage * (this.activeTowerRules.heavyDamageMult - 1));
@@ -1551,6 +1577,7 @@ export class BattleGame {
     this.assistCooldowns = [0, 0];
     this.assistCooldownDurations = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
     this.difficulty = config.difficulty;
+    this.debugLastContact = '';
     this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
@@ -1661,6 +1688,7 @@ export class BattleGame {
   }
 
   public stopMatch() {
+    document.getElementById('combat-debug')?.classList.add('hidden');
     this.running = false;
     this.onlineDisconnectPaused = false;
     this.reconnectOverlay?.classList.add('hidden');
@@ -2213,15 +2241,16 @@ export class BattleGame {
         this._v3.copy(p.velocity).normalize();
         this._v3.y = 0.28;
         const isHeavy = p.damage >= 90;
+        const ranged = rangedHitProperties(attacker, isHeavy);
         const result = target.receiveHit(
-          attacker,
+          p.assist?.fighter ?? attacker,
           p.damage,
           this._v3.multiplyScalar(p.knockback),
           isHeavy,
           this.vfx,
           cb,
           false,
-          rangedHitProperties(attacker, isHeavy)
+          p.assist ? { ...ranged, guardDamage: p.assist.guardDamage, hitstun: p.assist.hitstun } : ranged
         );
         if (result === 'ignored') continue;
         this.vfx.spawnShockwave(p.position, p.color, p.radius * 3.2, 0.35);
@@ -2502,8 +2531,34 @@ export class BattleGame {
     return remainingBars;
   }
 
+  private updateCombatDebug(dt: number, p1: Fighter, p2: Fighter) {
+    if (!this.debugVisible) return;
+    this.debugRefresh -= dt;
+    if (this.debugRefresh > 0) return;
+    this.debugRefresh = 0.1;
+    const panel = document.getElementById('combat-debug');
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    const seconds = (time: number) => Math.max(0, time).toFixed(2);
+    const summarise = (fighter: Fighter) => {
+      const label = fighter.state === 'skill' || fighter.state === 'ultimate' ? ' ' + fighter.activeSkillId :
+        fighter.state === 'attack' ? ' M1-' + fighter.comboStep : '';
+      return 'P' + (fighter.slotIndex + 1) + ' ' + fighter.config.name + ' | ' + fighter.state + label +
+        ' [' + seconds(fighter.stateTimer) + 's]\nHP ' + Math.ceil(fighter.hp) + ' · Storm ' +
+        Math.floor(fighter.stormGauge) + '% · inv ' + seconds(fighter.invulnTimer) + 's\nCD 1–4 ' +
+        fighter.skillCooldowns.map(seconds).join(' / ') + ' · assist ' + seconds(this.assistCooldowns[fighter.slotIndex]);
+    };
+    const gap = Math.hypot(p1.position.x - p2.position.x, p1.position.z - p2.position.z);
+    const mode = this.matchMode === 'online_host' ? 'HOST' : this.matchMode === 'online_guest' ? 'GUEST' : 'LOCAL';
+    panel.textContent = mode + ' · F2 fechar' + (this.net?.rttMs ? ' · RTT ' + this.net.rttMs + ' ms' : '') +
+      '\nDistância ' + gap.toFixed(2) + ' · Altura Δ ' + Math.abs(p1.position.y - p2.position.y).toFixed(2) +
+      '\n\n' + summarise(p1) + '\n\n' + summarise(p2) +
+      '\n\nÚltimo contato · ' + (this.debugLastContact || '—');
+  }
+
   private updateHud(dt: number) {
     if (!this.p1 || !this.p2) return;
+    this.updateCombatDebug(dt, this.p1, this.p2);
 
     this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, this.p1.hp, Math.min(1, dt * 4.5));
     this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, this.p2.hp, Math.min(1, dt * 4.5));
@@ -2759,7 +2814,12 @@ export class BattleGame {
         else if (d < 5) strafe.addScaledVector(toP1, -0.5);
         this.p2.move(strafe, dt, this.p1, true);
       } else {
-        this.ai?.update(dt, this.p2, this.p1, this.vfx, cb);
+        const tower = this.activeTowerRules;
+        this.ai?.update(dt, this.p2, this.p1, this.vfx, cb, tower ? {
+          avoidance: this.towerHazards.avoidanceDirection(this.p2.position, this.p2.arenaRadius),
+          tryAcademyAssist: tower.towerId === ACADEMY_TOWER_ID && this.assistCooldowns[1] <= 0 &&
+            this.academyAssistStacks[1] < ACADEMY_MAX_ASSIST_STACKS ? () => this.summonAssist(1) : undefined,
+        } : undefined);
       }
     } else if (this.matchMode === 'online_host') {
       this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
@@ -2788,7 +2848,7 @@ export class BattleGame {
     this.p1.update(dt, this.vfx, cb, this.p2);
     this.p2.update(dt, this.vfx, cb, this.p1);
     this.updateAcademyLifts();
-    if (this.matchMode === 'ai') {
+    if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID) {
       if (!this.p2.attackConnected) {
         this.aiAssistSeenHit = false;
       } else if (!this.aiAssistSeenHit) {

@@ -249,7 +249,7 @@ export interface UltimateSequenceConfig {
   cinematicKnockback: number;
   cinematicVerticalKnockback: number;
 }
-export type AssistActionKind = 'containment' | 'quake' | 'launcher' | 'double_strike';
+export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash';
 export interface AssistConfig {
   action: AssistActionKind;
   startup: number;
@@ -262,11 +262,6 @@ export interface AssistConfig {
   hitboxRadius: number;
   knockback: number;
   knockbackY: number;
-  launchVelocityY?: number;
-  airSuspend?: number;
-  launchForwardKnockback?: number;
-  launchCeilingY?: number;
-  launchCeilingDuration?: number;
   heavy?: boolean;
   secondHitDelay?: number;
   secondHitDamageMult?: number;

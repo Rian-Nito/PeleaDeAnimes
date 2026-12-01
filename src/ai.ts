@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ComboRoute, Difficulty } from './types';
 import { Fighter, CombatCallbacks } from './fighter';
+import { rankAvailableSkills } from './aiSkillPolicy';
 import { VfxManager } from './vfx';
 
 type AICombatState =
@@ -90,7 +91,8 @@ export class FighterAI {
     self: Fighter,
     target: Fighter,
     vfx: VfxManager,
-    cb: CombatCallbacks
+    cb: CombatCallbacks,
+    tower?: { avoidance: THREE.Vector3 | null; tryAcademyAssist?: () => boolean }
   ) {
     if (self.hp <= 0 || target.hp <= 0) return;
 
@@ -187,6 +189,13 @@ export class FighterAI {
       return;
     }
 
+    if (tower?.avoidance && self.canAct() && this.difficulty !== 'easy') {
+      self.setBlocking(false);
+      self.move(tower.avoidance, dt, target, true);
+      this.traceDecision('defense', 'evitar orbe', 'saindo da área do perigo da torre', self, target, dist);
+      return;
+    }
+
     this.decisionTimer -= dt;
     if (this.decisionTimer <= 0) {
       this.decisionTimer = profile.reaction + Math.random() * 0.22;
@@ -201,6 +210,24 @@ export class FighterAI {
       // Respect wakeup invulnerability — circle cleanly instead of swinging into air!
       if (target.invulnTimer > 0.2) {
         this.neutralPauseTimer = 0.45;
+      }
+
+      if (tower?.tryAcademyAssist && self.canAct() &&
+        (dist > 9 || (target.actionRecovery > 0 && dist > 6)) &&
+        Math.random() < profile.aggression && tower.tryAcademyAssist()) {
+        this.traceDecision('neutral', 'haltere e assistência', 'janela segura para treinar na Academia', self, target, dist);
+        return;
+      }
+
+      // Prefer a kit-specific answer when the telegraph and distance make it viable.
+      const choices = this.skillBreathTimer <= 0 && this.neutralPauseTimer <= 0
+        ? rankAvailableSkills(self, target, dist, vfx.projectiles) : [];
+      const counter = choices[0];
+      if (counter && counter.score >= 11 && Math.random() < profile.defenseChance + 0.15 &&
+        self.useSkill(counter.slot, target, vfx, cb)) {
+        this.skillBreathTimer = profile.skillGap;
+        this.traceDecision('defense', counter.skill.name, 'resposta ao avanço, salto ou projétil', self, target, dist);
+        return;
       }
 
       // Defensive block read
@@ -263,22 +290,17 @@ export class FighterAI {
         }
       }
 
-      // Deliberate Skill usage (gated by skillBreathTimer so fights feel clean!)
-      if (this.skillBreathTimer <= 0 && this.neutralPauseTimer <= 0 && Math.random() < profile.aggression * 0.42) {
-        const readySkills = [0, 1, 2, 3].filter(
-          (i) => self.skillCooldowns[i] <= 0 && dist <= self.activeSkills[i].range
-        );
-        if (readySkills.length > 0) {
-          const pick = readySkills[Math.floor(Math.random() * readySkills.length)];
-          self.useSkill(pick, target, vfx, cb);
-          this.skillBreathTimer = profile.skillGap + Math.random() * 1.4;
-          this.traceDecision('pressure', `skill ${pick + 1}`, 'skill pronta dentro do alcance', self, target, dist);
+      if (choices.length > 0 && Math.random() < profile.aggression * 0.65) {
+        const chosen = choices.find(({ slot }) => self.useSkill(slot, target, vfx, cb));
+        if (chosen) {
+          this.skillBreathTimer = profile.skillGap + Math.random() * 0.7;
+          this.traceDecision('pressure', chosen.skill.name, 'categoria e situação favoráveis', self, target, dist);
           return;
         }
       }
 
       // Dash to close gap when far away
-      if (dist > 12 && self.dashCooldown <= 0 && this.neutralPauseTimer <= 0 && Math.random() < profile.aggression * 0.45) {
+      if (dist > (self.config.id === 'itadori' ? 8.5 : 12) && self.dashCooldown <= 0 && this.neutralPauseTimer <= 0 && Math.random() < profile.aggression * 0.45) {
         self.dash(dir, target, vfx, cb);
         this.traceDecision('approach', 'dash', 'adversário fora do alcance de pressão', self, target, dist);
         return;
@@ -295,14 +317,17 @@ export class FighterAI {
 
     // Readable footsies / circling movement
     const moveVec = new THREE.Vector3();
+    const hasZoning = self.config.id === 'gojo' &&
+      self.activeSkills.some((skill, slot) => skill.tags.includes('projectile') && self.skillCooldowns[slot] <= 0.8);
+    const spacing = hasZoning ? 8.5 : self.config.id === 'whitebeard' ? 4.1 : 3.2;
     if (this.neutralPauseTimer > 0) {
       const strafe = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir * 0.85);
       moveVec.add(strafe);
       if (dist < 6.5) moveVec.addScaledVector(dir, -0.45);
     } else {
-      if (dist > 3.4) {
+      if (dist > spacing + 0.3) {
         moveVec.add(dir);
-      } else if (dist < 2.2) {
+      } else if (dist < spacing - 1) {
         moveVec.addScaledVector(dir, -0.4);
       }
       const strafe = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir * 0.5);

@@ -100,6 +100,28 @@ export class TowerArenaHazards {
       (orb.core.material.opacity = warning ? 0.78 + Math.sin(orb.age * 18) * 0.2 : 0.94);
   }
 
+  public avoidanceDirection(position: THREE.Vector3, arenaRadius: number): THREE.Vector3 | null {
+    let nearest: VoidOrb | undefined;
+    let nearestDistance = Infinity;
+    for (const orb of this.orbs) {
+      if (orb.pulsed || orb.kind !== 'red') continue;
+      const distance = Math.hypot(position.x - orb.x, position.z - orb.z);
+      if (distance < Math.min(nearestDistance, orb.age >= 0.65 ? 4.3 : 2.4)) {
+        nearest = orb;
+        nearestDistance = distance;
+      }
+    }
+    if (!nearest) return null;
+    const away = new THREE.Vector3(position.x - nearest.x, 0, position.z - nearest.z);
+    if (away.lengthSq() < 0.01) return new THREE.Vector3(-position.x || 1, 0, -position.z).normalize();
+    away.normalize();
+    if (Math.hypot(position.x + away.x * 2, position.z + away.z * 2) > arenaRadius - 1.2) {
+      away.set(-away.z, 0, away.x);
+      if (away.dot(position) > 0) away.negate();
+    }
+    return away;
+  }
+
   public update(
     dt: number,
     active: boolean,

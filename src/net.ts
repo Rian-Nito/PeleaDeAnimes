@@ -37,6 +37,8 @@ export interface FighterSnapshot {
   attackStartup: number;
   attackDuration: number;
   actionRecovery?: number;
+  stateRemaining?: number;
+  invulnerabilityRemaining?: number;
   activeSkillId: string;
   skillElapsed: number;
   skillStartup: number;
@@ -89,6 +91,7 @@ export interface StateSyncPayload {
   p2ComboDamage?: number;
   projectiles?: ProjectileSnapshot[];
   towerOrbs?: VoidOrbSnapshot[];
+  lastContact?: string;
 }
 
 export type FxEventPayload = {
