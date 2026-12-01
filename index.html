@@ -31,6 +31,7 @@
           </div>
 
           <div class="title-block">
+            <img class="game-logo-img" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea de Animes" />
             <div class="subtitle-tag">SELECT CHAMPION • CROSSOVER ARENA</div>
             <div class="mode-tabs">
               <button class="mode-tab active" data-mode="ai">VS IA</button>
@@ -39,22 +40,24 @@
             </div>
           </div>
 
-          <div class="scoreboard-card">
-            <div class="sb-title">
-              <span>PLACAR DA SÉRIE</span>
-              <button id="btn-reset-score" class="sb-reset-btn" title="Zerar placar da sessão">↺</button>
+          <div class="menu-right-rail">
+            <div class="scoreboard-card">
+              <div class="sb-title">
+                <span>PLACAR DA SÉRIE</span>
+                <button id="btn-reset-score" class="sb-reset-btn" title="Zerar placar da sessão">↺</button>
+              </div>
+              <div class="sb-scores">
+                <span class="sb-p1">P1 <strong id="menu-p1-wins">0</strong></span>
+                <span class="sb-dash">—</span>
+                <span class="sb-p2"><strong id="menu-p2-wins">0</strong> P2</span>
+              </div>
+              <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
             </div>
-            <div class="sb-scores">
-              <span class="sb-p1">P1 <strong id="menu-p1-wins">0</strong></span>
-              <span class="sb-dash">—</span>
-              <span class="sb-p2"><strong id="menu-p2-wins">0</strong> P2</span>
+            <div class="menu-quick-actions">
+              <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
+              <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
+              <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
             </div>
-            <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
-          </div>
-          <div class="menu-quick-actions">
-            <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
-            <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
-            <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
           </div>
         </div>
 
@@ -183,6 +186,10 @@
                 </div>
               </div>
               <div id="p1-roster-grid" class="roster-grid"></div>
+              <label class="assist-pick-row" for="p1-assist-select">
+                <span>ASSIST P1</span>
+                <select id="p1-assist-select" aria-label="Escolher assistência do jogador 1"></select>
+              </label>
             </section>
             <div class="roster-action">
               <span class="roster-action-vs">VS</span>
@@ -197,6 +204,10 @@
               </div>
             </div>
               <div id="p2-roster-grid" class="roster-grid"></div>
+              <label class="assist-pick-row" for="p2-assist-select">
+                <span>ASSIST P2</span>
+                <select id="p2-assist-select" aria-label="Escolher assistência do jogador 2"></select>
+              </label>
             </section>
           </div>
           <div class="controls-strip">
@@ -206,6 +217,7 @@
             <span><kbd id="bind-attack"></kbd> Ataque (Neutro / <kbd id="bind-move-up-route"></kbd>↑ / <kbd id="bind-move-down-route"></kbd>↓)</span>
             <span><kbd id="bind-block"></kbd> Guarda &amp; Parry</span>
             <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Skills</span>
+            <span><kbd id="bind-assist"></kbd> Assistência</span>
             <span><kbd id="bind-awaken"></kbd> Awakening</span>
             <span><kbd id="bind-ultimate"></kbd> Ultimate</span>
             <span><kbd id="bind-lockon"></kbd> Lock-On</span>
@@ -239,7 +251,13 @@
         <!-- Player 1 Bar -->
         <div class="fighter-hud p1-hud">
           <div class="fighter-meta">
-            <div class="portrait" id="p1-portrait"></div>
+            <div class="fighter-portrait-cluster">
+              <div class="portrait" id="p1-portrait"></div>
+              <div class="hud-assist-badge on-cooldown" id="p1-assist-portrait" title="Assistência P1">
+                <img alt="" />
+                <span class="hud-assist-key" id="p1-assist-key">Q</span>
+              </div>
+            </div>
             <div class="name-block">
               <div class="fighter-name" id="p1-name">GOJO</div>
               <div class="fighter-title" id="p1-title">O Mais Forte</div>
@@ -281,7 +299,13 @@
               <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
               <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
             </div>
-            <div class="portrait" id="p2-portrait"></div>
+            <div class="fighter-portrait-cluster">
+              <div class="portrait" id="p2-portrait"></div>
+              <div class="hud-assist-badge on-cooldown" id="p2-assist-portrait" title="Assistência P2">
+                <img alt="" />
+                <span class="hud-assist-key" id="p2-assist-key">Q</span>
+              </div>
+            </div>
           </div>
           <div class="hp-bar-outer">
             <div class="hp-bar-under" id="p2-hp-under"></div>
@@ -345,7 +369,7 @@
       </div>
 
       <!-- Bottom Battlegrounds Hotbar -->
-      <div class="hotbar-container">
+      <div class="hotbar-container combat-skills-left">
         <div class="skill-slot" data-slot="0">
           <div class="skill-key" id="skill-key-0">1</div>
           <div class="skill-name" id="skill-name-0">Azul</div>

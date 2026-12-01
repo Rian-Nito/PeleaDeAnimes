@@ -16,6 +16,7 @@ export interface ComboStepData {
   totalMultiplier: number;
   hitstunMultiplier: number;
   guardDamageMultiplier: number;
+  hitboxRadius: number;
   knockbackX: number;
   knockbackY: number;
   whiffRecovery: number;
@@ -52,6 +53,8 @@ export interface MatchConfig {
   p2: FighterId;
   p1Skin?: FighterSkin;
   p2Skin?: FighterSkin;
+  p1AssistId?: FighterId;
+  p2AssistId?: FighterId;
   difficulty: Difficulty;
   mode?: MatchMode;
   p1Loadout?: FighterLoadout; p2Loadout?: FighterLoadout;
@@ -84,11 +87,17 @@ export interface SkillDef {
   cooldown: number;
   damage: number;
   range: number;
+  hitbox: HitboxDefinition;
+  projectileRadius?: number;
   description: string;
   color: number;
   startup: number;
   recovery: number;
 }
+
+export type HitboxDefinition =
+  | { shape: 'sphere'; radius: number; offsetY?: number }
+  | { shape: 'capsule'; radius: number; range: number; offsetY?: number };
 
 export interface FrameData {
   lightStartup: number;
@@ -108,6 +117,7 @@ export interface UltimateDef {
   damage: number;
   duration: number;
   colorHex: number;
+  hitbox: HitboxDefinition;
 }
 export interface FighterConfig {
   id: FighterId;

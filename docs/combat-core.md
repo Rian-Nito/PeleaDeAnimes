@@ -81,3 +81,14 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`), definido por lutador em `Fighter
 - Uma queda ou ausência de heartbeat pausa o combate e inicia uma janela de reconexão de `15s`; ataques, defesa e timer não avançam durante a pausa.
 - Ao reconectar, o Host envia snapshot autoritativo dos lutadores, timer, round, placar e projéteis. O Guest aplica o snapshot e confirma antes de ambos retomarem.
 - Sem retorno dentro do prazo, o resultado passa pelo fluxo normal de placar e XP. O Host é a autoridade padrão; se o Guest continuar conectado ao serviço de sinalização, mas o Peer do Host estiver indisponível, o Guest registra a vitória local por W.O. A arbitragem não é centralizada: se ambos os Peers ficarem inacessíveis, não há como garantir que o resultado/XP seja persistido no dispositivo desconectado.
+
+## 7. Hitboxes configuráveis
+- Os M1 usam hitboxes de cápsula com raio por step em `attackRoutes`; skills e Ultimates definem forma e dimensões em `FighterConfig`. A hurtbox dos lutadores é uma cápsula vertical aproximada, escalada pelo tamanho do modelo, e não depende dos ossos da animação.
+- Projéteis usam raio configurado e teste varrido entre a posição anterior e a atual para reduzir atravessamentos em alta velocidade. A mesma geometria é usada no host para acerto; os snapshots online continuam replicando apenas os resultados/estados autoritativos.
+- Nos ataques que causam dano, a hitbox apenas determina contato e o caminho existente de `receiveHit()` preserva bloqueio, Parry, invulnerabilidade, hitstun e callbacks. Efeitos de controle sem dano conservam seus tratamentos próprios, sem ganhar alcance fora da geometria configurada; nenhuma hitbox concede cancelamento ou ignora recovery.
+
+## 8. Assistências
+- Atalho configurável, padrão `Q`. A seleção oferece `AUTO` (outro personagem existente do roster) ou uma escolha manual diferente do lutador principal; não exige ampliar o elenco nem permite duplicata no mesmo time. O retrato do suporte e o anel de recarga aparecem junto ao retrato principal no HUD.
+- Uma assistência executa um M1 neutro pela mesma máquina de estados, frame data, hitbox, `attackM1()` e `receiveHit()` dos lutadores principais; pode errar, ser bloqueada ou sofrer Parry. Não cria dano garantido nem continua combos por fora das regras normais.
+- Disponível até `14` unidades do alvo, salvo durante hitstun/knockdown/getup/Ultimate do invocador ou invulnerabilidade do alvo. O suporte entra perto do oponente com startup e recovery herdados de seu M1, atua por até `1.35s` e inicia cooldown de `14s` mesmo se errar ou for defendido.
+- No modo AI, o oponente também pode chamar assistência após hit confirmado: probabilidade de `12%` (Fácil), `35%` (Normal) e `65%` (Difícil) por confirmação. No Online P2P, cada lado envia sua própria escolha no lobby; o Host executa a ação e replica estado, presença e cooldown do suporte nos snapshots.

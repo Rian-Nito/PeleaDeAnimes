@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TrainingDummyMode } from './types';
-import { FIGHTER_CONFIGS } from './fighters/configs';
+import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
 import { Fighter, CombatCallbacks } from './fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
@@ -13,8 +13,12 @@ import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapsho
 import { createAnimeComposer } from './techArt';
 import { formatBindLabel, KeybindMap, loadKeybinds } from './keybinds';
 import { getPortraitUrl } from './ui/portraits';
+import { sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 
 const HP_PER_BAR = 600;
+const ASSIST_COOLDOWN = 14;
+const ASSIST_ACTIVE_DURATION = 1.35;
+const ASSIST_MAX_DISTANCE = 14;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -49,6 +53,10 @@ interface HudCache {
   skillKeys: (HTMLElement | null)[];
   awakenKey: HTMLElement | null;
   ultKey: HTMLElement | null;
+  p1AssistPortrait: HTMLElement | null;
+  p2AssistPortrait: HTMLElement | null;
+  p1AssistKey: HTMLElement | null;
+  p2AssistKey: HTMLElement | null;
   p1Name: HTMLElement | null;
   p1Title: HTMLElement | null;
   p1Portrait: HTMLElement | null;
@@ -120,6 +128,16 @@ export class BattleGame {
 
   private p1: Fighter | null = null;
   private p2: Fighter | null = null;
+  private assistFighters: [Fighter | null, Fighter | null] = [null, null];
+  private assistIds: [FighterId, FighterId] = ['whitebeard', 'gojo'];
+  private assistActiveTimers: [number, number] = [0, 0];
+  private assistCooldowns: [number, number] = [0, 0];
+  private guestAssist1TargetPos = new THREE.Vector3();
+  private guestAssist2TargetPos = new THREE.Vector3();
+  private guestAssist1TargetYaw = 0;
+  private guestAssist2TargetYaw = 0;
+  private difficulty: MatchConfig['difficulty'] = 'normal';
+  private aiAssistSeenHit = false;
   private ai: FighterAI | null = null;
   private net: NetManager | null = null;
   private matchMode: MatchMode = 'ai';
@@ -287,6 +305,10 @@ export class BattleGame {
       skillKeys: [byId('skill-key-0'), byId('skill-key-1'), byId('skill-key-2'), byId('skill-key-3')],
       awakenKey: byId('awaken-key'),
       ultKey: byId('ult-key'),
+      p1AssistPortrait: byId('p1-assist-portrait'),
+      p2AssistPortrait: byId('p2-assist-portrait'),
+      p1AssistKey: byId('p1-assist-key'),
+      p2AssistKey: byId('p2-assist-key'),
       p1Name: byId('p1-name'),
       p1Title: byId('p1-title'),
       p1Portrait: byId('p1-portrait'),
@@ -333,6 +355,8 @@ export class BattleGame {
     });
     if (this.hud?.awakenKey) this.hud.awakenKey.textContent = formatBindLabel(this.keybinds.awaken);
     if (this.hud?.ultKey) this.hud.ultKey.textContent = formatBindLabel(this.keybinds.ultimate);
+    if (this.hud?.p1AssistKey) this.hud.p1AssistKey.textContent = formatBindLabel(this.keybinds.assist);
+    if (this.hud?.p2AssistKey) this.hud.p2AssistKey.textContent = formatBindLabel(this.keybinds.assist);
   }
 
   /** Builds glowing P1/P2 floor pedestals for the live 3D Character Select stage! */
@@ -646,6 +670,104 @@ export class BattleGame {
       `CONEXÃO PERDIDA — TENTANDO RECONECTAR (${seconds}s)`;
   }
 
+  private getDefaultAssistId(fighterId: FighterId, preferredId?: FighterId): FighterId {
+    if (preferredId && preferredId !== fighterId) return preferredId;
+    const fighterIndex = FIGHTER_LIST.findIndex((fighter) => fighter.id === fighterId);
+    return FIGHTER_LIST[(fighterIndex + 1) % FIGHTER_LIST.length].id;
+  }
+
+  private updateAssistPortrait(element: HTMLElement | null, fighterId: FighterId, cooldown: number) {
+    if (!element) return;
+    const progress = Math.round(((ASSIST_COOLDOWN - cooldown) / ASSIST_COOLDOWN) * 100);
+    element.style.setProperty('--assist-charge', `${THREE.MathUtils.clamp(progress, 0, 100)}%`);
+    element.classList.toggle('on-cooldown', cooldown > 0);
+    element.classList.toggle('ready', cooldown <= 0);
+    const img = element.querySelector('img');
+    const fighterConfig = FIGHTER_CONFIGS[fighterId];
+    if (img && img.dataset.fighterId !== fighterId) {
+      img.src = getPortraitUrl(fighterId);
+      img.alt = fighterConfig.name;
+      img.dataset.fighterId = fighterId;
+      img.onerror = () => {
+        img.removeAttribute('src');
+        img.alt = fighterConfig.name.slice(0, 2);
+      };
+    }
+    element.title = `Assistência: ${fighterConfig.name}${cooldown > 0 ? ` • ${cooldown.toFixed(1)}s` : ' • pronta'}`;
+  }
+
+  private summonAssist(side: 0 | 1): boolean {
+    const owner = side === 0 ? this.p1 : this.p2;
+    const target = side === 0 ? this.p2 : this.p1;
+    const assist = this.assistFighters[side];
+    if (!owner || !target || !assist || this.roundTransitionTimer > 0) return false;
+    if (this.assistCooldowns[side] > 0 || this.assistActiveTimers[side] > 0) return false;
+    if (
+      owner.state === 'hitstun' ||
+      owner.state === 'knockdown' ||
+      owner.state === 'getup' ||
+      owner.state === 'ultimate' ||
+      target.invulnTimer > 0
+    ) {
+      return false;
+    }
+
+    const toTarget = target.position.clone().sub(owner.position).setY(0);
+    const distance = toTarget.length();
+    if (distance < 0.01 || distance > ASSIST_MAX_DISTANCE) return false;
+    toTarget.divideScalar(distance);
+
+    assist.position.copy(target.position).addScaledVector(toTarget, -3.2);
+    assist.position.y = target.position.y;
+    assist.velocity.set(0, 0, 0);
+    assist.onGround = target.onGround;
+    assist.state = 'idle';
+    assist.stateTimer = 0;
+    assist.attackElapsed = 0;
+    assist.comboStep = 0;
+    assist.faceTarget(target);
+    assist.rig.root.visible = true;
+    assist.attackM1(target, this.vfx, this.combatCallbacks, 'neutral');
+
+    this.assistActiveTimers[side] = ASSIST_ACTIVE_DURATION;
+    this.assistCooldowns[side] = ASSIST_COOLDOWN;
+    this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
+    this.vfx.spawnShockwave(assist.position, assist.config.accentHex, 3.2, 0.24);
+    if (side === 0) {
+      this.showToast(`ASSISTÊNCIA: ${assist.config.name}`, assist.config.primaryColor);
+    }
+    return true;
+  }
+
+  private updateAssists(dt: number) {
+    for (const side of [0, 1] as const) {
+      this.assistCooldowns[side] = Math.max(0, this.assistCooldowns[side] - dt);
+      const assist = this.assistFighters[side];
+      const target = side === 0 ? this.p2 : this.p1;
+      if (!assist || !target || this.assistActiveTimers[side] <= 0) continue;
+
+      this.assistActiveTimers[side] = Math.max(0, this.assistActiveTimers[side] - dt);
+      if (this.assistActiveTimers[side] <= 0 || target.hp <= 0) {
+        assist.rig.root.visible = false;
+        assist.state = 'idle';
+        assist.velocity.set(0, 0, 0);
+        continue;
+      }
+      assist.update(dt, this.vfx, this.combatCallbacks, target);
+    }
+  }
+
+  private dismissAssists() {
+    for (const side of [0, 1] as const) {
+      const assist = this.assistFighters[side];
+      this.assistActiveTimers[side] = 0;
+      if (!assist) continue;
+      assist.rig.root.visible = false;
+      assist.state = 'idle';
+      assist.velocity.set(0, 0, 0);
+    }
+  }
+
   public handleNetMessage(msg: NetMessage) {
     if (!this.running || !this.p1 || !this.p2) return;
 
@@ -669,6 +791,7 @@ export class BattleGame {
         else if (this.roundTransitionTimer <= 0) {
           if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
           else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
+          else if (a.kind === 'assist') this.summonAssist(1);
           else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
           else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
         }
@@ -688,6 +811,18 @@ export class BattleGame {
         this.updateRoundHud();
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
+        const p1Assist = this.assistFighters[0];
+        const p2Assist = this.assistFighters[1];
+        if (p1Assist && msg.p1Assist) {
+          this.applySnapshot(p1Assist, msg.p1Assist, true, true);
+          p1Assist.rig.root.visible = msg.p1AssistActive ?? false;
+        }
+        if (p2Assist && msg.p2Assist) {
+          this.applySnapshot(p2Assist, msg.p2Assist, false, true);
+          p2Assist.rig.root.visible = msg.p2AssistActive ?? false;
+        }
+        if (msg.p1AssistCooldown !== undefined) this.assistCooldowns[0] = msg.p1AssistCooldown;
+        if (msg.p2AssistCooldown !== undefined) this.assistCooldowns[1] = msg.p2AssistCooldown;
         if (msg.p2ComboCount !== undefined && msg.p2ComboCount >= 2) {
           this.comboCount = msg.p2ComboCount;
           this.comboDamage = msg.p2ComboDamage ?? 0;
@@ -816,6 +951,12 @@ export class BattleGame {
       roundTransitionTimer: this.roundTransitionTimer,
       p1: this.captureSnapshot(this.p1),
       p2: this.captureSnapshot(this.p2),
+      p1Assist: this.assistFighters[0] ? this.captureSnapshot(this.assistFighters[0]) : undefined,
+      p2Assist: this.assistFighters[1] ? this.captureSnapshot(this.assistFighters[1]) : undefined,
+      p1AssistActive: this.assistActiveTimers[0] > 0,
+      p2AssistActive: this.assistActiveTimers[1] > 0,
+      p1AssistCooldown: this.assistCooldowns[0],
+      p2AssistCooldown: this.assistCooldowns[1],
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
       projectiles: this.vfx.projectiles.map((p) => ({
@@ -863,8 +1004,14 @@ export class BattleGame {
     }
   }
 
-  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean) {
-    if (isP1) {
+  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false) {
+    if (isAssist && isP1) {
+      this.guestAssist1TargetPos.set(s.x, s.y, s.z);
+      this.guestAssist1TargetYaw = s.yaw;
+    } else if (isAssist) {
+      this.guestAssist2TargetPos.set(s.x, s.y, s.z);
+      this.guestAssist2TargetYaw = s.yaw;
+    } else if (isP1) {
       this.guestP1TargetPos.set(s.x, s.y, s.z);
       this.guestP1TargetYaw = s.yaw;
     } else {
@@ -1045,6 +1192,9 @@ export class BattleGame {
     } else if (code === kb.ultimate) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
       else this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
+    } else if (code === kb.assist) {
+      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
+      else this.summonAssist(0);
     }
   }
 
@@ -1070,19 +1220,19 @@ export class BattleGame {
     defender.hp = Math.max(0, defender.hp - bonus);
   }
 }
-        if (attacker === this.p1 && !parried && damage > 0) {
+        if (attacker.slotIndex === 0 && !parried && damage > 0) {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
           if (this.comboDamage > this.trainingMaxComboDmg) {
             this.trainingMaxComboDmg = this.comboDamage;
           }
-        } else if (attacker === this.p2 && !parried && damage > 0) {
+        } else if (attacker.slotIndex === 1 && !parried && damage > 0) {
           this.p2ComboCount++;
           this.p2ComboDamage += damage;
           this.p2ComboTimer = 2.6;
         }
-        if (this.matchMode === 'training' && attacker === this.p1) {
+        if (this.matchMode === 'training' && attacker.slotIndex === 0) {
           const tag = parried ? 'PARRY' : blocked ? 'BLOCK' : isHeavy ? 'HEAVY' : 'HIT';
           this.trainingLastHitText = `${damage} DMG (${tag})`;
           const fd = attacker.config.frameData;
@@ -1094,7 +1244,10 @@ export class BattleGame {
           if (this.matchMode === 'training') {
             defender.hp = defender.maxHp;
           } else {
-            this.handleRoundEnd(attacker, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
+            const winningFighter = attacker.slotIndex === 0 ? this.p1 : this.p2;
+            if (winningFighter) {
+              this.handleRoundEnd(winningFighter, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
+            }
           }
         }
       },
@@ -1173,6 +1326,20 @@ export class BattleGame {
 
     this.p1 = new Fighter(0, c1, this.scene, new THREE.Vector3(-8, 0, 8), config.p1Skin ?? 'default', config.p1Loadout);
     this.p2 = new Fighter(1, c2, this.scene, new THREE.Vector3(8, 0, -8), config.p2Skin ?? 'default', config.p2Loadout);
+    this.assistIds = [
+      this.getDefaultAssistId(config.p1, config.p1AssistId),
+      this.getDefaultAssistId(config.p2, config.p2AssistId),
+    ];
+    this.assistFighters = [
+      new Fighter(0, FIGHTER_CONFIGS[this.assistIds[0]], this.scene, new THREE.Vector3(-10, 0, 8)),
+      new Fighter(1, FIGHTER_CONFIGS[this.assistIds[1]], this.scene, new THREE.Vector3(10, 0, -8)),
+    ];
+    this.assistFighters[0]!.rig.root.visible = false;
+    this.assistFighters[1]!.rig.root.visible = false;
+    this.assistActiveTimers = [0, 0];
+    this.assistCooldowns = [0, 0];
+    this.difficulty = config.difficulty;
+    this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);
@@ -1255,7 +1422,7 @@ export class BattleGame {
       );
     }
     // Populate HUD labels & toggle Training / Ping overlays
-    this.setupHudStatic(c1, c2);
+    this.setupHudStatic(c1, c2, this.assistIds[0], this.assistIds[1]);
     if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = 'LOCK-ON: ON';
     const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest';
     this.hud.netPingPill?.classList.toggle('hidden', !isOnline);
@@ -1291,11 +1458,24 @@ export class BattleGame {
       disposeObject3D(this.p2.rig.root);
       this.p2 = null;
     }
+    for (const assist of this.assistFighters) {
+      if (!assist) continue;
+      this.scene.remove(assist.rig.root);
+      disposeObject3D(assist.rig.root);
+    }
+    this.assistFighters = [null, null];
+    this.assistActiveTimers = [0, 0];
+    this.assistCooldowns = [0, 0];
   }
 
   private activeTowerRules: ActiveTowerStageRules | null = null;
 
-  private setupHudStatic(c1: (typeof FIGHTER_CONFIGS)['gojo'], c2: (typeof FIGHTER_CONFIGS)['gojo']) {
+  private setupHudStatic(
+    c1: (typeof FIGHTER_CONFIGS)['gojo'],
+    c2: (typeof FIGHTER_CONFIGS)['gojo'],
+    p1AssistId: FighterId,
+    p2AssistId: FighterId
+  ) {
     if (this.hud.p1Name) this.hud.p1Name.textContent = c1.name;
     if (this.hud.p1Title) this.hud.p1Title.textContent = c1.title;
     if (this.hud.p2Name) this.hud.p2Name.textContent = c2.name;
@@ -1320,6 +1500,8 @@ export class BattleGame {
 
     applyPortrait(this.hud.p1Portrait, c1);
     applyPortrait(this.hud.p2Portrait, c2);
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, p1AssistId, this.assistCooldowns[0]);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, p2AssistId, this.assistCooldowns[1]);
 
     c1.skills.forEach((s, i) => {
       const el = this.hud.skillNames[i];
@@ -1381,6 +1563,7 @@ export class BattleGame {
   }
 
   private handleRoundEnd(winner: Fighter, loser: Fighter, subtitle: string) {
+    this.dismissAssists();
     if (winner === this.p1) this.p1Rounds++;
     else this.p2Rounds++;
     this.updateRoundHud();
@@ -1513,12 +1696,19 @@ export class BattleGame {
         // Gravitational pull + periodic tick damage without destroying Blue (respects invulnTimer & arena bounds!)
         this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
         const dist = p.position.distanceTo(this._v2);
-        if (target.invulnTimer <= 0 && dist < p.radius + 8.5 && dist > 1.3) {
+        if (
+          target.invulnTimer <= 0 &&
+          sphereHitboxIntersectsFighter(p.position, p.radius + 8.5, target.position, target.config.scale) &&
+          dist > 1.3
+        ) {
           this._v3.subVectors(p.position, this._v2).normalize();
           target.position.addScaledVector(this._v3, p.pullStrength * dt);
           target.clampToArena();
         }
-        if (dist <= p.radius + 1.35 && (!p.tickCooldown || p.tickCooldown <= 0)) {
+        if (
+          sphereHitboxIntersectsFighter(p.position, p.radius, target.position, target.config.scale) &&
+          (!p.tickCooldown || p.tickCooldown <= 0)
+        ) {
           p.tickCooldown = 0.55;
           this._v3.subVectors(p.position, this._v2).normalize().multiplyScalar(4);
           target.receiveHit(attacker, p.damage, this._v3, false, this.vfx, cb);
@@ -1557,8 +1747,7 @@ export class BattleGame {
             cb.onToast('VAZIO ROXO ILIMITADO! (FUSÃO)', '#a855f7');
 
             this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
-            const blastDist = fusionPos.distanceTo(this._v2);
-            if (blastDist <= 14.5) {
+            if (sphereHitboxIntersectsFighter(fusionPos, 14.5, target.position, target.config.scale)) {
               const dmg = Math.round(185 * attacker.damageMult);
               this._v3.subVectors(this._v2, fusionPos).normalize();
               this._v3.y = 0.55;
@@ -1572,13 +1761,27 @@ export class BattleGame {
       this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
       const dist = p.position.distanceTo(this._v2);
 
-      if (p.pullStrength > 0 && target.invulnTimer <= 0 && dist < p.radius + 7.5 && dist > 1.2) {
+      if (
+        p.pullStrength > 0 &&
+        target.invulnTimer <= 0 &&
+        sphereHitboxIntersectsFighter(p.position, p.radius + 7.5, target.position, target.config.scale) &&
+        dist > 1.2
+      ) {
         this._v3.subVectors(p.position, this._v2).normalize();
         target.position.addScaledVector(this._v3, p.pullStrength * dt);
         target.clampToArena();
       }
 
-      if (dist <= p.radius + 1.15 && (!p.hitOnce || !p.piercing)) {
+      if (
+        sweptHitboxIntersectsFighter(
+          p.previousPosition,
+          p.position,
+          p.radius,
+          target.position,
+          target.config.scale
+        ) &&
+        (!p.hitOnce || !p.piercing)
+      ) {
         this._v3.copy(p.velocity).normalize();
         this._v3.y = 0.28;
         target.receiveHit(attacker, p.damage, this._v3.multiplyScalar(p.knockback), p.damage >= 90, this.vfx, cb);
@@ -1889,6 +2092,8 @@ export class BattleGame {
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     this.hud.hotbarContainer?.classList.toggle('awakened-active', localFighter.awakened);
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], this.assistCooldowns[0]);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], this.assistCooldowns[1]);
     for (let i = 0; i < 4; i++) {
       const skillName = localFighter.activeSkills[i].name;
       if (skillName !== this.lastSkillNames[i]) {
@@ -2084,6 +2289,14 @@ export class BattleGame {
         }
         this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
         this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+        const p1Assist = this.assistFighters[0];
+        const p2Assist = this.assistFighters[1];
+        if (p1Assist?.rig.root.visible) {
+          p1Assist.updateGuestVisuals(dt, this.guestAssist1TargetPos, this.guestAssist1TargetYaw);
+        }
+        if (p2Assist?.rig.root.visible) {
+          p2Assist.updateGuestVisuals(dt, this.guestAssist2TargetPos, this.guestAssist2TargetYaw);
+        }
         // Smooth dead-reckoning for Guest projectiles at 60fps
         const pAlpha = 1 - Math.exp(-20 * dt);
         for (let i = 0; i < this.guestProjMeshes.length; i++) {
@@ -2138,6 +2351,16 @@ export class BattleGame {
         }
         this.p1.update(dt, this.vfx, cb, this.p2);
         this.p2.update(dt, this.vfx, cb, this.p1);
+        if (this.matchMode === 'ai') {
+          if (!this.p2.attackConnected) {
+            this.aiAssistSeenHit = false;
+          } else if (!this.aiAssistSeenHit) {
+            this.aiAssistSeenHit = true;
+            const assistChance = this.difficulty === 'hard' ? 0.65 : this.difficulty === 'normal' ? 0.35 : 0.12;
+            if (Math.random() < assistChance) this.summonAssist(1);
+          }
+        }
+        this.updateAssists(dt);
         this.resolveProjectiles(dt);
         this.updateHud(dt);
 

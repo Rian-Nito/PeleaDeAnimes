@@ -1,0 +1,129 @@
+import * as THREE from 'three';
+import type { HitboxDefinition } from './types';
+
+interface VerticalHurtbox {
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  radius: number;
+}
+
+function createHurtbox(position: THREE.Vector3, scale: number): VerticalHurtbox {
+  const radius = 0.58 * scale;
+  const height = 2.45 * scale;
+  return {
+    start: position.clone().add(new THREE.Vector3(0, radius, 0)),
+    end: position.clone().add(new THREE.Vector3(0, height - radius, 0)),
+    radius,
+  };
+}
+
+export function sphereHitboxIntersectsFighter(
+  center: THREE.Vector3,
+  radius: number,
+  targetPosition: THREE.Vector3,
+  targetScale: number
+): boolean {
+  const hurtbox = createHurtbox(targetPosition, targetScale);
+  const closestY = THREE.MathUtils.clamp(center.y, hurtbox.start.y, hurtbox.end.y);
+  const dx = center.x - targetPosition.x;
+  const dy = center.y - closestY;
+  const dz = center.z - targetPosition.z;
+  const combinedRadius = radius + hurtbox.radius;
+  return dx * dx + dy * dy + dz * dz <= combinedRadius * combinedRadius;
+}
+
+export function segmentHitboxIntersectsFighter(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  radius: number,
+  targetPosition: THREE.Vector3,
+  targetScale: number
+): boolean {
+  const hurtbox = createHurtbox(targetPosition, targetScale);
+  const combinedRadius = radius + hurtbox.radius;
+  return (
+    segmentDistanceSquared(start, end, hurtbox.start, hurtbox.end) <=
+    combinedRadius * combinedRadius
+  );
+}
+
+function segmentDistanceSquared(
+  p1: THREE.Vector3,
+  q1: THREE.Vector3,
+  p2: THREE.Vector3,
+  q2: THREE.Vector3
+): number {
+  const d1 = q1.clone().sub(p1);
+  const d2 = q2.clone().sub(p2);
+  const r = p1.clone().sub(p2);
+  const a = d1.dot(d1);
+  const e = d2.dot(d2);
+  const f = d2.dot(r);
+  let s: number;
+  let t: number;
+
+  if (a <= Number.EPSILON && e <= Number.EPSILON) return r.lengthSq();
+  if (a <= Number.EPSILON) {
+    s = 0;
+    t = THREE.MathUtils.clamp(f / e, 0, 1);
+  } else {
+    const c = d1.dot(r);
+    if (e <= Number.EPSILON) {
+      t = 0;
+      s = THREE.MathUtils.clamp(-c / a, 0, 1);
+    } else {
+      const b = d1.dot(d2);
+      const denominator = a * e - b * b;
+      s = denominator !== 0 ? THREE.MathUtils.clamp((b * f - c * e) / denominator, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = THREE.MathUtils.clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = THREE.MathUtils.clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+
+  const closest = r.addScaledVector(d1, s).addScaledVector(d2, -t);
+  return closest.lengthSq();
+}
+
+export function hitboxIntersectsFighter(
+  hitbox: HitboxDefinition,
+  attackerPosition: THREE.Vector3,
+  attackerYaw: number,
+  attackerScale: number,
+  targetPosition: THREE.Vector3,
+  targetScale: number
+): boolean {
+  const hurtbox = createHurtbox(targetPosition, targetScale);
+  const originY = hitbox.offsetY ?? 1.25 * attackerScale;
+
+  if (hitbox.shape === 'sphere') {
+    const center = attackerPosition.clone().add(new THREE.Vector3(0, originY, 0));
+    return sphereHitboxIntersectsFighter(center, hitbox.radius, targetPosition, targetScale);
+  }
+
+  const forward = new THREE.Vector3(Math.sin(attackerYaw), 0, Math.cos(attackerYaw));
+  const start = attackerPosition
+    .clone()
+    .add(new THREE.Vector3(0, originY, 0))
+    .addScaledVector(forward, 0.6 * attackerScale);
+  const end = attackerPosition
+    .clone()
+    .add(new THREE.Vector3(0, originY, 0))
+    .addScaledVector(forward, hitbox.range);
+  return segmentHitboxIntersectsFighter(start, end, hitbox.radius, targetPosition, targetScale);
+}
+
+export function sweptHitboxIntersectsFighter(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  radius: number,
+  targetPosition: THREE.Vector3,
+  targetScale: number
+): boolean {
+  return segmentHitboxIntersectsFighter(start, end, radius, targetPosition, targetScale);
+}

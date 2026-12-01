@@ -11,6 +11,7 @@ export type GameAction =
   | 'skill2'
   | 'skill3'
   | 'skill4'
+  | 'assist'
   | 'awaken'
   | 'ultimate'
   | 'lockon';
@@ -32,6 +33,7 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   skill2: 'Digit2',
   skill3: 'Digit3',
   skill4: 'Digit4',
+  assist: 'KeyQ',
   awaken: 'KeyG',
   ultimate: 'KeyR',
   lockon: 'Tab',
@@ -50,6 +52,7 @@ export const ACTION_LABELS: Record<GameAction, string> = {
   skill2: 'Skill 2',
   skill3: 'Skill 3',
   skill4: 'Skill 4',
+  assist: 'Chamar Assistência',
   awaken: 'Awakening',
   ultimate: 'Ultimate',
   lockon: 'Alternar Lock-On',

@@ -6,6 +6,7 @@ import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
 import { easeInOutCubic, easeOutBack } from './techArt';
+import { hitboxIntersectsFighter, segmentHitboxIntersectsFighter } from './hitboxes';
 
 export interface CombatCallbacks {
   onHit: (attacker: Fighter, defender: Fighter, damage: number, isHeavy: boolean, blocked: boolean, parried: boolean) => void;
@@ -554,7 +555,21 @@ export class Fighter {
     }
 
     const range = fd.meleeRange * (isFinisher ? 1.18 : 1.0);
-    if (flatDist <= range && Math.abs(toOpp.y) <= 4.5) {
+    const attackHitbox = {
+      shape: 'capsule' as const,
+      radius: stepData.hitboxRadius,
+      range,
+    };
+    if (
+      hitboxIntersectsFighter(
+        attackHitbox,
+        this.position,
+        this.yaw,
+        this.config.scale,
+        opponent.position,
+        opponent.config.scale
+      )
+    ) {
       if (isFinisher && this.comboRoute === 'up') {
         sound.launch();
       } else if (isFinisher && this.comboRoute === 'down') {
@@ -703,6 +718,15 @@ export class Fighter {
     const spawnPos = this.position.clone().add(new THREE.Vector3(0, 1.8 * this.config.scale, 0)).addScaledVector(forward, 1.5);
     const toOpponent = opponent.position.clone().add(new THREE.Vector3(0, 1.4, 0)).sub(spawnPos).normalize();
     const dmg = Math.round(skill.damage * this.damageMult);
+    const skillHitsTarget = () =>
+      hitboxIntersectsFighter(
+        skill.hitbox,
+        this.position,
+        this.yaw,
+        this.config.scale,
+        opponent.position,
+        opponent.config.scale
+      );
 
     switch (skill.id) {
       case 'blue': {
@@ -716,7 +740,7 @@ export class Fighter {
             ownerId: this.slotIndex,
             position: blueSpawn,
             velocity: toOpponent.clone().setY(0).normalize().multiplyScalar(17),
-            radius: 1.75,
+            radius: skill.projectileRadius ?? 1.75,
             damage: dmg,
             knockback: 2,
             pullStrength: 16,
@@ -731,12 +755,11 @@ export class Fighter {
         } else {
           // BASE: Azul (Atração) — puxão gravitacional imediato (0 dano) para abrir combo!
           sound.energyBeam();
-          const dist = this.position.distanceTo(opponent.position);
           const targetPos = this.position.clone().addScaledVector(forward, 2.5);
           vfx.spawnShockwave(this.position, 0x38bdf8, 3.8, 0.25);
           vfx.spawnShockwave(opponent.position, 0x38bdf8, 5.2, 0.3);
           vfx.spawnHitSparks(opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x38bdf8, 12);
-          if (dist <= skill.range && opponent.invulnTimer <= 0) {
+          if (skillHitsTarget() && opponent.invulnTimer <= 0) {
             const pullVec = targetPos.clone().sub(opponent.position).setY(0);
             const pullDist = pullVec.length();
             if (pullDist > 0.2) {
@@ -775,10 +798,10 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: redDir.multiplyScalar(38),
-          radius: 1.35,
+          radius: skill.projectileRadius ?? 1.35,
           damage: dmg,
           knockback: 28,
-          maxAge: 1.4,
+          maxAge: skill.range / 38,
           color: 0xf43f5e,
           kind: 'orb',
           tag: 'gojo_red',
@@ -808,9 +831,11 @@ export class Fighter {
           cb.onHitstop(0.08);
           cb.onToast('VERMELHO À QUEIMA-ROUPA!', '#f43f5e');
 
-          const slamDmg = Math.round(dmg * 1.25);
-          opponent.groundBouncePending = true;
-          opponent.receiveHit(this, slamDmg, new THREE.Vector3(0, -28, 0), true, vfx, cb);
+          if (skillHitsTarget()) {
+            const slamDmg = Math.round(dmg * 1.25);
+            opponent.groundBouncePending = true;
+            opponent.receiveHit(this, slamDmg, new THREE.Vector3(0, -28, 0), true, vfx, cb);
+          }
         } else {
           // VARIAÇÃO TERRESTRE: Teleporte nas costas com golpe extensor
           const behind = new THREE.Vector3(Math.sin(opponent.yaw), 0, Math.cos(opponent.yaw)).multiplyScalar(-2.4);
@@ -819,7 +844,7 @@ export class Fighter {
           this.clampToArena();
           this.faceTarget(opponent);
           vfx.spawnShockwave(this.position, 0x818cf8, 5, 0.35);
-          if (this.position.distanceTo(opponent.position) < 5.0) {
+          if (skillHitsTarget()) {
             const dir = opponent.position.clone().sub(this.position).normalize();
             dir.y = 0.42;
             opponent.receiveHit(this, dmg, dir.multiplyScalar(11.5), false, vfx, cb);
@@ -834,20 +859,24 @@ export class Fighter {
           cb.onShake(1.1);
           cb.onHitstop(0.09);
           const shootDir = toOpponent.clone().normalize();
-          const beamRange = 55;
+          const beamRange = skill.hitbox.shape === 'capsule' ? skill.hitbox.range : skill.range;
           vfx.spawnPurpleErasureTrail(spawnPos, shootDir, beamRange, 0.85);
           cb.onToast('KYOSHIKI: MURASAKI!', '#d8b4fe');
 
-          const targetPos = opponent.position.clone().add(new THREE.Vector3(0, 1.4, 0));
-          const toEnemy = targetPos.clone().sub(spawnPos);
-          const projDist = toEnemy.dot(shootDir);
-          if (projDist > 0 && projDist <= beamRange) {
-            const closest = spawnPos.clone().addScaledVector(shootDir, projDist);
-            if (targetPos.distanceTo(closest) <= 2.7) {
+          const beamEnd = spawnPos.clone().addScaledVector(shootDir, beamRange);
+          if (
+            skill.hitbox.shape === 'capsule' &&
+            segmentHitboxIntersectsFighter(
+              spawnPos,
+              beamEnd,
+              skill.hitbox.radius,
+              opponent.position,
+              opponent.config.scale
+            )
+          ) {
               const knock = shootDir.clone();
               knock.y = 0.35;
               opponent.receiveHit(this, dmg, knock.multiplyScalar(36), true, vfx, cb);
-            }
           }
         } else {
           // BASE: Vazio Roxo esférico clássico
@@ -857,10 +886,10 @@ export class Fighter {
             ownerId: this.slotIndex,
             position: spawnPos,
             velocity: toOpponent.multiplyScalar(31),
-            radius: 2.6,
+            radius: skill.projectileRadius ?? skill.hitbox.radius,
             damage: dmg,
             knockback: 32,
-            maxAge: 1.8,
+            maxAge: skill.range / 31,
             color: 0xa855f7,
             piercing: true,
             kind: 'beam',
@@ -877,7 +906,7 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: toOpponent.multiplyScalar(25),
-          radius: 1.5,
+          radius: skill.projectileRadius ?? skill.hitbox.radius,
           damage: dmg,
           knockback: 24,
           maxAge: skill.range / 25,
@@ -900,7 +929,7 @@ export class Fighter {
         this.stateTimer = 0.58;
         vfx.spawnEarthquakeRocks(this.position);
         cb.onShake(0.8);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = 0.68;
           opponent.receiveHit(this, dmg, dir.multiplyScalar(22), true, vfx, cb);
@@ -910,7 +939,7 @@ export class Fighter {
       case 'air_shatter': {
         sound.quake();
         this.stateTimer = 0.55;
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           const targetPos = opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0));
           vfx.spawnQuakeCrack(targetPos, 5.2);
           vfx.spawnShockwave(opponent.position, 0xffffff, 11, 0.6);
@@ -929,7 +958,7 @@ export class Fighter {
         this.stateTimer = 0.42;
         vfx.spawnConquerorHaki(this.position, skill.range);
         cb.onShake(0.85);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = 0.12;
           const hitResult = opponent.receiveHit(this, dmg, dir.multiplyScalar(7), false, vfx, cb);
@@ -955,7 +984,7 @@ export class Fighter {
             ownerId: this.slotIndex,
             position: wavePos,
             velocity: waveDir.multiplyScalar(25),
-            radius: 2.1,
+            radius: skill.projectileRadius ?? skill.hitbox.radius,
             damage: Math.round(dmg * 0.55),
             knockback: 24,
             maxAge: skill.range / 25,
@@ -971,8 +1000,7 @@ export class Fighter {
         sound.dash();
         this.stateTimer = 0.65;
         vfx.spawnAfterimage(this.position, this.yaw, 0xf59e0b);
-        const distToOpp = this.position.distanceTo(opponent.position);
-        if (distToOpp <= skill.range) {
+        if (skillHitsTarget()) {
           // Snap right in front of the opponent for a true Marineford Quake Grab!
           const toMe = this.position.clone().sub(opponent.position).setY(0);
           if (toMe.lengthSq() < 0.01) toMe.set(0, 0, -1);
@@ -1017,7 +1045,7 @@ export class Fighter {
         vfx.spawnSlashArc(spawnPos, this.yaw + 0.35, 0xbae6fd, 5.2);
         vfx.spawnQuakeCrack(spawnPos, 4.4);
         cb.onShake(0.6);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           const dir = opponent.position.clone().sub(this.position).normalize();
           dir.y = 0.45;
           opponent.receiveHit(this, Math.round(55 * this.damageMult), dir.multiplyScalar(10), false, vfx, cb);
@@ -1037,10 +1065,10 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: toOpponent.multiplyScalar(32),
-          radius: 1.4,
+          radius: skill.projectileRadius ?? skill.hitbox.radius,
           damage: dmg,
           knockback: 18,
-          maxAge: 0.75,
+          maxAge: skill.range / 32,
           color: 0x10b981,
           kind: 'drill',
         });
@@ -1054,10 +1082,10 @@ export class Fighter {
             ownerId: this.slotIndex,
             position: spawnPos,
             velocity: spreadDir.multiplyScalar(34),
-            radius: 0.9,
+            radius: skill.projectileRadius ?? skill.hitbox.radius,
             damage: Math.round(dmg * 0.52),
             knockback: 10,
-            maxAge: 1.2,
+            maxAge: skill.range / 34,
             color: 0x34d399,
             kind: 'drill',
           });
@@ -1071,7 +1099,7 @@ export class Fighter {
         this.velocity.z = forward.z * 14;
         this.onGround = false;
         vfx.spawnShockwave(this.position, 0x10b981, 6, 0.45);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           opponent.receiveHit(this, dmg, new THREE.Vector3(forward.x * 7, 23, forward.z * 7), true, vfx, cb);
         }
         break;
@@ -1081,7 +1109,7 @@ export class Fighter {
         vfx.spawnGroundDrills(opponent.position, 0x10b981, 7);
         vfx.spawnShockwave(opponent.position, 0x34d399, 9, 0.55);
         cb.onShake(0.6);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           opponent.receiveHit(this, dmg, new THREE.Vector3(0, 19, 0), true, vfx, cb);
         }
         break;
@@ -1101,10 +1129,10 @@ export class Fighter {
           ownerId: this.slotIndex,
           position: spawnPos,
           velocity: toOpponent.multiplyScalar(36),
-          radius: 1.75,
+          radius: skill.projectileRadius ?? skill.hitbox.radius,
           damage: dmg,
           knockback: 24,
-          maxAge: 0.85,
+          maxAge: skill.range / 36,
           color: 0x10b981,
           piercing: false,
           kind: 'drill',
@@ -1119,10 +1147,10 @@ export class Fighter {
             ownerId: this.slotIndex,
             position: spawnPos,
             velocity: arcDir.multiplyScalar(34),
-            radius: 1.4,
+            radius: skill.projectileRadius ?? skill.hitbox.radius,
             damage: Math.round(dmg * 0.55),
             knockback: 16,
-            maxAge: 1.25,
+            maxAge: skill.range / 34,
             color: 0xf43f5e,
             kind: 'slash',
           });
@@ -1139,7 +1167,7 @@ export class Fighter {
         vfx.spawnShockwave(this.position, 0x34d399, 9.5, 0.5);
         vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x10b981, 24);
         cb.onFovKick(10);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           opponent.receiveHit(this, dmg, new THREE.Vector3(forward.x * 8, 25, forward.z * 8), true, vfx, cb);
         }
         break;
@@ -1151,7 +1179,7 @@ export class Fighter {
         vfx.spawnShockwave(opponent.position, 0x34d399, 13, 0.65);
         cb.onShake(0.85);
         cb.onFovKick(12);
-        if (this.position.distanceTo(opponent.position) <= skill.range) {
+        if (skillHitsTarget()) {
           opponent.receiveHit(this, dmg, new THREE.Vector3(0, 22, 0), true, vfx, cb);
         }
         break;
@@ -1219,7 +1247,18 @@ export class Fighter {
         // Domínio 0.2s: flash rápido que paralisa em raio médio
         vfx.spawnUnlimitedVoid(this.position, 1.3);
         vfx.spawnShockwave(this.position, 0x38bdf8, 12, 0.45);
-        if (!opponent.isBlocking && opponent.invulnTimer <= 0 && this.position.distanceTo(opponent.position) <= 16) {
+        if (
+          !opponent.isBlocking &&
+          opponent.invulnTimer <= 0 &&
+          hitboxIntersectsFighter(
+            this.config.ultimate.hitbox,
+            this.position,
+            this.yaw,
+            this.config.scale,
+            opponent.position,
+            opponent.config.scale
+          )
+        ) {
           opponent.state = 'hitstun';
           opponent.stateTimer = 0.95;
           opponent.velocity.set(0, 0, 0);
@@ -1248,7 +1287,18 @@ export class Fighter {
       // === TRUE ULTIMATES (AWAKENING CASH-OUT — cinematográficas e massivas) ===
       if (this.config.id === 'gojo') {
         vfx.spawnUnlimitedVoid(this.position, 4.5);
-        if (!opponent.isBlocking && opponent.invulnTimer <= 0) {
+        if (
+          !opponent.isBlocking &&
+          opponent.invulnTimer <= 0 &&
+          hitboxIntersectsFighter(
+            this.config.awakenedUltimate?.hitbox ?? this.config.ultimate.hitbox,
+            this.position,
+            this.yaw,
+            this.config.scale,
+            opponent.position,
+            opponent.config.scale
+          )
+        ) {
           opponent.state = 'hitstun';
           opponent.stateTimer = 1.8;
           opponent.velocity.set(0, 0, 0);
@@ -1283,8 +1333,16 @@ export class Fighter {
     const ultDef = isTrueUlt && this.config.awakenedUltimate ? this.config.awakenedUltimate : this.config.ultimate;
     const dmg = ultDef.damage;
 
-    // Ult Base tem alcance tático (precisa conectar perto/médio); True Ult cobre a arena
-    if (!isTrueUlt && this.position.distanceTo(target.position) > 15.5) {
+    if (
+      !hitboxIntersectsFighter(
+        ultDef.hitbox,
+        this.position,
+        this.yaw,
+        this.config.scale,
+        target.position,
+        target.config.scale
+      )
+    ) {
       cb.onToast('ULTIMATE ERROU!', '#94a3b8');
       return;
     }
@@ -1706,7 +1764,18 @@ export class Fighter {
         vfx.spawnShockwave(slamPos, 0xfbbf24, 15, 0.65);
         cb.onShake(0.95);
         cb.onHitstop(0.09);
-        if (slamPos.distanceTo(target.position) <= 9.5) {
+        const quakeComboHitbox = this.activeSkills[3]?.hitbox;
+        if (
+          quakeComboHitbox &&
+          hitboxIntersectsFighter(
+            quakeComboHitbox,
+            slamPos,
+            this.yaw,
+            this.config.scale,
+            target.position,
+            target.config.scale
+          )
+        ) {
           const dir = target.position.clone().sub(this.position).normalize();
           dir.y = 0.6;
           target.receiveHit(this, Math.round(65 * this.damageMult), dir.multiplyScalar(28), true, vfx, cb);
@@ -1723,7 +1792,19 @@ export class Fighter {
         this.bisentoTickTimer = 0.34;
         vfx.spawnSlashArc(this.position.clone().add(new THREE.Vector3(0, 1.8, 0)), this.elapsed * 8, 0xfbbf24, 4.8);
         sound.swing(true, true);
-        if (opponent && this.position.distanceTo(opponent.position) <= 7) {
+        const spinHitbox = this.config.skills.find((skill) => skill.id === 'bisento_spin')?.hitbox;
+        if (
+          opponent &&
+          spinHitbox &&
+          hitboxIntersectsFighter(
+            spinHitbox,
+            this.position,
+            this.yaw,
+            this.config.scale,
+            opponent.position,
+            opponent.config.scale
+          )
+        ) {
           const isFinalTick = this.bisentoSpinTimer <= 0.36;
           const tickDmg = Math.round(16 * this.damageMult);
           const dir = opponent.position.clone().sub(this.position).normalize();

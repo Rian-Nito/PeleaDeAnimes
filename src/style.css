@@ -1677,6 +1677,16 @@ kbd {
   border-color: #a855f7;
 }
 
+.assist-slot {
+  width: 92px;
+  border-color: #22c55e;
+}
+
+.assist-slot.ready {
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.4), rgba(30, 41, 59, 0.9));
+  box-shadow: 0 0 16px rgba(34, 197, 94, 0.55);
+}
+
 .special-slot.ready {
   background: linear-gradient(135deg, rgba(245, 158, 11, 0.45), rgba(239, 68, 68, 0.45));
   box-shadow: 0 0 18px rgba(245, 158, 11, 0.75);
@@ -1685,6 +1695,21 @@ kbd {
 .ult-slot.ready {
   background: linear-gradient(135deg, rgba(168, 85, 247, 0.5), rgba(56, 189, 248, 0.45));
   box-shadow: 0 0 20px rgba(168, 85, 247, 0.85);
+}
+
+@media (max-width: 900px) {
+  .hotbar-container {
+    gap: 5px;
+    padding: 8px;
+  }
+
+  .skill-slot {
+    width: clamp(72px, 11vw, 100px);
+  }
+
+  .assist-slot {
+    width: clamp(72px, 10vw, 88px);
+  }
 }
 
 /* ANIME IMPACT FRAME & RADIAL SPEEDLINES */
@@ -3093,5 +3118,277 @@ kbd {
   .slot-badge,
   .mini-skin-tag {
     display: none;
+  }
+}
+
+/* Monochrome selection identity with combat colors reserved for gameplay feedback. */
+.game-logo-img {
+  height: clamp(54px, 8vh, 92px);
+  max-width: min(42vw, 360px);
+  object-fit: contain;
+  filter: grayscale(1) brightness(0) invert(1) contrast(1.2);
+}
+
+.menu-top-bar,
+.scoreboard-card,
+.prog-card,
+.roster-side,
+.roster-action,
+.kit-inspector,
+.assist-pick-row {
+  color: #f8fafc;
+}
+
+.scoreboard-card,
+.prog-card,
+.roster-side,
+.roster-action,
+.assist-pick-row {
+  background-color: rgba(8, 10, 15, 0.88);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+
+.menu-quick-actions button,
+.mode-tab,
+.diff-btn,
+.skin-toggle-btn,
+.armory-close-btn,
+.online-btn,
+.copy-btn {
+  color: #e5e7eb;
+  background: linear-gradient(180deg, #20232a, #101216);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.menu-quick-actions button:hover,
+.mode-tab:hover,
+.diff-btn:hover,
+.skin-toggle-btn:hover,
+.armory-close-btn:hover,
+.online-btn:hover,
+.copy-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.mode-tab.active,
+.diff-btn.active {
+  color: #08090c;
+  background: #f4f4f5;
+  border-color: #fff;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.22);
+}
+
+.menu-container .fight-btn {
+  color: #08090c;
+  background: linear-gradient(180deg, #fff, #d4d4d8);
+  border-color: #fff;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+}
+
+.menu-container .fight-btn:hover:not(:disabled) {
+  color: #000;
+  background: #fff;
+  border-color: #fff;
+}
+
+.menu-container .slot-badge.p1,
+.menu-container .ready-pill.ready {
+  color: #08090c;
+  background: #fff;
+  border-color: #fff;
+}
+
+.menu-container .slot-badge.p2 {
+  color: #08090c;
+  background: #d4d4d8;
+  border: 1px dashed #fff;
+}
+
+.game-logo-img + .subtitle-tag {
+  color: rgba(255, 255, 255, 0.65);
+  letter-spacing: 0.22em;
+}
+
+.assist-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  font: 800 0.62rem 'Orbitron', sans-serif;
+  letter-spacing: 0.08em;
+}
+
+.assist-pick-row select {
+  min-width: 0;
+  max-width: 65%;
+  padding: 5px 22px 5px 8px;
+  color: #f8fafc;
+  background: #111318;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 5px;
+  font: 700 0.64rem 'Rajdhani', sans-serif;
+}
+
+.assist-pick-row select:disabled {
+  opacity: 0.55;
+}
+
+.portrait-tile.p1-picked {
+  border-color: #fff;
+  box-shadow: 0 0 0 1px #fff, 0 0 14px rgba(255, 255, 255, 0.24);
+}
+
+.portrait-tile.p2-picked {
+  border-color: #a1a1aa;
+  border-style: dashed;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.58);
+}
+
+.fighter-portrait-cluster {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.hud-assist-badge {
+  position: relative;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  margin-top: 16px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background:
+    linear-gradient(#08090c, #08090c) padding-box,
+    conic-gradient(from -90deg, #f8fafc var(--assist-charge, 0%), rgba(255, 255, 255, 0.18) 0) border-box;
+  opacity: 1;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.hud-assist-badge img {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  border-radius: 5px;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.hud-assist-badge.on-cooldown {
+  opacity: 0.6;
+}
+
+.hud-assist-badge.ready {
+  animation: assist-ready-pulse 1.5s ease-in-out infinite;
+}
+
+.hud-assist-key {
+  z-index: 1;
+  font-size: 0.5rem;
+  line-height: 1.1;
+  color: #fff;
+}
+
+@keyframes assist-ready-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
+.combat-skills-left {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  right: auto;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  transform: none;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(8, 10, 15, 0.62);
+  backdrop-filter: blur(7px);
+  opacity: 0.74;
+  transition: opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.combat-skills-left:hover {
+  opacity: 0.97;
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+.combat-skills-left .skill-slot {
+  width: 54px;
+  min-width: 42px;
+  height: 40px;
+  padding: 4px 6px;
+  border-color: rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.combat-skills-left .skill-key {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.58rem;
+}
+
+.combat-skills-left .skill-name {
+  max-width: 52px;
+  overflow: hidden;
+  color: #f8fafc;
+  font-size: 0.59rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.combat-skills-left .skill-divider {
+  height: 28px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.armory-panel,
+.towers-panel,
+.keybinds-panel {
+  color: #f8fafc;
+  background-color: rgba(8, 9, 12, 0.96);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+@media (max-width: 700px) {
+  .combat-skills-left {
+    left: 8px;
+    bottom: 8px;
+    gap: 3px;
+    padding: 4px;
+    opacity: 0.88;
+  }
+
+  .combat-skills-left .skill-slot {
+    width: 44px;
+    min-width: 38px;
+    height: 36px;
+    padding: 3px 4px;
+  }
+
+  .combat-skills-left .skill-name {
+    max-width: 42px;
+    font-size: 0.52rem;
+  }
+
+  .hud-assist-badge {
+    flex-basis: 30px;
+    width: 30px;
+    height: 30px;
+    margin-top: 12px;
   }
 }

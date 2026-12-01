@@ -11,6 +11,7 @@
 | Mover Trás + ataque | M1 Baixo (Downslam + Ground Bounce) |
 | `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
 | `1`, `2`, `3`, `4` (padrão, configuráveis) | As 4 Habilidades do Lutador (cancelam e estendem combos) |
+| `Q` (padrão, configurável) | Chamar assistência do roster atual |
 | `G` (padrão, configurável) | Awakening |
 | `R` (padrão, configurável) | Ultimate |
 | `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
@@ -18,7 +19,7 @@
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
 | `Esc` | Voltar ao Menu de Seleção |
 
-Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do mouse. As configurações são persistidas no `localStorage` e os rótulos da hotbar são atualizados em tempo real.
+Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do mouse. As configurações são persistidas no `localStorage` e os rótulos da hotbar são atualizados em tempo real. A assistência seleciona automaticamente outro lutador do roster para cada lutador principal, então não depende de personagens adicionais.
 
 ## 2. Regras da Câmera Dinâmica (`src/game.ts`)
 - **Lock-On Over-the-Shoulder Suavizado:** posiciona-se atrás e levemente deslocada à direita do jogador (`right * 2.35`), amortecendo suavemente a elevação aérea (`camSmoothedAirY`), afastando o zoom automaticamente quando há grande diferença de altura (`verticalGap`) e suavizando o `camLookTarget` para whip-pans limpos em teleportes.

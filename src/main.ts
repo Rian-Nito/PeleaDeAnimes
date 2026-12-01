@@ -58,6 +58,8 @@ function initFullGame() {
   let selectedP2: FighterId = 'whitebeard';
   let selectedP1Skin: FighterSkin = 'default';
   let selectedP2Skin: FighterSkin = 'default';
+  let selectedP1Assist: FighterId | null = null;
+  let selectedP2Assist: FighterId | null = null;
   let inspectedFighter: FighterId = 'gojo';
   let awakenPreview = false;
   let selectedDiff: Difficulty = 'normal';
@@ -350,6 +352,7 @@ function initFullGame() {
       'bind-skill2': 'skill2',
       'bind-skill3': 'skill3',
       'bind-skill4': 'skill4',
+      'bind-assist': 'assist',
       'bind-awaken': 'awaken',
       'bind-ultimate': 'ultimate',
       'bind-lockon': 'lockon',
@@ -612,10 +615,12 @@ function initFullGame() {
       const isGuest = net.role === 'guest';
       const fighter = isGuest ? selectedP2 : selectedP1;
       const skin = isGuest ? selectedP2Skin : selectedP1Skin;
+      const assistId = isGuest ? selectedP2Assist : selectedP1Assist;
       net.send({
         type: 'lobby_select',
         fighter,
         skin,
+        assistId: assistId ?? undefined,
         loadout: getSideLoadout(isGuest ? 'p2' : 'p1'),
       });
     }
@@ -984,11 +989,13 @@ function initFullGame() {
       if (net.role === 'host') {
         selectedP2 = msg.fighter;
         selectedP2Skin = msg.skin ?? 'default';
+        selectedP2Assist = msg.assistId && msg.assistId !== selectedP2 ? msg.assistId : null;
         remoteP2Loadout = msg.loadout ?? null;
         guestReady = false;
       } else if (net.role === 'guest') {
         selectedP1 = msg.fighter;
         selectedP1Skin = msg.skin ?? 'default';
+        selectedP1Assist = msg.assistId && msg.assistId !== selectedP1 ? msg.assistId : null;
         remoteP1Loadout = msg.loadout ?? null;
       }
       sound.select();
@@ -1013,6 +1020,8 @@ function initFullGame() {
       selectedP2 = msg.p2;
       selectedP1Skin = msg.p1Skin ?? selectedP1Skin;
       selectedP2Skin = msg.p2Skin ?? selectedP2Skin;
+      selectedP1Assist = msg.p1AssistId && msg.p1AssistId !== selectedP1 ? msg.p1AssistId : null;
+      selectedP2Assist = msg.p2AssistId && msg.p2AssistId !== selectedP2 ? msg.p2AssistId : null;
       remoteP1Loadout = msg.p1Loadout ?? remoteP1Loadout;
       guestReady = false;
       sound.awaken();
@@ -1022,6 +1031,8 @@ function initFullGame() {
         p2: selectedP2,
         p1Skin: selectedP1Skin,
         p2Skin: selectedP2Skin,
+        p1AssistId: selectedP1Assist ?? undefined,
+        p2AssistId: selectedP2Assist ?? undefined,
         p1Loadout: msg.p1Loadout,
         p2Loadout: msg.p2Loadout,
         difficulty: selectedDiff,
@@ -1151,6 +1162,7 @@ function initFullGame() {
     buildSideGrid('p1-roster-grid', 'p1', selectedP1, selectedP1Skin, p1Locked, (id, nextSkin) => {
       selectedP1 = id;
       selectedP1Skin = nextSkin;
+      if (selectedP1Assist === id) selectedP1Assist = null;
       if (uiMode === 'online' && net.role === 'host') {
         sendLocalLobbySelection();
       }
@@ -1159,6 +1171,7 @@ function initFullGame() {
     buildSideGrid('p2-roster-grid', 'p2', selectedP2, selectedP2Skin, p2Locked, (id, nextSkin) => {
       selectedP2 = id;
       selectedP2Skin = nextSkin;
+      if (selectedP2Assist === id) selectedP2Assist = null;
       if (uiMode === 'online' && net.role === 'guest') {
         guestReady = false;
         sendLocalLobbySelection();
@@ -1167,9 +1180,47 @@ function initFullGame() {
     });
   }
 
+  function updateAssistSelectors() {
+    const selectors = [
+      { side: 'p1' as const, fighter: selectedP1, selected: selectedP1Assist },
+      { side: 'p2' as const, fighter: selectedP2, selected: selectedP2Assist },
+    ];
+    for (const { side, fighter, selected } of selectors) {
+      const select = document.getElementById(`${side}-assist-select`) as HTMLSelectElement | null;
+      if (!select) continue;
+      const options = [new Option('AUTO • ROSTER', '')];
+      for (const candidate of FIGHTER_LIST) {
+        if (candidate.id === fighter) continue;
+        options.push(new Option(candidate.name, candidate.id));
+      }
+      select.replaceChildren(...options);
+      select.value = selected && selected !== fighter ? selected : '';
+      select.disabled =
+        uiMode === 'online' &&
+        ((side === 'p1' && net.role === 'guest') || (side === 'p2' && net.role === 'host'));
+    }
+  }
+
   function renderAllCards() {
     renderDualPortraitGrids();
+    updateAssistSelectors();
     renderStageStatus();
+  }
+
+  function setSelectedAssist(side: 'p1' | 'p2') {
+    const select = document.getElementById(`${side}-assist-select`) as HTMLSelectElement | null;
+    if (!select) return;
+    const mainId = side === 'p1' ? selectedP1 : selectedP2;
+    const selected = FIGHTER_LIST.find((fighter) => fighter.id === select.value)?.id ?? null;
+    if (side === 'p1') selectedP1Assist = selected && selected !== mainId ? selected : null;
+    else selectedP2Assist = selected && selected !== mainId ? selected : null;
+
+    if (uiMode === 'online' && ((side === 'p1' && net.role === 'host') || (side === 'p2' && net.role === 'guest'))) {
+      if (side === 'p2') guestReady = false;
+      sendLocalLobbySelection();
+    }
+    renderAllCards();
+    updateLobbyUiState();
   }
 
   function toggleMagalSkin(side: 'p1' | 'p2') {
@@ -1189,6 +1240,8 @@ function initFullGame() {
 
   p1SkinToggle?.addEventListener('click', () => toggleMagalSkin('p1'));
   p2SkinToggle?.addEventListener('click', () => toggleMagalSkin('p2'));
+  document.getElementById('p1-assist-select')?.addEventListener('change', () => setSelectedAssist('p1'));
+  document.getElementById('p2-assist-select')?.addEventListener('change', () => setSelectedAssist('p2'));
 
   function activateModeTab(mode: 'ai' | 'training' | 'online') {
     uiMode = mode;
@@ -1317,6 +1370,8 @@ function initFullGame() {
         p2: selectedP2,
         p1Skin: selectedP1Skin,
         p2Skin: selectedP2Skin,
+        p1AssistId: selectedP1Assist ?? undefined,
+        p2AssistId: selectedP2Assist ?? undefined,
         p1Loadout,
         p2Loadout,
       });
@@ -1327,6 +1382,8 @@ function initFullGame() {
         p2: selectedP2,
         p1Skin: selectedP1Skin,
         p2Skin: selectedP2Skin,
+        p1AssistId: selectedP1Assist ?? undefined,
+        p2AssistId: selectedP2Assist ?? undefined,
         difficulty: selectedDiff,
         mode: 'online_host',
         p1Loadout,
@@ -1342,6 +1399,8 @@ function initFullGame() {
       p2: selectedP2,
       p1Skin: selectedP1Skin,
       p2Skin: selectedP2Skin,
+      p1AssistId: selectedP1Assist ?? undefined,
+      p2AssistId: selectedP2Assist ?? undefined,
       p1Loadout,
       p2Loadout,
       difficulty: selectedDiff,

@@ -30,6 +30,7 @@ export interface Projectile {
   mesh: THREE.Object3D;
   ownerId: number; // 0 = P1, 1 = P2
   position: THREE.Vector3;
+  previousPosition: THREE.Vector3;
   velocity: THREE.Vector3;
   radius: number;
   damage: number;
@@ -1039,6 +1040,7 @@ export class VfxManager {
       mesh,
       ownerId: opts.ownerId,
       position: opts.position.clone(),
+      previousPosition: opts.position.clone(),
       velocity: opts.velocity.clone(),
       radius: opts.radius,
       damage: opts.damage,
@@ -1121,6 +1123,7 @@ export class VfxManager {
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      p.previousPosition.copy(p.position);
       p.age += dt;
       if (p.tickCooldown && p.tickCooldown > 0) {
         p.tickCooldown = Math.max(0, p.tickCooldown - dt);

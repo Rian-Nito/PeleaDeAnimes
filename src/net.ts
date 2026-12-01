@@ -37,6 +37,7 @@ export type GuestAction =
   | { kind: 'dash'; dirX: number; dirZ: number; lateral: number }
   | { kind: 'attack'; route: ComboRoute }
   | { kind: 'skill'; slot: number }
+  | { kind: 'assist' }
   | { kind: 'awaken' }
   | { kind: 'ultimate' };
 
@@ -61,6 +62,12 @@ export interface StateSyncPayload {
   roundTransitionTimer?: number;
   p1: FighterSnapshot;
   p2: FighterSnapshot;
+  p1Assist?: FighterSnapshot;
+  p2Assist?: FighterSnapshot;
+  p1AssistActive?: boolean;
+  p2AssistActive?: boolean;
+  p1AssistCooldown?: number;
+  p2AssistCooldown?: number;
   p2ComboCount?: number;
   p2ComboDamage?: number;
   projectiles?: ProjectileSnapshot[];
@@ -97,7 +104,7 @@ export type FxEventPayload = {
 };
 
 export type NetMessage =
-  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; loadout?: FighterLoadout }
+  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; assistId?: FighterId; loadout?: FighterLoadout }
   | { type: 'lobby_ready'; ready: boolean }
   | { type: 'lobby_rematch_request' }
   | {
@@ -106,6 +113,8 @@ export type NetMessage =
       p2: FighterId;
       p1Skin?: FighterSkin;
       p2Skin?: FighterSkin;
+      p1AssistId?: FighterId;
+      p2AssistId?: FighterId;
       p1Loadout?: FighterLoadout;
       p2Loadout?: FighterLoadout;
     }
