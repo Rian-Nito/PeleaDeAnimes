@@ -30,8 +30,9 @@ const HP_PER_BAR = 600;
 const SIMULATION_STEP = 1 / 60;
 const ASSIST_COOLDOWN = 14;
 const ASSIST_COMBO_COOLDOWN = 16;
-const ASSIST_ACTIVE_DURATION = 1.35;
+const ASSIST_ACTIVE_DURATION = 2.5;
 const ASSIST_MAX_DISTANCE = 14;
+const ASSIST_BREAKER_LIMIT = 2;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -149,6 +150,7 @@ export class BattleGame {
   private assistFighters: [Fighter | null, Fighter | null] = [null, null];
   private assistIds: [FighterId, FighterId] = ['whitebeard', 'gojo'];
   private assistActiveTimers: [number, number] = [0, 0];
+  private assistBreakerCharges: [number, number] = [ASSIST_BREAKER_LIMIT, ASSIST_BREAKER_LIMIT];
   private assistCooldowns: [number, number] = [0, 0];
   private assistCooldownDurations: [number, number] = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
   private academyAssistStacks: [number, number] = [0, 0];
@@ -727,13 +729,29 @@ export class BattleGame {
     element: HTMLElement | null,
     fighterId: FighterId,
     cooldown: number,
-    cooldownDuration: number
+    cooldownDuration: number,
+    side: 0 | 1
   ) {
     if (!element) return;
     const progress = Math.round(((cooldownDuration - cooldown) / cooldownDuration) * 100);
     element.style.setProperty('--assist-charge', `${THREE.MathUtils.clamp(progress, 0, 100)}%`);
     element.classList.toggle('on-cooldown', cooldown > 0);
-    element.classList.toggle('ready', cooldown <= 0);
+    const assistActive = this.matchMode === 'online_guest'
+      ? this.assistFighters[side]?.rig.root.visible === true : this.assistActiveTimers[side] > 0;
+    element.classList.toggle('ready', cooldown <= 0 && !assistActive);
+    element.classList.toggle('assist-active', assistActive);
+    const status = element.querySelector<HTMLElement>('.hud-assist-status');
+    const statusText = assistActive ? 'EM CAMPO' : cooldown > 0 ? cooldown.toFixed(1) + ' s' : 'PRONTO';
+    if (status && status.textContent !== statusText) status.textContent = statusText;
+    const charge = element.querySelector<HTMLElement>('.hud-assist-breakers');
+    const count = this.assistBreakerCharges[side];
+    const chargeText = 'BREAKER ' + count + '/2';
+    if (charge && charge.textContent !== chargeText) charge.textContent = chargeText;
+    element.classList.toggle('breaker-empty', count === 0);
+    const fighter = side === 0 ? this.p1 : this.p2;
+    const opponent = side === 0 ? this.p2 : this.p1;
+    element.classList.toggle('breaker-ready', count > 0 && !assistActive &&
+      fighter?.canUseAssistBreaker === true && opponent?.state !== 'ultimate');
     const img = element.querySelector('img');
     const fighterConfig = FIGHTER_CONFIGS[fighterId];
     if (img && img.dataset.fighterId !== fighterId) {
@@ -756,14 +774,61 @@ export class BattleGame {
     this.academyDumbbells[side]?.scale.setScalar(1 + stacks * 0.16);
   }
 
+  private tryAssistBreaker(side: 0 | 1, owner: Fighter, attacker: Fighter, assist: Fighter): boolean {
+    if (this.assistBreakerCharges[side] <= 0 || this.assistActiveTimers[side] > 0 ||
+      !owner.canUseAssistBreaker || attacker.state === 'ultimate') return false;
+
+    this.assistBreakerCharges[side]--;
+    owner.escapeWithAssist();
+    const dx = attacker.position.x - owner.position.x;
+    const dz = attacker.position.z - owner.position.z;
+    if (Math.hypot(dx, dz) <= 9 && Math.abs(attacker.position.y - owner.position.y) <= 5 &&
+      (attacker.state === 'attack' || attacker.state === 'skill' || attacker.state === 'dash')) {
+      attacker.receiveAssistBreaker(owner);
+    }
+    const cooldown = Math.max(this.assistCooldowns[side], ASSIST_COOLDOWN);
+    this.assistCooldowns[side] = cooldown;
+    this.assistCooldownDurations[side] = Math.max(this.assistCooldownDurations[side], cooldown);
+    assist.clearAssistAction();
+    assist.state = 'jump';
+    assist.stateTimer = 0;
+    assist.onGround = false;
+    assist.velocity.set(0, -1, 0);
+    assist.position.copy(owner.position).add(new THREE.Vector3(Math.cos(owner.yaw) * 1.1, 1.5, -Math.sin(owner.yaw) * 1.1));
+    assist.arenaRadius = owner.arenaRadius;
+    assist.clampToArena();
+    assist.faceTarget(attacker);
+    assist.rig.root.position.copy(assist.position);
+    assist.rig.root.rotation.y = assist.yaw;
+    assist.rig.root.visible = true;
+    this.assistActiveTimers[side] = 0.55;
+    const center = owner.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+    this.vfx.spawnShockwave(center, 0x6ee7ff, 7.5, 0.42);
+    this.vfx.spawnHitSparks(center, 0xe0faff, 18);
+    this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
+    this.combatCallbacks.onHitstop(0.075);
+    this.combatCallbacks.onShake(0.46);
+    this.combatCallbacks.onToast('COMBO BREAKER!', '#7eeeff');
+    sound.parry();
+    if (side === 0) {
+      this.p2ComboCount = 0;
+      this.p2ComboDamage = 0;
+    } else {
+      this.comboCount = 0;
+      this.comboDamage = 0;
+      this.comboTimer = 0;
+    }
+    return true;
+  }
+
   private summonAssist(side: 0 | 1): boolean {
     const owner = side === 0 ? this.p1 : this.p2;
     const target = side === 0 ? this.p2 : this.p1;
     const assist = this.assistFighters[side];
     if (!owner || !target || !assist || this.roundTransitionTimer > 0) return false;
+    if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
     if (this.assistCooldowns[side] > 0 || this.assistActiveTimers[side] > 0) return false;
     if (
-      owner.state === 'hitstun' ||
       owner.state === 'knockdown' ||
       owner.state === 'getup' ||
       owner.state === 'grab' ||
@@ -789,18 +854,22 @@ export class BattleGame {
 
     toTarget.divideScalar(distance);
 
-    assist.position.copy(target.position).addScaledVector(toTarget, -3.2);
-    assist.position.y = target.position.y;
-    assist.velocity.set(0, 0, 0);
-    assist.onGround = target.onGround;
+    const flank = new THREE.Vector3(toTarget.z, 0, -toTarget.x).multiplyScalar(side === 0 ? 1.15 : -1.15);
+    assist.position.copy(owner.position).add(flank).addScaledVector(toTarget, -0.42);
+    assist.position.y += 1.5;
+    assist.arenaRadius = owner.arenaRadius;
+    assist.clampToArena();
     assist.comboStep = 0;
-    assist.startAssistAction(target);
+    assist.startAssistEntry(target);
+    assist.rig.root.position.copy(assist.position);
+    assist.rig.root.rotation.y = assist.yaw;
     assist.rig.root.visible = true;
     this.assistActiveTimers[side] = ASSIST_ACTIVE_DURATION;
     this.assistCooldowns[side] = isComboExtender ? ASSIST_COMBO_COOLDOWN : ASSIST_COOLDOWN;
     this.assistCooldownDurations[side] = this.assistCooldowns[side];
     this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
-    this.vfx.spawnShockwave(assist.position, assist.config.accentHex, 3.2, 0.24);
+    this.vfx.spawnShockwave(assist.position, assist.config.accentHex, 3.4, 0.34);
+
     if (side === 0) {
       this.showToast(
         isAcademyTower ? `HALTERE + ASSISTÊNCIA: ${assist.config.name}` : `ASSISTÊNCIA: ${assist.config.name}`,
@@ -818,7 +887,10 @@ export class BattleGame {
       if (!assist || !target || this.assistActiveTimers[side] <= 0) continue;
 
       this.assistActiveTimers[side] = Math.max(0, this.assistActiveTimers[side] - dt);
+      if (assist.state === 'hitstun') this.assistActiveTimers[side] = Math.min(this.assistActiveTimers[side], 0.23);
       if (this.assistActiveTimers[side] <= 0 || target.hp <= 0) {
+        this.assistActiveTimers[side] = 0;
+        assist.clearAssistAction();
         assist.rig.root.visible = false;
         assist.state = 'idle';
         assist.velocity.set(0, 0, 0);
@@ -875,6 +947,7 @@ export class BattleGame {
       const assist = this.assistFighters[side];
       this.assistActiveTimers[side] = 0;
       if (!assist) continue;
+      assist.clearAssistAction();
       assist.rig.root.visible = false;
       assist.state = 'idle';
       assist.velocity.set(0, 0, 0);
@@ -943,6 +1016,14 @@ export class BattleGame {
           p2Assist.rig.root.visible = msg.p2AssistActive ?? false;
         }
         if (msg.p1AssistCooldown !== undefined) this.assistCooldowns[0] = msg.p1AssistCooldown;
+        if (msg.assistBreakerCharges) {
+          if (msg.assistBreakerCharges[0] < this.assistBreakerCharges[0]) {
+            this.comboCount = 0;
+            this.comboDamage = 0;
+            this.comboTimer = 0;
+          }
+          this.assistBreakerCharges = [...msg.assistBreakerCharges];
+        }
         if (msg.p2AssistCooldown !== undefined) this.assistCooldowns[1] = msg.p2AssistCooldown;
         if (msg.p1AssistCooldownDuration !== undefined) this.assistCooldownDurations[0] = msg.p1AssistCooldownDuration;
         if (msg.p2AssistCooldownDuration !== undefined) this.assistCooldownDurations[1] = msg.p2AssistCooldownDuration;
@@ -1060,6 +1141,7 @@ export class BattleGame {
       actionRecovery: f.actionRecovery,
       stateRemaining: Math.round(Math.max(0, f.stateTimer) * 100) / 100,
       invulnerabilityRemaining: Math.round(f.invulnTimer * 100) / 100,
+      comboHitsTaken: f.hitsTakenInCombo,
       activeSkillId: f.activeSkillId,
       skillElapsed: f.skillElapsed,
       skillStartup: f.skillStartup,
@@ -1092,6 +1174,7 @@ export class BattleGame {
       p2AssistActive: this.assistActiveTimers[1] > 0,
       p1AssistCooldown: this.assistCooldowns[0],
       p2AssistCooldown: this.assistCooldowns[1],
+      assistBreakerCharges: [...this.assistBreakerCharges],
       p1AssistCooldownDuration: this.assistCooldownDurations[0],
       p2AssistCooldownDuration: this.assistCooldownDurations[1],
       p2ComboCount: this.p2ComboCount,
@@ -1215,6 +1298,7 @@ export class BattleGame {
     f.guestActionRecovery = s.actionRecovery ?? 0;
     f.stateTimer = s.stateRemaining ?? 0;
     f.invulnTimer = s.invulnerabilityRemaining ?? 0;
+    f.hitsTakenInCombo = s.comboHitsTaken ?? 0;
     f.activeSkillId = s.activeSkillId || '';
     f.skillStartup = s.skillStartup || 0.3;
     // Avoid micro-stutter: only snap attackElapsed / skillElapsed when entering a new action or drift > 80ms
@@ -1575,6 +1659,7 @@ export class BattleGame {
     this.assistFighters[1]!.rig.root.visible = false;
     this.assistActiveTimers = [0, 0];
     this.assistCooldowns = [0, 0];
+    this.assistBreakerCharges = [ASSIST_BREAKER_LIMIT, ASSIST_BREAKER_LIMIT];
     this.assistCooldownDurations = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
     this.difficulty = config.difficulty;
     this.debugLastContact = '';
@@ -1879,8 +1964,8 @@ export class BattleGame {
 
     applyPortrait(this.hud.p1Portrait, c1, p1Skin);
     applyPortrait(this.hud.p2Portrait, c2, p2Skin);
-    this.updateAssistPortrait(this.hud.p1AssistPortrait, p1AssistId, this.assistCooldowns[0], this.assistCooldownDurations[0]);
-    this.updateAssistPortrait(this.hud.p2AssistPortrait, p2AssistId, this.assistCooldowns[1], this.assistCooldownDurations[1]);
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, p1AssistId, this.assistCooldowns[0], this.assistCooldownDurations[0], 0);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, p2AssistId, this.assistCooldowns[1], this.assistCooldownDurations[1], 1);
 
     c1.skills.forEach((s, i) => {
       const el = this.hud.skillNames[i];
@@ -2260,6 +2345,15 @@ export class BattleGame {
         } else {
           this.vfx.removeProjectile(i);
         }
+      } else if (!p.hitOnce || !p.piercing) {
+        const supportSide = p.ownerId === 0 ? 1 : 0;
+        const support = this.assistActiveTimers?.[supportSide] > 0 ? this.assistFighters[supportSide] : null;
+        if (support?.canInterruptAssist && sweptHitboxIntersectsFighter(
+          p.previousPosition, p.position, p.radius, support.position, support.combatScale
+        ) && support.interruptAssist(this.vfx, cb)) {
+          if (p.piercing) p.hitOnce = true;
+          else this.vfx.removeProjectile(i);
+        }
       }
     }
   }
@@ -2613,8 +2707,9 @@ export class BattleGame {
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     this.hud.hotbarContainer?.classList.toggle('awakened-active', localFighter.awakened);
-    this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], this.assistCooldowns[0], this.assistCooldownDurations[0]);
-    this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], this.assistCooldowns[1], this.assistCooldownDurations[1]);
+    this.hud.hotbarContainer?.classList.toggle('on-right', this.matchMode === 'online_guest');
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], this.assistCooldowns[0], this.assistCooldownDurations[0], 0);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], this.assistCooldowns[1], this.assistCooldownDurations[1], 1);
     for (let i = 0; i < 4; i++) {
       const skillName = localFighter.activeSkills[i].name;
       if (skillName !== this.lastSkillNames[i]) {
@@ -2623,13 +2718,13 @@ export class BattleGame {
         if (nameEl) nameEl.textContent = skillName;
       }
       const cd = localFighter.skillCooldowns[i];
-      const cdText = cd > 0 ? cd.toFixed(1) : '';
+      const cdText = cd > 0 ? cd.toFixed(1) + ' s' : 'PRONTA';
       if (cdText !== this.lastSkillCdTexts[i]) {
         this.lastSkillCdTexts[i] = cdText;
         const cdEl = this.hud.skillCds[i];
         if (cdEl) {
           cdEl.textContent = cdText;
-          cdEl.style.opacity = cd > 0 ? '1' : '0';
+          cdEl.parentElement?.classList.toggle('skill-ready', cd <= 0);
         }
       }
     }
@@ -2845,8 +2940,8 @@ export class BattleGame {
         }
       }
     }
-    this.p1.update(dt, this.vfx, cb, this.p2);
-    this.p2.update(dt, this.vfx, cb, this.p1);
+    this.p1.update(dt, this.vfx, cb, this.p2, this.assistActiveTimers[1] > 0 ? this.assistFighters[1] ?? undefined : undefined);
+    this.p2.update(dt, this.vfx, cb, this.p1, this.assistActiveTimers[0] > 0 ? this.assistFighters[0] ?? undefined : undefined);
     this.updateAcademyLifts();
     if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID) {
       if (!this.p2.attackConnected) {

@@ -3299,103 +3299,126 @@ kbd {
 
 .hud-assist-badge {
   position: relative;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
-  margin-top: 16px;
+  display: grid;
+  grid-template-rows: 54px auto auto;
+  align-content: start;
+  flex: 0 0 75px;
+  width: 75px;
   overflow: hidden;
-  border: 2px solid transparent;
+  border: 2px solid #517590;
   border-radius: 8px;
-  background:
-    linear-gradient(#08090c, #08090c) padding-box,
-    conic-gradient(from -90deg, #f8fafc var(--assist-charge, 0%), rgba(255, 255, 255, 0.18) 0) border-box;
-  opacity: 1;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  background: #101d2b;
+  text-align: center;
+  box-shadow: 0 3px 12px #050b16b8;
 }
 
 .hud-assist-badge img {
-  position: absolute;
-  inset: 2px;
-  width: calc(100% - 4px);
-  height: calc(100% - 4px);
-  border-radius: 5px;
+  width: 100%;
+  height: 54px;
   object-fit: cover;
-  object-position: top center;
+  object-position: center 21%;
+  background: #233950;
 }
 
-.hud-assist-badge.on-cooldown {
-  opacity: 0.6;
+.hud-assist-badge::after {
+  content: "";
+  position: absolute;
+  top: 53px;
+  left: 0;
+  height: 2px;
+  width: var(--assist-charge, 0%);
+  background: #a3e8ff;
 }
 
-.hud-assist-badge.ready {
-  animation: assist-ready-pulse 1.5s ease-in-out infinite;
-}
+.hud-assist-badge.on-cooldown img { filter: saturate(0.65) brightness(0.72); }
+.hud-assist-badge.assist-active { border-color: #6beac7; box-shadow: 0 0 13px #48dbc77a; }
+.hud-assist-badge.breaker-ready { border-color: #a7f3ff; box-shadow: 0 0 14px #73daffb0; }
 
 .hud-assist-key {
-  z-index: 1;
-  font-size: 0.5rem;
-  line-height: 1.1;
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: #080f19ed;
   color: #fff;
+  font: 700 0.69rem/1 ui-monospace, monospace;
 }
 
-@keyframes assist-ready-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
-}
-
-.combat-skills-left {
-  position: fixed;
-  left: 18px;
-  bottom: 18px;
-  right: auto;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: auto;
-  transform: none;
-  padding: 6px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 10px;
-  background: rgba(8, 10, 15, 0.62);
-  backdrop-filter: blur(7px);
-  opacity: 0.74;
-  transition: opacity 0.16s ease, border-color 0.16s ease;
-}
-
-.combat-skills-left:hover {
-  opacity: 0.97;
-  border-color: rgba(255, 255, 255, 0.38);
-}
-
-.combat-skills-left .skill-slot {
-  width: 54px;
-  min-width: 42px;
-  height: 40px;
-  padding: 4px 6px;
-  border-color: rgba(255, 255, 255, 0.16);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.combat-skills-left .skill-key {
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 0.58rem;
-}
-
-.combat-skills-left .skill-name {
-  max-width: 52px;
-  overflow: hidden;
-  color: #f8fafc;
-  font-size: 0.59rem;
-  text-overflow: ellipsis;
+.hud-assist-status,
+.hud-assist-breakers {
+  padding: 3px 2px;
+  color: #fbfdff;
+  font: 700 0.66rem/1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.combat-skills-left .skill-divider {
-  height: 28px;
-  background: rgba(255, 255, 255, 0.28);
+.hud-assist-breakers { color: #a3e8ff; }
+.hud-assist-badge.breaker-empty .hud-assist-breakers { color: #a1aebd; }
+.hud-assist-badge.assist-active .hud-assist-status { color: #8ff7d3; }
+
+.combat-skills {
+  top: clamp(8rem, 21vh, 11rem);
+  left: clamp(10px, 2vw, 32px);
+  right: auto;
+  bottom: auto;
+  z-index: 15;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 142px));
+  gap: 5px;
+  width: min(304px, calc(100vw - 20px));
+  padding: 5px;
+  transform: none;
+  background: #0a1320dc;
+  border-color: #42617cba;
+  pointer-events: none;
 }
+
+.combat-skills.on-right {
+  right: clamp(10px, 2vw, 32px);
+  left: auto;
+}
+
+.combat-skills .skill-slot {
+  width: auto;
+  min-width: 0;
+  height: 52px;
+  padding: 5px 7px;
+  background: #182b40;
+  border: 1px solid #536f87;
+  border-radius: 5px;
+}
+
+.combat-skills .skill-key {
+  color: #b9e5ff;
+  font-size: 0.73rem;
+}
+
+.combat-skills .skill-name {
+  color: #f6faff;
+  font-size: 0.74rem;
+  line-height: 1.08;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.combat-skills .skill-cd {
+  inset: 4px 6px auto auto;
+  background: transparent;
+  color: #fedab3;
+  font: 800 0.92rem/1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+.combat-skills .skill-ready { border-color: #4f8b83; }
+.combat-skills .skill-ready .skill-cd { color: #9ef0d2; font-size: 0.66rem; }
+.combat-skills .skill-divider { display: none; }
+.combat-skills #awaken-cd:empty,
+.combat-skills #ult-cd:empty { display: none; }
 
 .armory-panel,
 .towers-panel,
@@ -3406,32 +3429,19 @@ kbd {
 }
 
 @media (max-width: 700px) {
-  .combat-skills-left {
-    left: 8px;
-    bottom: 8px;
-    gap: 3px;
-    padding: 4px;
-    opacity: 0.88;
+  .combat-skills {
+    top: clamp(7rem, 24vh, 11rem);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(336px, calc(100vw - 20px));
   }
 
-  .combat-skills-left .skill-slot {
-    width: 44px;
-    min-width: 38px;
-    height: 36px;
-    padding: 3px 4px;
-  }
-
-  .combat-skills-left .skill-name {
-    max-width: 42px;
-    font-size: 0.52rem;
-  }
-
-  .hud-assist-badge {
-    flex-basis: 30px;
-    width: 30px;
-    height: 30px;
-    margin-top: 12px;
-  }
+  .combat-skills .skill-slot { height: 44px; }
+  .combat-skills .skill-name { font-size: 0.67rem; }
+  .combat-skills .skill-cd { font-size: 0.8rem; }
+  .hud-assist-badge { flex-basis: 60px; width: 60px; grid-template-rows: 38px auto auto; }
+  .hud-assist-badge img { height: 38px; }
+  .hud-assist-badge::after { top: 37px; }
+  .hud-assist-status, .hud-assist-breakers { font-size: 0.57rem; }
 }
 
 .tower-card-heading {

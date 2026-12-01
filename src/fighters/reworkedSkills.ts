@@ -49,7 +49,10 @@ export function executeReworkedSkill(context: SkillContext): boolean {
   };
   const strike = (amount: number, push: number, lift: number, heavy: boolean, hitstun: number) => {
     if (!hitboxIntersectsFighter(skill.hitbox, fighter.position, fighter.yaw, fighter.combatScale,
-      target.position, target.combatScale)) return 'miss';
+      target.position, target.combatScale)) {
+      context.interruptAssist();
+      return 'miss';
+    }
     return target.receiveHit(fighter, amount, forward.clone().multiplyScalar(push).setY(lift), heavy, vfx, callbacks,
       false, { hitstun, feelScale: heavy ? 1 : 0.5 });
   };

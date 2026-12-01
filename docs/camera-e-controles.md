@@ -13,7 +13,7 @@
 | `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
 | `E` (padrão, configurável) | Agarrão com passada do Itadori |
 | `1`, `2`, `3`, `4` (padrão, configuráveis) | As 4 Habilidades do Lutador (cancelam e estendem combos) |
-| `Q` (padrão, configurável) | Chamar assistência do roster atual |
+| `Q` (padrão, configurável) | Chamar assistência ou ativar Combo Breaker em hitstun após dois impactos |
 | `G` (padrão, configurável) | Awakening |
 | `R` (padrão, configurável) | Ultimate |
 | `F2` | Painel local de diagnóstico de combate, inclusive no online |
@@ -43,3 +43,5 @@ Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do
 No menu, **Guia de golpes** mostra os comandos configurados, categorias e descrições das formas base e desperta de cada lutador.
 
 O painel de diagnóstico mostra RTT no online, distância e diferença de altura, estado e tempo restante dos lutadores, HP, Storm, invulnerabilidade, recargas e último contato registrado. Host e Guest podem abrir o painel independentemente.
+
+Na HUD de partida, as skills ficam abaixo das barras do lado local. A tecla e o nome continuam visíveis enquanto a recarga aparece em segundos. O retrato maior do assist mostra quando está em campo, a recarga e os dois usos de Combo Breaker.

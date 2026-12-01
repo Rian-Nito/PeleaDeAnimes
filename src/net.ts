@@ -39,6 +39,7 @@ export interface FighterSnapshot {
   actionRecovery?: number;
   stateRemaining?: number;
   invulnerabilityRemaining?: number;
+  comboHitsTaken?: number;
   activeSkillId: string;
   skillElapsed: number;
   skillStartup: number;
@@ -85,6 +86,7 @@ export interface StateSyncPayload {
   p2AssistActive?: boolean;
   p1AssistCooldown?: number;
   p2AssistCooldown?: number;
+  assistBreakerCharges?: [number, number];
   p1AssistCooldownDuration?: number;
   p2AssistCooldownDuration?: number;
   p2ComboCount?: number;

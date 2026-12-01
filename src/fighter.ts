@@ -175,6 +175,7 @@ export class Fighter {
   private pendingBisentoQuakeTimer = 0;
   private pendingBisentoQuakeTarget: Fighter | null = null;
   private pendingBisentoQuakeHitbox: HitboxDefinition | null = null;
+  private assistEntry: { target: Fighter; phase: 'drop' | 'settle' | 'dash'; remaining: number } | null = null;
   private pendingAssistTarget: Fighter | null = null;
   private pendingAssistConfig: AssistConfig | null = null;
   private academyLiftCompleted = false;
@@ -262,8 +263,7 @@ export class Fighter {
     this.pendingBisentoQuakeTimer = 0;
     this.pendingBisentoQuakeTarget = null;
     this.pendingBisentoQuakeHitbox = null;
-    this.pendingAssistTarget = null;
-    this.pendingAssistConfig = null;
+    this.clearAssistAction();
     this.assistActionElapsed = 0;
     this.assistActionHitIndex = 0;
     this.pendingGetupAfterKnockdown = false;
@@ -956,7 +956,7 @@ export class Fighter {
   }
 
   private resolveMeleeEvent(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, timeline: AttackTimeline,
-    event: ScheduledHit, firstSample: boolean, stepData: ComboStepData): boolean {
+    event: ScheduledHit, firstSample: boolean, stepData: ComboStepData, enemyAssist?: Fighter): boolean {
     if (event.definition.requiresPriorHit && !this.attackConnected) return true;
     const fd = this.config.frameData;
     const finisherStep = this.comboStep === this.comboLength;
@@ -1141,6 +1141,9 @@ export class Fighter {
       }
       return true;
     }
+    if (enemyAssist?.canInterruptAssist && hitboxIntersectsFighter(
+      attackHitbox, this.position, this.yaw, this.combatScale, enemyAssist.position, enemyAssist.combatScale
+    )) return enemyAssist.interruptAssist(vfx, cb);
     return false;
   }
 
@@ -1184,7 +1187,7 @@ export class Fighter {
     return true;
   }
 
-  private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+  private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
     const { definition: skill, damage: dmg } = cast;
     if (!itadoriSkillChoreography[skill.id] && !skill.skillCommitment) this.faceTarget(opponent);
 
@@ -1195,20 +1198,23 @@ export class Fighter {
     const spawnPos = this.position.clone().add(new THREE.Vector3(0, 1.8 * this.combatScale, 0)).addScaledVector(forward, muzzleOffset);
     const aimHeight = aimFromNearMuzzle ? 1.22 * opponent.combatScale : 1.4;
     const toOpponent = opponent.position.clone().add(new THREE.Vector3(0, aimHeight, 0)).sub(spawnPos).normalize();
+    const skillIntersects = (target: Fighter) => hitboxIntersectsFighter(
+      skill.hitbox, this.position, this.yaw, this.combatScale, target.position, target.combatScale
+    );
+    const interruptAssist = () => {
+      if (enemyAssist?.canInterruptAssist && skillIntersects(enemyAssist)) enemyAssist.interruptAssist(vfx, cb);
+    };
     const context: Parameters<typeof executeItadoriSkill>[0] = {
       fighter: this, target: opponent, skill, damage: dmg, forward, vfx, callbacks: cb,
       schedule: (timeline, resolve) => { this.pendingSkillContacts = { timeline, resolve }; },
+      interruptAssist,
     };
     if (executeItadoriSkill(context) || executeReworkedSkill(context)) return;
-    const skillHitsTarget = () =>
-      hitboxIntersectsFighter(
-        skill.hitbox,
-        this.position,
-        this.yaw,
-        this.combatScale,
-        opponent.position,
-        opponent.combatScale
-      );
+    const skillHitsTarget = () => {
+      const hits = skillIntersects(opponent);
+      if (!hits) interruptAssist();
+      return hits;
+    };
 
     switch (skill.id) {
       case 'blue': {
@@ -2168,7 +2174,128 @@ export class Fighter {
     return 'hit';
   }
 
+  public get canUseAssistBreaker(): boolean {
+    return this.hp > 0 && this.state === 'hitstun' && this.hitsTakenInCombo >= 2 && this.invulnTimer <= 0;
+  }
+
+  public escapeWithAssist() {
+    this.state = this.onGround ? 'idle' : 'jump';
+    this.stateTimer = 0;
+    this.velocity.set(0, 0, 0);
+    this.hitsTakenInCombo = 0;
+    this.comboRecoveryResetTimer = 0;
+    this.m1ChainTarget = null;
+    this.airSuspendTimer = 0;
+    this.launchCeilingTimer = 0;
+    this.groundSlamPending = false;
+    this.groundBouncePending = false;
+    this.invulnTimer = 0.45;
+    this.wantBlock = false;
+  }
+
+  public receiveAssistBreaker(source: Fighter) {
+    this.cancelAcademyWeightLift();
+    this.attackConnected = false;
+    this.attackHitDone = true;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.currentAttackStep = null;
+    this.attackTimeline = null;
+    this.m1ChainTarget = null;
+    this.pendingSkillCast = null;
+    this.pendingSkillContacts = null;
+    this.pendingGrabTimer = 0;
+    this.pendingGrabTarget = null;
+    this.pendingBisentoQuakeTimer = 0;
+    this.pendingBisentoQuakeTarget = null;
+    this.bufferedM1Timer = 0;
+    this.bufferedGrabTimer = 0;
+    this.dashTracksTarget = false;
+    this.dashContactPending = false;
+    this.dashPaidCancel = false;
+    this.isBlocking = false;
+    this.wantBlock = false;
+    this.state = 'hitstun';
+    this.stateTimer = 0.30;
+    this.invulnTimer = Math.max(0.36, this.invulnTimer);
+    const away = this.attackMotionVelocity.copy(this.position).sub(source.position).setY(0);
+    if (away.lengthSq() < 0.001) away.set(Math.sin(source.yaw), 0, Math.cos(source.yaw));
+    this.velocity.copy(away.normalize()).multiplyScalar(13);
+  }
+
+  public startAssistEntry(target: Fighter) {
+    this.clearAssistAction();
+    this.assistEntry = { target, phase: 'drop', remaining: 0.16 };
+    this.state = 'jump';
+    this.stateTimer = 0;
+    this.dashTracksTarget = false;
+    this.dashContactPending = false;
+    this.dashPaidCancel = false;
+    this.velocity.set(0, -1, 0);
+    this.onGround = false;
+    this.faceTarget(target);
+  }
+
+  public get canInterruptAssist(): boolean {
+    if (this.assistEntry) return true;
+    const action = this.pendingAssistConfig;
+    return this.state === 'skill' && !!action &&
+      this.assistActionHitIndex < (action.secondHitDelay === undefined ? 1 : 2);
+  }
+
+  public clearAssistAction() {
+    this.assistEntry = null;
+    this.pendingAssistTarget = null;
+    this.pendingAssistConfig = null;
+  }
+
+  public interruptAssist(vfx: VfxManager, cb: CombatCallbacks): boolean {
+    if (!this.canInterruptAssist) return false;
+    this.clearAssistAction();
+    this.state = 'hitstun';
+    this.stateTimer = 0.23;
+    this.velocity.x = 0;
+    this.velocity.z = 0;
+    vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.4 * this.combatScale, 0)), 0xfbbf24, 9);
+    sound.punch(false);
+    cb.onToast('ASSISTÊNCIA INTERROMPIDA!', '#fbbf24');
+    cb.onHitstop(0.03);
+    return true;
+  }
+
+  private updateAssistEntry(dt: number, vfx: VfxManager) {
+    const entry = this.assistEntry;
+    if (!entry) return;
+    const target = entry.target;
+    if (entry.phase === 'drop') {
+      if (!this.onGround) return;
+      entry.phase = 'settle';
+      vfx.spawnShockwave(this.position, this.config.accentHex, 1.75, 0.23);
+      return;
+    }
+
+    entry.remaining -= dt;
+    if (entry.phase === 'settle' && entry.remaining > 0) return;
+    const vector = this.attackMotionVelocity.copy(target.position).sub(this.position).setY(0);
+    const distance = vector.length();
+    if (entry.phase === 'settle' && this.config.assistConfig.arrival === 'approach' && distance > 2.8) {
+      entry.phase = 'dash';
+      entry.remaining = 0.43;
+      this.state = 'dash';
+      sound.dash();
+      vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
+    }
+    if (entry.phase === 'dash' && entry.remaining > 0 && distance > 2.8) {
+      this.faceTarget(target);
+      this.velocity.copy(vector).multiplyScalar(Math.min(29, (distance - 2.8) / dt) / distance);
+      return;
+    }
+    this.velocity.set(0, 0, 0);
+    this.startAssistAction(target);
+  }
+
   public startAssistAction(target: Fighter, config = this.config.assistConfig) {
+    this.assistEntry = null;
     const assist = config;
     this.pendingAssistTarget = target;
     this.pendingAssistConfig = config;
@@ -2226,6 +2353,8 @@ export class Fighter {
         vfx.spawnShockwave(front, 0xc9f2ff, 4.6, 0.36);
         sound.quake();
       } else if (assist.action === 'drill_barrage') {
+        front.addScaledVector(forward, Math.max(0, Math.min(assist.range - 1.75,
+          target.position.clone().sub(front).dot(forward))));
         vfx.spawnGroundDrills(front, 0x34d399, hitIndex === 0 ? 4 : 3);
         sound.drill();
       } else {
@@ -2345,12 +2474,13 @@ export class Fighter {
     }
   }
 
-  public update(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter) {
+  public update(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter, enemyAssist?: Fighter) {
     this.elapsed += dt;
     this.blockstunTimer = Math.max(0, this.blockstunTimer - dt);
     this.updateGrab(dt, vfx, cb, opponent);
     if (this.m1ChainTarget?.canAct()) this.m1ChainTarget = null;
     this.updateAssistAction(dt, vfx, cb);
+    this.updateAssistEntry(dt, vfx);
 
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.state === 'roll') {
@@ -2437,7 +2567,7 @@ export class Fighter {
       if (this.skillElapsed >= this.skillStartup && opponent) {
         const cast = this.pendingSkillCast;
         this.pendingSkillCast = null;
-        this.executeSkillEffect(cast, opponent, vfx, cb);
+        this.executeSkillEffect(cast, opponent, vfx, cb, enemyAssist);
       }
     }
     const contacts = this.pendingSkillContacts;
@@ -2570,7 +2700,7 @@ export class Fighter {
       if (!this.attackHitDone && timeline && step && opponent) {
         const canContinue = () => this.state === 'attack' && this.comboStep > 0 && this.hp > 0 && opponent.hp > 0;
         timeline.advance(this.attackElapsed, (event, firstSample) =>
-          this.resolveMeleeEvent(opponent, vfx, cb, timeline, event, firstSample, step), canContinue);
+          this.resolveMeleeEvent(opponent, vfx, cb, timeline, event, firstSample, step, enemyAssist), canContinue);
         if (timeline.finished || !canContinue()) {
           this.attackHitDone = true;
           if (canContinue() && !this.attackConnected && !timeline.blocked) this.stateTimer += step.whiffRecovery;

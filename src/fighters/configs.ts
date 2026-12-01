@@ -188,6 +188,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'hollow_purple',
+      arrival: 'hold',
       startup: 0.3,
       active: 0.12,
       recovery: 0.38,
@@ -401,6 +402,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     attackRoutes: createAttackRoutes(1, 0.9, 1.05),
     assistConfig: {
       action: 'air_shatter',
+      arrival: 'approach',
       startup: 0.34,
       active: 0.14,
       recovery: 0.5,
@@ -614,13 +616,14 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     attackRoutes: createAttackRoutes(1.05, 0.85, 0.68),
     assistConfig: {
       action: 'drill_barrage',
+      arrival: 'hold',
       startup: 0.24,
       active: 0.12,
       recovery: 0.42,
       damage: 33,
       guardDamage: 9,
       hitstun: 0.38,
-      range: 5.8,
+      range: 10,
       hitboxRadius: 1.55,
       knockback: 3.6,
       knockbackY: 0.12,
@@ -832,6 +835,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'black_flash',
+      arrival: 'approach',
       startup: 0.26,
       active: 0.1,
       recovery: 0.42,

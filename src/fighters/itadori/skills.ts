@@ -15,6 +15,7 @@ export interface ItadoriSkillContext {
   forward: Vector3;
   vfx: VfxManager;
   callbacks: CombatCallbacks;
+  interruptAssist: () => void;
   schedule: (timeline: AttackTimeline, resolve: (event: ScheduledHit) => boolean) => void;
 }
 
@@ -22,7 +23,10 @@ function strike(context: ItadoriSkillContext, damage: number, knockback: number,
   heavy: boolean, event?: ScheduledHit) {
   const { fighter, target, skill, vfx, callbacks } = context;
   if (!hitboxIntersectsFighter(skill.hitbox, fighter.position, fighter.yaw, fighter.combatScale,
-    target.position, target.combatScale)) return 'miss';
+    target.position, target.combatScale)) {
+    context.interruptAssist();
+    return 'miss';
+  }
   const impulse = context.forward.clone().multiplyScalar(knockback).setY(lift);
   return target.receiveHit(fighter, damage, impulse, heavy, vfx, callbacks, false, {
     guardDamage: event ? impactPortion(18, event) : heavy ? 25 : 16,

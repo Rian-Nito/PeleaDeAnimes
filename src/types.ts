@@ -252,6 +252,7 @@ export interface UltimateSequenceConfig {
 export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash';
 export interface AssistConfig {
   action: AssistActionKind;
+  arrival: 'hold' | 'approach';
   startup: number;
   active: number;
   recovery: number;

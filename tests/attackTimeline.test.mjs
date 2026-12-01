@@ -564,10 +564,13 @@ test('summoned support performs its signature move in a regular match and in the
       activeTowerRules: academy ? { towerId: ACADEMY_TOWER_ID } : undefined,
     });
     assert.equal(game.summonAssist(0), true);
-    assert.equal(assist.state, 'skill');
-    assert.equal(assist.activeSkillId, 'drill_barrage');
+    assert.equal(assist.state, 'jump');
+    assert.ok(assist.position.distanceTo(attacker.position) < 2.1);
     assert.equal(attacker.activeSkillId === 'academy_lift', academy);
-    for (let frame = 0; frame < 28; frame++) game.updateAssists(tick);
+    for (let frame = 0; frame < 25; frame++) game.updateAssists(tick);
+    assert.equal(contacts.length, 0);
+    for (let frame = 0; frame < 40; frame++) game.updateAssists(tick);
+    assert.equal(assist.activeSkillId, 'drill_barrage');
     assert.deepEqual(contacts.map(({ damage }) => damage), [33, 25]);
   }
 });
@@ -1287,4 +1290,119 @@ test('tower hazard avoidance steers away from armed red orbs and ignores safe or
   hazards.syncRemote([{ id: 2, kind: 'blue', x: 0, z: 0, age: 0.9, pulsed: false }]);
   assert.equal(hazards.avoidanceDirection(location, 32), null);
   hazards.clear();
+});
+
+test('close assist approaches from its caller before attacking while ranged assist stays at entry', () => {
+  for (const id of ['itadori', 'whitebeard', 'simon', 'gojo']) {
+    const match = makeMatch();
+    const { attacker, target, vfx, cb, contacts } = match;
+    const assist = new Fighter(0, FIGHTER_CONFIGS[id], new Scene(), new Vector3(0, 1.5, 0));
+    target.position.z = 8;
+    assist.startAssistEntry(target);
+    const tickProjectiles = projectileTick(match);
+    let dashed = false;
+    for (let frame = 0; frame < 85; frame++) {
+      assist.update(tick, vfx, cb, target);
+      tickProjectiles();
+      dashed ||= assist.state === 'dash';
+      if (frame === 24) assert.equal(contacts.length, 0);
+    }
+    const approaches = id === 'itadori' || id === 'whitebeard';
+    assert.equal(dashed, approaches, id);
+    assert.ok(approaches ? assist.position.z > 4 : assist.position.z < 0.1, id);
+    assert.ok(contacts.length > 0, id);
+    assert.equal(attacker.hp, attacker.maxHp);
+  }
+});
+
+test('M1 can interrupt a falling support without confirming against its summoner', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.position.z = 10;
+  const support = new Fighter(1, FIGHTER_CONFIGS.gojo, new Scene(), new Vector3(0, 1.5, 2.25));
+  support.startAssistEntry(attacker);
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 26; frame++) {
+    attacker.update(tick, vfx, cb, target, support);
+    support.update(tick, vfx, cb, attacker);
+  }
+  assert.equal(support.canInterruptAssist, false);
+  assert.equal(attacker.attackConnected, false);
+  assert.deepEqual(contacts, []);
+  for (let frame = 0; frame < 45; frame++) support.update(tick, vfx, cb, attacker);
+  assert.equal(vfx.projectiles.length, 0);
+});
+
+test('a projectile can cancel an assist during the dash', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb } = match;
+  target.position.z = 12;
+  const support = new Fighter(1, FIGHTER_CONFIGS.itadori, new Scene(), new Vector3(0, 1.5, 10));
+  support.startAssistEntry(attacker);
+  for (let frame = 0; frame < 40 && support.state !== 'dash'; frame++) support.update(tick, vfx, cb, attacker);
+  assert.equal(support.state, 'dash');
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, combatCallbacks: cb, assistActiveTimers: [0, 1],
+    assistFighters: [null, support], _v1: new Vector3(), _v2: new Vector3(), _v3: new Vector3(),
+  });
+  const shot = support.position.clone().add(new Vector3(0, 1.1, -1.5));
+  vfx.spawnProjectile({ ownerId: 0, position: shot, velocity: new Vector3(0, 0, 120),
+    radius: 0.3, damage: 48, knockback: 5, maxAge: 1, kind: 'orb', color: 0xffffff });
+  vfx.updateProjectiles(tick);
+  game.resolveProjectiles(tick);
+  assert.equal(support.state, 'hitstun');
+  assert.equal(support.canInterruptAssist, false);
+  assert.equal(vfx.projectiles.length, 0);
+  assert.equal(target.hp, target.maxHp);
+});
+
+test('assist breaker spends exactly two match charges and stops a combo with no damage', () => {
+  const { attacker: owner, target: aggressor, vfx, cb, contacts } = makeMatch();
+  const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: owner, p2: aggressor, vfx, combatCallbacks: cb, showToast: noOp,
+    assistFighters: [assist, null], assistCooldowns: [8, 0], assistCooldownDurations: [14, 14],
+    assistBreakerCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0,
+  });
+  aggressor.state = 'attack';
+  owner.state = 'hitstun';
+  owner.hitsTakenInCombo = 1;
+  assert.equal(game.summonAssist(0), false);
+  assert.deepEqual(game.assistBreakerCharges, [2, 2]);
+  for (const remaining of [1, 0]) {
+    owner.state = 'hitstun';
+    owner.hitsTakenInCombo = 3;
+    owner.invulnTimer = 0;
+    aggressor.state = 'attack';
+    aggressor.attackConnected = true;
+    assert.equal(game.summonAssist(0), true);
+    assert.equal(game.assistBreakerCharges[0], remaining);
+    assert.equal(owner.canAct(), true);
+    assert.equal(aggressor.state, 'hitstun');
+    assert.ok(aggressor.velocity.z > 0);
+    assert.ok(owner.invulnTimer > 0);
+    assert.ok(game.assistCooldowns[0] >= 14);
+    for (let i = 0; i < 35; i++) game.updateAssists(tick);
+  }
+  owner.state = 'hitstun';
+  owner.hitsTakenInCombo = 4;
+  owner.invulnTimer = 0;
+  assert.equal(game.summonAssist(0), false);
+  assert.deepEqual(contacts, []);
+});
+
+test('assist breaker refuses an active ultimate and preserves the charge', () => {
+  const { attacker: owner, target: aggressor, vfx, cb } = makeMatch();
+  const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: owner, p2: aggressor, vfx, combatCallbacks: cb,
+    assistFighters: [assist, null], assistCooldowns: [0, 0], assistBreakerCharges: [2, 2],
+    assistActiveTimers: [0, 0], roundTransitionTimer: 0,
+  });
+  owner.state = 'hitstun';
+  owner.hitsTakenInCombo = 3;
+  aggressor.state = 'ultimate';
+  assert.equal(game.summonAssist(0), false);
+  assert.equal(game.assistBreakerCharges[0], 2);
+  assert.equal(owner.state, 'hitstun');
 });
