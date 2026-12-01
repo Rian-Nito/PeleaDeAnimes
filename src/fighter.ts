@@ -237,8 +237,10 @@ export class Fighter {
     scene.add(this.rig.root);
   }
 
+  public externalDamageMult = 1.0;
+
   public get damageMult(): number {
-    return this.awakened ? this.config.awakening.damageMult : 1.0;
+    return (this.awakened ? this.config.awakening.damageMult : 1.0) * this.externalDamageMult;
   }
 
   public get speedMult(): number {

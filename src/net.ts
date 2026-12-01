@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, FighterId, FighterSkin } from './types';
+import { ActionState, FighterId, FighterLoadout, FighterSkin } from './types';
 import { ComboRoute } from './fighter';
 
 export type NetRole = 'none' | 'host' | 'guest';
@@ -82,10 +82,18 @@ export type FxEventPayload = {
 };
 
 export type NetMessage =
-  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin }
+  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; loadout?: FighterLoadout }
   | { type: 'lobby_ready'; ready: boolean }
   | { type: 'lobby_rematch_request' }
-  | { type: 'start_match'; p1: FighterId; p2: FighterId; p1Skin?: FighterSkin; p2Skin?: FighterSkin }
+  | {
+      type: 'start_match';
+      p1: FighterId;
+      p2: FighterId;
+      p1Skin?: FighterSkin;
+      p2Skin?: FighterSkin;
+      p1Loadout?: FighterLoadout;
+      p2Loadout?: FighterLoadout;
+    }
   | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; action?: GuestAction }
   | {
       type: 'state_sync';

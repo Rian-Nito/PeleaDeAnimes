@@ -17,7 +17,7 @@
     <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
     <div id="menu-overlay" class="overlay menu-3d-stage active">
       <div class="menu-container">
-        <!-- TOP HEADER: PROGRESSION + MODE TABS + SERIES SCOREBOARD -->
+        <!-- TOP BAR: MODE, QUICK PANELS, PROGRESSION AND SCORE -->
         <div class="menu-top-bar">
           <div class="prog-card">
             <div class="prog-top">
@@ -31,8 +31,7 @@
           </div>
 
           <div class="title-block">
-            <div class="subtitle-tag">CROSSOVER 3D ARENA FIGHTER • STORM EDITION</div>
-            <h1 class="game-title">PELEA <span>DE ANIMES</span></h1>
+            <div class="subtitle-tag">SELECT CHAMPION • CROSSOVER ARENA</div>
             <div class="mode-tabs">
               <button class="mode-tab active" data-mode="ai">VS IA</button>
               <button class="mode-tab" data-mode="training">TREINO</button>
@@ -51,6 +50,11 @@
               <span class="sb-p2"><strong id="menu-p2-wins">0</strong> P2</span>
             </div>
             <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
+          </div>
+          <div class="menu-quick-actions">
+            <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
+            <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
+            <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
           </div>
         </div>
 
@@ -76,17 +80,16 @@
           </div>
         </div>
 
-        <!-- 3-COLUMN SELECTOR AROUND OPEN 3D SHOWCASE STAGE -->
+        <!-- OPEN SHOWCASE STAGE -->
         <div class="select-grid">
-          <div class="select-column">
-            <div class="column-header">
-              <h2 class="column-label player-label" id="p1-col-label">SEU LUTADOR (P1)</h2>
-              <span id="p1-ready-pill" class="ready-pill ready hidden">HOST</span>
-            </div>
-            <div id="p1-cards" class="fighter-cards"></div>
-          </div>
+          <aside class="side-stripe p1-side-stripe" aria-label="Status do jogador 1">
+            <span class="side-stripe-slot" id="p1-side-slot">P1</span>
+            <span class="side-stripe-title" id="p1-side-name">GOJO SATORU</span>
+            <span class="side-stripe-meta" id="p1-side-meta">VOCÊ • PADRÃO</span>
+            <span id="p1-ready-pill" class="ready-pill ready hidden">HOST PRONTO ✓</span>
+            <span class="side-stripe-loadout" id="p1-side-loadout"></span>
+          </aside>
 
-          <!-- CENTER OPEN VIEWPORT FRAMING P1 & P2 3D MODELS -->
           <div class="vs-center">
             <div class="stage-spacer">
               <div class="vs-floating-badge">VS</div>
@@ -94,9 +97,8 @@
             <div class="stage-dock">
               <button id="btn-awaken-preview" class="awaken-preview-btn"
                 title="Visualizar forma e skills de Awakening em 3D">
-                ✨ VER AWAKENING: OFF
+                ✨ AWAKENING: OFF
               </button>
-              <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">🛡️ ARMÁRIO / OUTFITS</button>
               <div class="difficulty-box" id="difficulty-box">
                 <span class="diff-label">DIFICULDADE DA IA</span>
                 <div class="diff-buttons">
@@ -105,17 +107,16 @@
                   <button class="diff-btn" data-diff="hard">DIFÍCIL</button>
                 </div>
               </div>
-              <button id="btn-fight" class="fight-btn">LUTA!</button>
             </div>
           </div>
 
-          <div class="select-column">
-            <div class="column-header right">
-              <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
-              <h2 class="column-label cpu-label" id="p2-col-label">OPONENTE (IA)</h2>
-            </div>
-            <div id="p2-cards" class="fighter-cards"></div>
-          </div>
+          <aside class="side-stripe p2-side-stripe" aria-label="Status do jogador 2">
+            <span class="side-stripe-slot" id="p2-side-slot">BOT</span>
+            <span class="side-stripe-title" id="p2-side-name">BARBA BRANCA</span>
+            <span class="side-stripe-meta" id="p2-side-meta">OPONENTE • PADRÃO</span>
+            <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
+            <span class="side-stripe-loadout" id="p2-side-loadout"></span>
+          </aside>
         </div>
 
         <section id="armory-panel" class="armory-panel hidden">
@@ -157,23 +158,80 @@
           </div>
         </section>
 
-        <!-- KIT SKILL INSPECTOR + CONTROLS -->
+        <!-- TORRES DO TEMPO MODAL -->
+        <section id="towers-panel" class="towers-panel hidden">
+          <div class="armory-header">
+            <div>
+              <span class="armory-kicker">DESAFIO PROGRESSIVO • RECOMPENSAS EXCLUSIVAS</span>
+              <h2>🏯 TORRES DO TEMPO</h2>
+            </div>
+            <button id="btn-towers-close" class="armory-close-btn" type="button">✕ VOLTAR</button>
+          </div>
+          <div id="towers-list" class="towers-grid"></div>
+        </section>
+
+        <!-- COMPACT ROSTERS AND ACTION DOCK -->
         <div class="bottom-menu-dock">
-          <div class="kit-inspector" id="kit-inspector"></div>
+          <div class="kit-inspector hidden" id="kit-inspector"></div>
+          <div class="dual-roster-bar">
+            <section class="roster-side roster-p1">
+              <div class="roster-side-header">
+                <span id="p1-col-label">P1 • SEU LUTADOR</span>
+                <div class="roster-side-actions">
+                  <button class="skin-toggle-btn" id="p1-skin-toggle" type="button" disabled>SKIN: PADRÃO</button>
+                  <span class="ready-pill ready">P1</span>
+                </div>
+              </div>
+              <div id="p1-roster-grid" class="roster-grid"></div>
+            </section>
+            <div class="roster-action">
+              <span class="roster-action-vs">VS</span>
+              <button id="btn-fight" class="fight-btn">LUTA!</button>
+              <span id="p2-col-label" class="roster-opponent-label">BOT • BARBA BRANCA</span>
+            </div>
+            <section class="roster-side roster-p2">
+            <div class="roster-side-header">
+              <span>ELENCO DO OPONENTE</span>
+              <div class="roster-side-actions">
+                <button class="skin-toggle-btn" id="p2-skin-toggle" type="button" disabled>SKIN: PADRÃO</button>
+              </div>
+            </div>
+              <div id="p2-roster-grid" class="roster-grid"></div>
+            </section>
+          </div>
           <div class="controls-strip">
-            <span><kbd>WASD</kbd> Mover</span>
-            <span><kbd>ESPAÇO</kbd> Pulo</span>
-            <span><kbd>SHIFT</kbd>/<kbd>Q</kbd> Dash &amp; Cancel</span>
-            <span><kbd>CLICK</kbd>/<kbd>J</kbd> M1 (Neutro / <kbd>W</kbd>↑ / <kbd>S</kbd>↓)</span>
-            <span><kbd>F</kbd>/<kbd>RMB</kbd> Guarda &amp; Parry</span>
-            <span><kbd>1</kbd>-<kbd>4</kbd> Skills</span>
-            <span><kbd>G</kbd> Awakening</span>
-            <span><kbd>R</kbd> Ultimate</span>
+            <span><kbd id="bind-move-up"></kbd><kbd id="bind-move-down"></kbd><kbd id="bind-move-left"></kbd><kbd id="bind-move-right"></kbd> Mover</span>
+            <span><kbd id="bind-jump"></kbd> Pulo</span>
+            <span><kbd id="bind-dash"></kbd> Dash &amp; Cancel</span>
+            <span><kbd id="bind-attack"></kbd> Ataque (Neutro / <kbd id="bind-move-up-route"></kbd>↑ / <kbd id="bind-move-down-route"></kbd>↓)</span>
+            <span><kbd id="bind-block"></kbd> Guarda &amp; Parry</span>
+            <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Skills</span>
+            <span><kbd id="bind-awaken"></kbd> Awakening</span>
+            <span><kbd id="bind-ultimate"></kbd> Ultimate</span>
+            <span><kbd id="bind-lockon"></kbd> Lock-On</span>
           </div>
         </div>
 
       </div>
     </div>
+
+    <section id="keybinds-panel" class="keybinds-panel hidden" role="dialog" aria-modal="true" aria-labelledby="keybinds-title">
+      <div class="keybinds-dialog">
+        <div class="armory-header">
+          <div>
+            <span class="armory-kicker">CONTROLES PERSONALIZÁVEIS</span>
+            <h2 id="keybinds-title">ATALHOS</h2>
+          </div>
+          <button id="btn-keybinds-close" class="armory-close-btn" type="button">✕ FECHAR</button>
+        </div>
+        <p class="keybinds-hint">Selecione uma ação e pressione uma tecla ou botão do mouse. ESC cancela a captura.</p>
+        <p id="keybinds-status" class="keybinds-status" aria-live="polite"></p>
+        <div id="keybinds-list" class="keybinds-list"></div>
+        <div class="keybinds-footer">
+          <button id="btn-keybinds-reset" class="armory-close-btn" type="button">RESTAURAR PADRÃO</button>
+        </div>
+      </div>
+    </section>
 
     <!-- IN-GAME STORM 4 HUD -->
     <div id="hud" class="hidden">
@@ -289,33 +347,33 @@
       <!-- Bottom Battlegrounds Hotbar -->
       <div class="hotbar-container">
         <div class="skill-slot" data-slot="0">
-          <div class="skill-key">1</div>
+          <div class="skill-key" id="skill-key-0">1</div>
           <div class="skill-name" id="skill-name-0">Azul</div>
           <div class="skill-cd" id="skill-cd-0"></div>
         </div>
         <div class="skill-slot" data-slot="1">
-          <div class="skill-key">2</div>
+          <div class="skill-key" id="skill-key-1">2</div>
           <div class="skill-name" id="skill-name-1">Vermelho</div>
           <div class="skill-cd" id="skill-cd-1"></div>
         </div>
         <div class="skill-slot" data-slot="2">
-          <div class="skill-key">3</div>
+          <div class="skill-key" id="skill-key-2">3</div>
           <div class="skill-name" id="skill-name-2">Teleporte</div>
           <div class="skill-cd" id="skill-cd-2"></div>
         </div>
         <div class="skill-slot" data-slot="3">
-          <div class="skill-key">4</div>
+          <div class="skill-key" id="skill-key-3">4</div>
           <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
           <div class="skill-cd" id="skill-cd-3"></div>
         </div>
         <div class="skill-divider"></div>
         <div class="skill-slot special-slot" id="slot-awaken">
-          <div class="skill-key">G</div>
+          <div class="skill-key" id="awaken-key">G</div>
           <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
           <div class="skill-cd" id="awaken-cd"></div>
         </div>
         <div class="skill-slot ult-slot" id="slot-ult">
-          <div class="skill-key">R</div>
+          <div class="skill-key" id="ult-key">R</div>
           <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
           <div class="skill-cd" id="ult-cd"></div>
         </div>

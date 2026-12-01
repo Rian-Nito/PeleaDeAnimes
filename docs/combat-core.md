@@ -15,10 +15,12 @@ Definidos em `src/types.ts` (`ActionState`) e controlados em `src/fighter.ts`:
 
 ### Janelas de Cancelamento (`canComboCancel()`)
 - Durante `attack` (`stateTimer < 0.34s`) ou fim de `skill` (`stateTimer < 0.28s`):
-  - **Dash Cancel (`Shift` / `Q`):** custa `10%` de barra Storm (gestão de recurso estilo Ki do *Sparking! Zero*), cancela imediatamente em Dragon Dash / Perseguição e reseta `comboStep = 0`.
+  - **Dash Cancel (atalho configurável; padrão `Shift`):** custa `10%` de barra Storm (gestão de recurso estilo Ki do *Sparking! Zero*), cancela imediatamente em Dragon Dash / Perseguição e reseta `comboStep = 0`.
   - **Skill Cancel (`1`–`4`):** cancela direto em habilidade (com trava global de `0.9s` entre skills para evitar spam caótico; skills resetam `comboStep = 0` para estender combos com M1!).
-  - **Jump Cancel (`Espaço`):** salta para seguir no ar.
-  - **Awakening / Ultimate Cancel (`G` / `R`):** cancela para transformação ou Ultimate.
+  - **Jump Cancel (atalho configurável; padrão `Espaço`):** salta para seguir no ar.
+  - **Awakening / Ultimate Cancel (atalhos configuráveis; padrões `G` / `R`):** cancela para transformação ou Ultimate.
+
+Os atalhos de teclado e mouse podem ser reatribuídos pelo botão **ATALHOS** no menu; as escolhas são salvas no `localStorage` e aplicadas imediatamente. Padrões: movimento `WASD`, pulo `Espaço`, dash `Shift`, ataque `LMB`, guarda `RMB`, skills `1`–`4`, Awakening `G`, Ultimate `R` e Lock-On `Tab`.
 
 ---
 
@@ -34,9 +36,9 @@ Todo lutador possui `frameData` própria em `src/fighters/configs.ts` (**Startup
 - **Skills com Frame Data (`startup` + `recovery`):** toda skill em `src/fighters/configs.ts` tem tempo de carga visual antes de disparar (ex.: Barba Branca `0.28s–0.48s`, Gojo `0.10s–0.48s`, Simon `0.14s–0.36s`) e pode ser interrompida durante o startup por golpes pesados/skills.
 
 Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
-- **Neutro (`Clique Esq.` / `J`):** 4º golpe faz **Smash Knockback** horizontal.
-- **Para Cima (`W` + `Clique Esq.`):** 4º golpe faz **Lançamento Aéreo** (`y = +22`), permitindo **Perseguição Aérea** com `Shift`/`Q` e combo completo no ar com gravidade suavizada (`0.12x` durante `airSuspendTimer`).
-- **Para Baixo (`S` + `Clique Esq.`):** 4º golpe faz **Downslam** (`y = -26`) com **Ground Bounce** (`y = +11.5` ao tocar o chão).
+- **Neutro (atalho de ataque; padrão `Clique Esq.`):** 4º golpe faz **Smash Knockback** horizontal.
+- **Para Cima (atalho de mover frente + ataque; padrão `W` + `Clique Esq.`):** 4º golpe faz **Lançamento Aéreo** (`y = +22`), permitindo **Perseguição Aérea** com o atalho de dash (padrão `Shift`) e combo completo no ar com gravidade suavizada (`0.12x` durante `airSuspendTimer`).
+- **Para Baixo (atalho de mover trás + ataque; padrão `S` + `Clique Esq.`):** 4º golpe faz **Downslam** (`y = -26`) com **Ground Bounce** (`y = +11.5` ao tocar o chão).
 - **Combo Damage Scaling:** após o 4º golpe consecutivo, cada hit adicional sofre redução de `-12%` de dano (até o piso de `35%`).
 - **Limite Anti-Infinito (`RECUPERAÇÃO!`):** ao atingir **9 hits consecutivos** (exceto Ultimate), o defensor é arremessado para o neutro com **`0.95s` de invulnerabilidade**.
 - **Wakeup Invulnerability:** ao sair de `knockdown`, o lutador ganha **`0.65s` de invulnerabilidade** para nunca ficar preso no chão.
@@ -44,7 +46,7 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
 ---
 
 ## 4. Defesa, Parry Perfeito & Z-Vanish
-- **Segurar Bloqueio (`F` ou `Clique Dir.`):**
+- **Segurar Bloqueio (atalho configurável; padrão `Clique Dir.`):**
   - Levanta escudo 3D de energia (`guard = 100`, regenera `18/s` quando solto).
   - **Bloqueia M1, Skills (`1`–`4`) e Ultimates (`R`)!**
   - Dano na guarda: `12` (leve), `28` (pesado/skill), `55` (Ultimate). Chip damage: `10%–12%`.
@@ -64,5 +66,5 @@ Combo M1 de 4 hits (`comboResetTimer >= 1.4s`):
   - Camadas de cor de cima para baixo: **Azul Ciano → Verde → Amarelo → Vermelho-Laranja**, mostrando a camada inferior por baixo conforme a barra atual esvazia + marcadores (pips) coloridos embaixo do HP.
   - Referência de barras: Gojo `2400 HP` (3 barras), Simon `2560 HP` (3.2 barras), Barba Branca `3000 HP` (3.75 barras).
 - **Storm Gauge (`0%` a `100%`):** começa em `40%`; enche ao bater (`+5%` leve / `+9%` pesado), ao apanhar (`+9%` / `+14%`, mecânica de comeback) e no Parry (`+20%`).
-- **Awakening (`G` com `100%` Storm):** dura `15–16s`, muda o visual 3D do personagem, **troca as 4 habilidades para o kit desperto (`awakenedSkills`)**, zera imediatamente todos os cooldowns, dá buffs de velocidade, dano e redução de cooldown, e restaura a guarda.
-- **Ultimate (`R` com `100%` Storm ou durante Awakening):** cut-in cinematográfico em slow-motion + ataque assinatura de alto impacto (bloqueável e parriável).
+- **Awakening (atalho configurável; padrão `G`, com `100%` Storm):** dura `15–16s`, muda o visual 3D do personagem, **troca as 4 habilidades para o kit desperto (`awakenedSkills`)**, zera imediatamente todos os cooldowns, dá buffs de velocidade, dano e redução de cooldown, e restaura a guarda.
+- **Ultimate (atalho configurável; padrão `R`, com `100%` Storm ou durante Awakening):** cut-in cinematográfica em slow-motion + ataque assinatura de alto impacto (bloqueável e parriável).

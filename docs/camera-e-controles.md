@@ -3,20 +3,22 @@
 ## 1. Mapeamento Universal de Controles
 | Input | Ação |
 | :--- | :--- |
-| `WASD` / Setas | Mover em 3D (e controlar projéteis guiados como o Azul do Gojo) |
-| `Espaço` | Pulo / Pulo Duplo / Jump Cancel |
-| `Shift` / `Q` | Dash / Sidestep (`A`/`D`) / Perseguição Aérea / Dash Cancel / Z-Vanish |
-| `Clique Esq.` / `J` | M1 Neutro (Smash) |
-| `W` + `Clique Esq.` | M1 Cima (Lançamento Aéreo) |
-| `S` + `Clique Esq.` | M1 Baixo (Downslam + Ground Bounce) |
-| `Segurar F` / `Clique Dir.` | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
-| `1`, `2`, `3`, `4` | As 4 Habilidades do Lutador (cancelam e estendem combos) |
-| `G` | Awakening |
-| `R` | Ultimate |
-| `Tab` | Alternar Câmera Lock-On (ligada por padrão) |
+| `WASD` (padrão, configurável) | Mover em 3D (e controlar projéteis guiados como o Azul do Gojo) |
+| `Espaço` (padrão, configurável) | Pulo / Pulo Duplo / Jump Cancel |
+| `Shift` (padrão, configurável) | Dash / Sidestep (direções laterais) / Perseguição Aérea / Dash Cancel |
+| `Clique Esq.` (padrão, configurável) | M1 Neutro (Smash) |
+| Mover Frente + ataque | M1 Cima (Lançamento Aéreo) |
+| Mover Trás + ataque | M1 Baixo (Downslam + Ground Bounce) |
+| `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
+| `1`, `2`, `3`, `4` (padrão, configuráveis) | As 4 Habilidades do Lutador (cancelam e estendem combos) |
+| `G` (padrão, configurável) | Awakening |
+| `R` (padrão, configurável) | Ultimate |
+| `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
 | `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
 | `Esc` | Voltar ao Menu de Seleção |
+
+Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do mouse. As configurações são persistidas no `localStorage` e os rótulos da hotbar são atualizados em tempo real.
 
 ## 2. Regras da Câmera Dinâmica (`src/game.ts`)
 - **Lock-On Over-the-Shoulder Suavizado:** posiciona-se atrás e levemente deslocada à direita do jogador (`right * 2.35`), amortecendo suavemente a elevação aérea (`camSmoothedAirY`), afastando o zoom automaticamente quando há grande diferença de altura (`verticalGap`) e suavizando o `camLookTarget` para whip-pans limpos em teleportes.

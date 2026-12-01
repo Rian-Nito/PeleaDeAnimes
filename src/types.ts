@@ -4,6 +4,21 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 
 export type FighterSkin = 'default' | 'magalhaes';
 
+export interface ActiveTowerStageRules {
+  towerId: string;
+  stageNumber: number;
+  totalStages: number;
+  stageTitle: string;
+  modifierLabel: string;
+  isFinalBoss?: boolean;
+  opponentHpMult?: number;
+  opponentDamageMult?: number;
+  stormGainMult?: number;
+  heavyDamageMult?: number;
+  guardDamageMult?: number;
+  opponentStartsAwakened?: boolean;
+}
+
 export interface MatchConfig {
   p1: FighterId;
   p2: FighterId;
@@ -12,6 +27,7 @@ export interface MatchConfig {
   difficulty: Difficulty;
   mode?: MatchMode;
   p1Loadout?: FighterLoadout; p2Loadout?: FighterLoadout;
+  towerRules?: ActiveTowerStageRules;
 }
 
 export type GearSlot = 'head' | 'torso' | 'body' | 'weapon';

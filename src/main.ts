@@ -6,6 +6,22 @@ import { NetManager } from './net';
 import { sound } from './audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
 import { characterRegistry } from './fighters/registry';
+import { getPortraitUrl } from './ui/portraits';
+import {
+  ACTION_LABELS,
+  formatBindLabel,
+  GameAction,
+  KeybindMap,
+  loadKeybinds,
+  resetKeybinds,
+  saveKeybinds,
+} from './keybinds';
+import {
+  buildStageMatchConfig,
+  TIME_TOWERS,
+  TOWER_MODIFIERS,
+  TowerManager,
+} from './towers';
 import {
   equipGear,
   GEAR_CATALOG,
@@ -36,6 +52,8 @@ if (previewVfx) {
 }
 
 function initFullGame() {
+  let keybinds: KeybindMap = loadKeybinds();
+  let listeningAction: GameAction | null = null;
   let selectedP1: FighterId = 'gojo';
   let selectedP2: FighterId = 'whitebeard';
   let selectedP1Skin: FighterSkin = 'default';
@@ -46,14 +64,19 @@ function initFullGame() {
   let uiMode: 'ai' | 'training' | 'online' = 'ai';
   let guestReady = false;
   let armoryOpen = false;
+  let activeMenuPanel: 'armory' | 'towers' | 'keybinds' | null = null;
   let armoryFighter: FighterId = 'gojo';
   let armorySlot: GearSlot = 'head';
   let previewOverrideLoadout: FighterLoadout | null = null;
+  let remoteP1Loadout: FighterLoadout | null = null;
+  let remoteP2Loadout: FighterLoadout | null = null;
 
   const armoryToggleBtn = document.getElementById('btn-armory-toggle') as HTMLButtonElement | null;
   const armoryCloseBtn = document.getElementById('btn-armory-close') as HTMLButtonElement | null;
   const armoryUnequipAllBtn = document.getElementById('btn-armory-unequip-all') as HTMLButtonElement | null;
   const armoryPanel = document.getElementById('armory-panel');
+  const towersPanel = document.getElementById('towers-panel');
+  const keybindsPanel = document.getElementById('keybinds-panel');
 
   const SLOT_LABELS: Record<GearSlot, string> = {
     head: 'CABEÇA',
@@ -63,6 +86,9 @@ function initFullGame() {
   };
 
   const progression = loadProgression();
+  const towerManager = new TowerManager();
+  let towerModeActive = false;
+  let towerPendingAction: 'next' | 'retry' | 'done' | null = null;
   const sessionScore: SessionScoreboard = {
     p1Wins: 0,
     p2Wins: 0,
@@ -98,6 +124,16 @@ function initFullGame() {
   const p2ColLabel = document.getElementById('p2-col-label')!;
   const p1ReadyPill = document.getElementById('p1-ready-pill')!;
   const p2ReadyPill = document.getElementById('p2-ready-pill')!;
+  const p1SideSlot = document.getElementById('p1-side-slot');
+  const p2SideSlot = document.getElementById('p2-side-slot');
+  const p1SideName = document.getElementById('p1-side-name');
+  const p2SideName = document.getElementById('p2-side-name');
+  const p1SideMeta = document.getElementById('p1-side-meta');
+  const p2SideMeta = document.getElementById('p2-side-meta');
+  const p1SideLoadout = document.getElementById('p1-side-loadout');
+  const p2SideLoadout = document.getElementById('p2-side-loadout');
+  const p1SkinToggle = document.getElementById('p1-skin-toggle') as HTMLButtonElement | null;
+  const p2SkinToggle = document.getElementById('p2-skin-toggle') as HTMLButtonElement | null;
   const rematchBtn = document.getElementById('btn-rematch') as HTMLButtonElement;
   const rematchNotice = document.getElementById('ko-rematch-notice')!;
   const promoInput = document.getElementById('promo-input') as HTMLInputElement | null;
@@ -106,6 +142,19 @@ function initFullGame() {
 
   const net = new NetManager();
 
+  function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (char) => {
+      const entities: Record<string, string> = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      };
+      return entities[char];
+    });
+  }
+
   function setText(id: string, text: string) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
@@ -113,13 +162,6 @@ function initFullGame() {
 
   function hexToCss(hex: number): string {
     return `#${hex.toString(16).padStart(6, '0')}`;
-  }
-
-  function syncMagalSkinState() {
-    const wbLoadout = getFighterLoadout('whitebeard', progression);
-    const hasMagalPart = Object.values(wbLoadout).some((id) => id?.startsWith('wb_magal_'));
-    if (selectedP1 === 'whitebeard') selectedP1Skin = hasMagalPart ? 'magalhaes' : 'default';
-    if (selectedP2 === 'whitebeard') selectedP2Skin = hasMagalPart ? 'magalhaes' : 'default';
   }
 
   function renderProgressionAndScore() {
@@ -165,20 +207,28 @@ function initFullGame() {
         .map(
           (s, idx) => `
         <div class="kit-pill" title="${s.description}">
-          <div class="kit-pill-top"><span>[${idx + 1}]</span><span>${s.damage > 0 ? s.damage + ' DMG' : 'UTIL'} • ${s.cooldown}s</span></div>
+          <div class="kit-pill-top"><span>[${escapeHtml(formatBindLabel(keybinds[`skill${idx + 1}` as 'skill1' | 'skill2' | 'skill3' | 'skill4']))}]</span><span>${s.damage > 0 ? s.damage + ' DMG' : 'UTIL'} • ${s.cooldown}s</span></div>
           <div class="kit-pill-name">${s.name}</div>
         </div>
       `
         )
         .join('')}
       <div class="kit-pill" title="${f.ultimate.quote}">
-        <div class="kit-pill-top"><span style="color:#facc15">[R] ULT</span><span>${f.ultimate.damage} DMG</span></div>
+        <div class="kit-pill-top"><span style="color:#facc15">[${escapeHtml(formatBindLabel(keybinds.ultimate))}] ULT</span><span>${f.ultimate.damage} DMG</span></div>
         <div class="kit-pill-name" style="color:#fde047">${f.ultimate.shortName}</div>
       </div>
     `;
   }
 
+  function inspectFighter(fighterId: FighterId) {
+    inspectedFighter = fighterId;
+    document.getElementById('kit-inspector')?.classList.remove('hidden');
+    renderKitInspector();
+  }
+
   function showMenu() {
+    armoryOpen = false;
+    setFocusPanel(null);
     menuOverlay.classList.remove('hidden');
     menuOverlay.classList.add('active');
     hudEl.classList.add('hidden');
@@ -232,6 +282,43 @@ function initFullGame() {
         : `+${outcome.xpGained} XP  •  NV. ${info.level} (${info.rankTitle})`
     );
 
+    if (towerModeActive) {
+      const tower = towerManager.getCurrentTower();
+      const stage = towerManager.getCurrentStage();
+      if (winnerSlot === 0) {
+        const { nextStage, rewardSummary } = towerManager.completeCurrentStage(progression);
+        if (nextStage && tower) {
+          towerPendingAction = 'next';
+          setText('ko-winner', `ANDAR ${stage?.stageNumber ?? 1} CONCLUÍDO!`);
+          setText('ko-sub', `Próximo: Andar ${nextStage.stageNumber}/${tower.stages.length} — ${nextStage.title}`);
+          rematchBtn.textContent = 'PRÓXIMO ANDAR →';
+          rematchBtn.disabled = false;
+        } else if (rewardSummary?.towerCompleted && tower) {
+          towerPendingAction = 'done';
+          setText('ko-winner', `🏆 ${tower.name} CONQUISTADA!`);
+          const unlockedCount = rewardSummary.newlyUnlockedGearIds.length;
+          setText(
+            'ko-sub',
+            unlockedCount > 0
+              ? `${unlockedCount} peças exclusivas desbloqueadas no Armário + ${rewardSummary.bonusXpEarned} XP!`
+              : `Torre concluída novamente! +${rewardSummary.bonusXpEarned} XP bônus!`
+          );
+          rematchBtn.textContent = 'VOLTAR ÀS TORRES';
+          rematchBtn.disabled = false;
+        }
+      } else {
+        towerPendingAction = 'retry';
+        setText('ko-winner', 'DERROTA NA TORRE!');
+        setText('ko-sub', `${stage?.title ?? 'Andar atual'} — tente novamente!`);
+        rematchBtn.textContent = 'TENTAR ANDAR NOVAMENTE';
+        rematchBtn.disabled = false;
+      }
+      rematchNotice.classList.add('hidden');
+      renderProgressionAndScore();
+      koOverlay.classList.remove('hidden');
+      return;
+    }
+
     if (uiMode === 'online' && net.role === 'guest') {
       rematchBtn.textContent = 'PEDIR REVANCHE';
       rematchBtn.disabled = false;
@@ -245,16 +332,174 @@ function initFullGame() {
   }
 
   const game = new BattleGame(canvas, showKO, showMenu, net);
+  game.setKeybinds(keybinds);
+
+  function syncKeybindLabels() {
+    const labels: Record<string, GameAction> = {
+      'bind-move-up': 'moveUp',
+      'bind-move-down': 'moveDown',
+      'bind-move-left': 'moveLeft',
+      'bind-move-right': 'moveRight',
+      'bind-move-up-route': 'moveUp',
+      'bind-move-down-route': 'moveDown',
+      'bind-jump': 'jump',
+      'bind-dash': 'dash',
+      'bind-attack': 'attack',
+      'bind-block': 'block',
+      'bind-skill1': 'skill1',
+      'bind-skill2': 'skill2',
+      'bind-skill3': 'skill3',
+      'bind-skill4': 'skill4',
+      'bind-awaken': 'awaken',
+      'bind-ultimate': 'ultimate',
+      'bind-lockon': 'lockon',
+    };
+    for (const [id, action] of Object.entries(labels)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = formatBindLabel(keybinds[action]);
+    }
+    renderKitInspector();
+  }
+
+  function renderKeybindsPanel() {
+    const listEl = document.getElementById('keybinds-list');
+    if (!listEl) return;
+    listEl.replaceChildren();
+
+    (Object.keys(ACTION_LABELS) as GameAction[]).forEach((action) => {
+      const row = document.createElement('div');
+      row.className = 'keybind-row';
+      const label = document.createElement('span');
+      label.textContent = ACTION_LABELS[action];
+      const button = document.createElement('button');
+      button.type = 'button';
+      const isListening = listeningAction === action;
+      button.className = `keybind-btn ${isListening ? 'listening' : ''}`;
+      button.textContent = isListening ? 'PRESSIONE UMA TECLA...' : formatBindLabel(keybinds[action]);
+      button.addEventListener('click', () => {
+        sound.select();
+        listeningAction = action;
+        const status = document.getElementById('keybinds-status');
+        if (status) status.textContent = '';
+        renderKeybindsPanel();
+      });
+      row.append(label, button);
+      listEl.appendChild(row);
+    });
+  }
+
+  function applyKeybinds(next: KeybindMap) {
+    keybinds = next;
+    saveKeybinds(keybinds);
+    game.setKeybinds(keybinds);
+    syncKeybindLabels();
+  }
+
+  function closeKeybindsPanel() {
+    listeningAction = null;
+    setFocusPanel(null);
+    const status = document.getElementById('keybinds-status');
+    if (status) status.textContent = '';
+    renderKeybindsPanel();
+  }
+
+  syncKeybindLabels();
+  renderKeybindsPanel();
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+    if (!listeningAction) {
+        if (e.code === 'Escape' && activeMenuPanel !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeMenuPanel === 'armory') setArmoryOpen(false);
+          else setFocusPanel(null);
+          listeningAction = null;
+        }
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== 'Escape') {
+        const conflict = (Object.keys(keybinds) as GameAction[]).find(
+          (action) => action !== listeningAction && keybinds[action] === e.code
+        );
+        if (conflict) {
+          const status = document.getElementById('keybinds-status');
+          if (status) status.textContent = `Atalho já usado por ${ACTION_LABELS[conflict]}.`;
+          return;
+        }
+        applyKeybinds({ ...keybinds, [listeningAction]: e.code });
+      }
+      listeningAction = null;
+      sound.select();
+      renderKeybindsPanel();
+    },
+    true
+  );
+
+  window.addEventListener(
+    'mousedown',
+    (e) => {
+      if (!listeningAction) return;
+      const target = e.target;
+      if (target instanceof Element && target.closest('.keybinds-panel button')) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      const code = `Mouse${e.button}`;
+      const conflict = (Object.keys(keybinds) as GameAction[]).find(
+        (action) => action !== listeningAction && keybinds[action] === code
+      );
+      if (conflict) {
+        const status = document.getElementById('keybinds-status');
+        if (status) status.textContent = `Atalho já usado por ${ACTION_LABELS[conflict]}.`;
+        return;
+      }
+      applyKeybinds({ ...keybinds, [listeningAction]: code });
+      listeningAction = null;
+      sound.select();
+      renderKeybindsPanel();
+    },
+    true
+  );
+
+  document.getElementById('btn-keybinds-toggle')?.addEventListener('click', () => {
+    sound.select();
+    if (armoryOpen) setArmoryOpen(false);
+    if (activeMenuPanel === 'keybinds') {
+      closeKeybindsPanel();
+      return;
+    }
+    renderKeybindsPanel();
+    setFocusPanel('keybinds');
+  });
+  document.getElementById('btn-keybinds-close')?.addEventListener('click', closeKeybindsPanel);
+  document.getElementById('keybinds-panel')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeKeybindsPanel();
+  });
+  document.getElementById('btn-keybinds-reset')?.addEventListener('click', () => {
+    keybinds = resetKeybinds();
+    listeningAction = null;
+    game.setKeybinds(keybinds);
+    syncKeybindLabels();
+    renderKeybindsPanel();
+    const status = document.getElementById('keybinds-status');
+    if (status) status.textContent = 'Atalhos padrão restaurados.';
+    sound.select();
+  });
 
   function syncShowcase() {
     const p1Loadout =
       armoryOpen && armoryFighter === selectedP1 && previewOverrideLoadout
         ? previewOverrideLoadout
-        : getFighterLoadout(selectedP1, progression);
+        : getSideLoadout('p1');
     const p2Loadout =
       armoryOpen && armoryFighter === selectedP2 && previewOverrideLoadout
         ? previewOverrideLoadout
-        : getFighterLoadout(selectedP2, progression);
+        : getSideLoadout('p2');
 
     game.setMenuShowcase(
       selectedP1,
@@ -267,13 +512,125 @@ function initFullGame() {
     );
   }
 
+  function setFocusPanel(panel: 'armory' | 'towers' | 'keybinds' | null) {
+    activeMenuPanel = panel;
+    menuOverlay.classList.toggle('panel-focus', panel !== null);
+    armoryPanel?.classList.toggle('hidden', panel !== 'armory');
+    towersPanel?.classList.toggle('hidden', panel !== 'towers');
+    keybindsPanel?.classList.toggle('hidden', panel !== 'keybinds');
+    armoryToggleBtn?.classList.toggle('active', panel === 'armory');
+    document.getElementById('btn-towers-toggle')?.classList.toggle('active', panel === 'towers');
+    document.getElementById('btn-keybinds-toggle')?.classList.toggle('active', panel === 'keybinds');
+  }
+
+  function getSideLoadout(side: 'p1' | 'p2'): FighterLoadout {
+    const remoteLoadout = side === 'p1' ? remoteP1Loadout : remoteP2Loadout;
+    const fighterId = side === 'p1' ? selectedP1 : selectedP2;
+    const skin = side === 'p1' ? selectedP1Skin : selectedP2Skin;
+    if (fighterId === 'whitebeard' && skin === 'magalhaes') {
+      return {
+        head: 'wb_magal_head',
+        torso: 'wb_magal_torso',
+        body: 'wb_magal_body',
+        weapon: 'wb_magal_weapon',
+      };
+    }
+    const isRemoteSide =
+      uiMode === 'online' &&
+      ((net.role === 'host' && side === 'p2') || (net.role === 'guest' && side === 'p1'));
+    return isRemoteSide && remoteLoadout
+      ? remoteLoadout
+      : getFighterLoadout(fighterId, progression);
+  }
+
+  function renderStageStatus() {
+    const p1Config = FIGHTER_CONFIGS[selectedP1];
+    const p2Config = FIGHTER_CONFIGS[selectedP2];
+    const p1Label = uiMode === 'online' ? (net.role === 'guest' ? 'HOST' : 'VOCÊ • HOST') : 'VOCÊ';
+    const p2Label =
+      uiMode === 'online'
+        ? net.role === 'guest'
+          ? 'VOCÊ • CONVIDADO'
+          : 'CONVIDADO'
+        : uiMode === 'training'
+          ? 'DUMMY'
+          : 'BOT';
+    const skinName = (skin: FighterSkin) => (skin === 'magalhaes' ? 'MAGALHÃES' : 'PADRÃO');
+    const summarizeLoadout = (loadout: FighterLoadout) => {
+      const equipped = Object.values(loadout)
+        .map((id) => (id ? getGearById(id)?.name : undefined))
+        .filter((name): name is string => Boolean(name));
+      return equipped.length > 0 ? equipped.slice(0, 2).join(' • ') : 'SEM ITENS';
+    };
+
+    if (p1SideSlot) p1SideSlot.textContent = uiMode === 'online' && net.role === 'guest' ? 'HOST' : 'P1';
+    if (p2SideSlot) p2SideSlot.textContent = uiMode === 'online' ? 'P2' : uiMode === 'training' ? 'TREINO' : 'BOT';
+    if (p1SideName) p1SideName.textContent = p1Config.name;
+    if (p2SideName) p2SideName.textContent = p2Config.name;
+    if (p1SideMeta) p1SideMeta.textContent = `${p1Label} • ${skinName(selectedP1Skin)}`;
+    if (p2SideMeta) p2SideMeta.textContent = `${p2Label} • ${skinName(selectedP2Skin)}`;
+    if (p1SideLoadout) p1SideLoadout.textContent = summarizeLoadout(getSideLoadout('p1'));
+    if (p2SideLoadout) p2SideLoadout.textContent = summarizeLoadout(getSideLoadout('p2'));
+    for (const [button, fighterId, skin, locked] of [
+      [p1SkinToggle, selectedP1, selectedP1Skin, uiMode === 'online' && net.role === 'guest'],
+      [p2SkinToggle, selectedP2, selectedP2Skin, uiMode === 'online' && net.role === 'host'],
+    ] as const) {
+      if (!button) continue;
+      const available = fighterId === 'whitebeard' && hasMagalUnlocked() && !locked;
+      button.disabled = !available;
+      button.textContent =
+        fighterId !== 'whitebeard'
+          ? 'SKIN: —'
+          : !hasMagalUnlocked()
+            ? 'MAGAL: BLOQUEADO'
+            : skin === 'magalhaes'
+              ? 'SKIN: MAGALHÃES ✓'
+              : 'SKIN: PADRÃO';
+      button.classList.toggle('active', skin === 'magalhaes' && fighterId === 'whitebeard');
+    }
+    if (p2ColLabel) {
+      p2ColLabel.textContent =
+        uiMode === 'online'
+          ? net.role === 'guest'
+            ? `VOCÊ • ${p2Config.name}`
+            : `CONVIDADO • ${p2Config.name}`
+          : uiMode === 'training'
+            ? `DUMMY • ${p2Config.name}`
+            : `BOT • ${p2Config.name}`;
+    }
+
+    if (uiMode === 'online') {
+      p1ReadyPill.textContent = net.connected ? 'HOST • PRONTO ✓' : 'HOST • AGUARDANDO';
+      p2ReadyPill.textContent = guestReady ? 'CONVIDADO • PRONTO ✓' : 'CONVIDADO • ESCOLHENDO...';
+      p1ReadyPill.classList.toggle('ready', net.connected);
+      p2ReadyPill.classList.toggle('ready', guestReady);
+    }
+  }
+
+  function sendLocalLobbySelection() {
+    if (uiMode === 'online' && net.connected && net.role !== 'none') {
+      const isGuest = net.role === 'guest';
+      const fighter = isGuest ? selectedP2 : selectedP1;
+      const skin = isGuest ? selectedP2Skin : selectedP1Skin;
+      net.send({
+        type: 'lobby_select',
+        fighter,
+        skin,
+        loadout: getSideLoadout(isGuest ? 'p2' : 'p1'),
+      });
+    }
+    renderStageStatus();
+  }
+
   function setArmoryOpen(open: boolean) {
     armoryOpen = open;
     previewOverrideLoadout = null;
-    armoryPanel?.classList.toggle('hidden', !open);
-    armoryToggleBtn?.classList.toggle('active', open);
+    setFocusPanel(open ? 'armory' : null);
     document.querySelector('.select-grid')?.classList.toggle('hidden', open);
     document.querySelector('.bottom-menu-dock')?.classList.toggle('hidden', open);
+    document.getElementById('roster-strip')?.classList.toggle('hidden', open);
+    document.getElementById('p1-roster-grid')?.classList.toggle('hidden', open);
+    document.getElementById('p2-roster-grid')?.classList.toggle('hidden', open);
 
     let dragHint = document.getElementById('armory-drag-hint');
     if (!dragHint && open) {
@@ -290,10 +647,10 @@ function initFullGame() {
       armoryFighter = currentSelected;
       inspectedFighter = currentSelected;
       game.setArmoryFocus(armoryFighter);
-      syncMagalSkinState();
       syncShowcase();
       renderKitInspector();
       renderArmory();
+      sendLocalLobbySelection();
     } else {
       game.setArmoryFocus(null);
       syncShowcase();
@@ -333,7 +690,6 @@ function initFullGame() {
             selectedP2 = f.id;
           }
           game.setArmoryFocus(f.id);
-          syncMagalSkinState();
           syncShowcase();
           renderKitInspector();
           renderArmory();
@@ -418,9 +774,9 @@ function initFullGame() {
         sound.select();
         previewOverrideLoadout = null;
         equipGear(armoryFighter, armorySlot, null, progression);
-        syncMagalSkinState();
         syncShowcase();
         renderArmory();
+        sendLocalLobbySelection();
       });
       itemsEl.appendChild(defaultCard);
 
@@ -466,9 +822,9 @@ function initFullGame() {
           sound.select();
           previewOverrideLoadout = null;
           equipGear(armoryFighter, armorySlot, item.id, progression);
-          syncMagalSkinState();
           syncShowcase();
           renderArmory();
+          sendLocalLobbySelection();
         });
         itemsEl.appendChild(btn);
       }
@@ -491,9 +847,9 @@ function initFullGame() {
     (['head', 'torso', 'body', 'weapon'] as GearSlot[]).forEach((s) => {
       equipGear(armoryFighter, s, null, progression);
     });
-    syncMagalSkinState();
     syncShowcase();
     renderArmory();
+    sendLocalLobbySelection();
   });
 
   // Resgate de Códigos Promocionais (magal, riankachi, cleanall)
@@ -533,6 +889,7 @@ function initFullGame() {
       syncShowcase();
       renderAllCards();
       renderArmory();
+      sendLocalLobbySelection();
     }
   });
 
@@ -548,29 +905,31 @@ function initFullGame() {
 
     if (uiMode === 'ai') {
       p1ColLabel.textContent = 'SEU LUTADOR (P1)';
-      p2ColLabel.textContent = 'OPONENTE (IA)';
+      p2ColLabel.textContent = `BOT • ${FIGHTER_CONFIGS[selectedP2].name}`;
       p1ReadyPill.classList.add('hidden');
       p2ReadyPill.classList.add('hidden');
       fightBtn.disabled = false;
       fightBtn.textContent = 'LUTA!';
       fightBtn.style.opacity = '1';
+      renderStageStatus();
       return;
     }
 
     if (uiMode === 'training') {
       p1ColLabel.textContent = 'SEU LUTADOR (P1)';
-      p2ColLabel.textContent = 'DUMMY DE TREINO (P2)';
+      p2ColLabel.textContent = `DUMMY • ${FIGHTER_CONFIGS[selectedP2].name}`;
       p1ReadyPill.classList.add('hidden');
       p2ReadyPill.classList.add('hidden');
       fightBtn.disabled = false;
       fightBtn.textContent = 'TREINAR!';
       fightBtn.style.opacity = '1';
+      renderStageStatus();
       return;
     }
 
     // ONLINE P2P MODE
-    p1ColLabel.textContent = net.role === 'host' ? 'VOCÊ • HOST (P1)' : 'HOST (P1)';
-    p2ColLabel.textContent = net.role === 'guest' ? 'VOCÊ • CONVIDADO (P2)' : 'CONVIDADO (P2)';
+    p1ColLabel.textContent = net.role === 'guest' ? 'HOST • P1' : 'VOCÊ • P1';
+    p2ColLabel.textContent = net.role === 'guest' ? `VOCÊ • ${FIGHTER_CONFIGS[selectedP2].name}` : `CONVIDADO • ${FIGHTER_CONFIGS[selectedP2].name}`;
 
     const inRoom = net.role !== 'none';
     leaveRoomBtn.classList.toggle('hidden', !inRoom);
@@ -598,6 +957,7 @@ function initFullGame() {
       fightBtn.textContent = 'CONECTE UMA SALA';
       fightBtn.style.opacity = '0.5';
     }
+    renderStageStatus();
   }
 
   net.onStatus = (text, isReady) => {
@@ -610,6 +970,7 @@ function initFullGame() {
       roomCodeBox.classList.add('hidden');
     }
     updateLobbyUiState();
+    if (net.connected) sendLocalLobbySelection();
   };
 
   net.onPingUpdate = (rtt) => {
@@ -622,9 +983,13 @@ function initFullGame() {
     if (msg.type === 'lobby_select') {
       if (net.role === 'host') {
         selectedP2 = msg.fighter;
+        selectedP2Skin = msg.skin ?? 'default';
+        remoteP2Loadout = msg.loadout ?? null;
         guestReady = false;
       } else if (net.role === 'guest') {
         selectedP1 = msg.fighter;
+        selectedP1Skin = msg.skin ?? 'default';
+        remoteP1Loadout = msg.loadout ?? null;
       }
       sound.select();
       syncShowcase();
@@ -646,12 +1011,19 @@ function initFullGame() {
     if (msg.type === 'start_match' && net.role === 'guest') {
       selectedP1 = msg.p1;
       selectedP2 = msg.p2;
+      selectedP1Skin = msg.p1Skin ?? selectedP1Skin;
+      selectedP2Skin = msg.p2Skin ?? selectedP2Skin;
+      remoteP1Loadout = msg.p1Loadout ?? remoteP1Loadout;
       guestReady = false;
       sound.awaken();
       showHud();
       game.startMatch({
         p1: selectedP1,
         p2: selectedP2,
+        p1Skin: selectedP1Skin,
+        p2Skin: selectedP2Skin,
+        p1Loadout: msg.p1Loadout,
+        p2Loadout: msg.p2Loadout,
         difficulty: selectedDiff,
         mode: 'online_guest',
       });
@@ -662,147 +1034,143 @@ function initFullGame() {
 
   net.onDisconnect = () => {
     guestReady = false;
+    remoteP1Loadout = null;
+    remoteP2Loadout = null;
     game.stopMatch();
     showMenu();
   };
 
-  function setWhitebeardMagalLoadout(enabled: boolean) {
-    equipGear('whitebeard', 'head', enabled ? 'wb_magal_head' : null, progression);
-    equipGear('whitebeard', 'torso', enabled ? 'wb_magal_torso' : null, progression);
-    equipGear('whitebeard', 'body', enabled ? 'wb_magal_body' : null, progression);
-    equipGear('whitebeard', 'weapon', enabled ? 'wb_magal_weapon' : null, progression);
-  }
+  function renderDualPortraitGrids() {
+    const p1Locked = uiMode === 'online' && net.role === 'guest';
+    const p2Locked = uiMode === 'online' && net.role === 'host';
 
-  function renderCards(
-    containerId: string,
-    current: FighterId,
-    currentSkin: FighterSkin,
-    isLockedColumn: boolean,
-    onSelect: (id: FighterId) => void,
-    onToggleSkin: (nextSkin: FighterSkin) => void
-  ) {
-    const container = document.getElementById(containerId)!;
-    container.innerHTML = '';
-    const magalUnlocked = hasMagalUnlocked();
+    const buildSideGrid = (
+      containerId: string,
+      side: 'p1' | 'p2',
+      currentId: FighterId,
+      currentSkin: FighterSkin,
+      locked: boolean,
+      onPickFighter: (id: FighterId, nextSkin: FighterSkin) => void
+    ) => {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      container.innerHTML = '';
 
-    for (const f of FIGHTER_LIST) {
-      const wins = progression.fighterWins[f.id] ?? 0;
-      const card = document.createElement('button');
-      card.className = `fighter-card ${f.id === current ? 'selected' : ''}`;
-      card.style.setProperty('--accent', f.primaryColor);
-      card.style.setProperty('--accent2', f.secondaryColor);
-      if (isLockedColumn) card.style.opacity = f.id === current ? '0.95' : '0.55';
+      const randomTile = document.createElement('button');
+      randomTile.type = 'button';
+      randomTile.className = 'portrait-tile random-tile';
+      randomTile.setAttribute('aria-label', `Escolher lutador aleatório para ${side.toUpperCase()}`);
+      randomTile.title = 'Escolher lutador aleatório';
+      randomTile.textContent = '?';
+      randomTile.addEventListener('click', () => {
+        if (locked) return;
+        const options = FIGHTER_LIST.filter((fighter) => fighter.id !== currentId);
+        const chosen = options[Math.floor(Math.random() * options.length)] ?? FIGHTER_LIST[0];
+        inspectedFighter = chosen.id;
+        onPickFighter(chosen.id, 'default');
+        syncShowcase();
+        renderAllCards();
+      });
+      container.appendChild(randomTile);
 
-      const skinLabel = !magalUnlocked
-        ? '🔒 SKIN: MAGALHÃES (BLOQUEADA)'
-        : currentSkin === 'magalhaes'
-          ? 'SKIN: MAGALHÃES 💪'
-          : 'SKIN: PADRÃO';
+      for (const f of FIGHTER_LIST) {
+        const isSelected = f.id === currentId;
+        const isOtherPicked = side === 'p1' ? selectedP2 === f.id : selectedP1 === f.id;
+        const portraitUrl = getPortraitUrl(f.id);
 
-      const skinBg = !magalUnlocked
-        ? 'rgba(239,68,68,0.16)'
-        : currentSkin === 'magalhaes'
-          ? '#f59e0b'
-          : 'rgba(255,255,255,0.12)';
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = [
+          'portrait-tile',
+          isSelected ? `${side}-picked` : '',
+          isOtherPicked ? (side === 'p1' ? 'p2-picked' : 'p1-picked') : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        tile.style.setProperty('--accent', f.primaryColor);
+        if (locked) tile.style.opacity = isSelected ? '1' : '0.5';
 
-      const skinColor = !magalUnlocked
-        ? '#fca5a5'
-        : currentSkin === 'magalhaes'
-          ? '#0f172a'
-          : '#e2e8f0';
+        tile.innerHTML = `
+          <div class="slot-badges">
+            ${side === 'p1' && isSelected ? '<span class="slot-badge p1">P1</span>' : '<span></span>'}
+            ${side === 'p2' && isSelected ? '<span class="slot-badge p2">P2</span>' : '<span></span>'}
+          </div>
+          <div class="portrait-avatar">
+            <img src="${portraitUrl}" alt="${f.name}" />
+            <span class="portrait-fallback">${f.name.slice(0, 2).toUpperCase()}</span>
+          </div>
+          <div class="portrait-name">${f.name}</div>
+        `;
 
-      const skinBtnHtml =
-        f.id === 'whitebeard'
-          ? `<span class="skin-toggle-pill" style="margin-top:6px;display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${skinBg};color:${skinColor};">${skinLabel}</span>`
-          : '';
-
-      card.innerHTML = `
-      <div class="card-top">
-        <span class="card-anime">${f.anime}</span>
-        <span class="card-hp">${f.maxHp} HP • ${(f.maxHp / 600).toFixed(1).replace('.0', '')} BARRAS</span>
-      </div>
-      <div class="card-name">${f.name}</div>
-      <div class="card-desc">${f.tagline}</div>
-      ${skinBtnHtml}
-      <div class="card-bottom-row">
-        <div class="card-ult"><strong>ULT:</strong> ${f.ultimate.shortName}</div>
-        <div class="card-mastery">🏆 ${wins}</div>
-      </div>
-    `;
-
-      const skinPill = card.querySelector('.skin-toggle-pill');
-      skinPill?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isLockedColumn) return;
-        if (!magalUnlocked) {
-          if (promoFeedback) {
-            promoFeedback.textContent = 'Conjunto Magalhães bloqueado! Desbloqueie nas Torres ou use um código.';
-            promoFeedback.style.color = '#f87171';
-          }
-          return;
+        const img = tile.querySelector('img') as HTMLImageElement | null;
+        const fallback = tile.querySelector('.portrait-fallback') as HTMLElement | null;
+        if (img && fallback) {
+          fallback.style.display = 'none';
+          img.addEventListener('error', () => {
+            img.style.display = 'none';
+            fallback.style.display = 'flex';
+          });
         }
-        sound.select();
-        onSelect(f.id);
-        const nextSkin: FighterSkin = currentSkin === 'default' ? 'magalhaes' : 'default';
-        setWhitebeardMagalLoadout(nextSkin === 'magalhaes');
-        onToggleSkin(nextSkin);
-        syncShowcase();
-        renderAllCards();
-      });
 
-      card.addEventListener('mouseenter', () => {
-        inspectedFighter = f.id;
-        renderKitInspector();
-      });
-      card.addEventListener('click', () => {
-        inspectedFighter = f.id;
-        renderKitInspector();
-        if (isLockedColumn) return;
-        sound.select();
-        onSelect(f.id);
-        syncShowcase();
-        renderAllCards();
-      });
-      container.appendChild(card);
-    }
+        tile.addEventListener('mouseenter', () => {
+          inspectFighter(f.id);
+        });
+
+        tile.addEventListener('click', () => {
+          inspectFighter(f.id);
+          if (locked) return;
+
+          sound.select();
+          onPickFighter(f.id, 'default');
+          syncShowcase();
+          renderAllCards();
+        });
+
+        container.appendChild(tile);
+      }
+    };
+
+    buildSideGrid('p1-roster-grid', 'p1', selectedP1, selectedP1Skin, p1Locked, (id, nextSkin) => {
+      selectedP1 = id;
+      selectedP1Skin = nextSkin;
+      if (uiMode === 'online' && net.role === 'host') {
+        sendLocalLobbySelection();
+      }
+    });
+
+    buildSideGrid('p2-roster-grid', 'p2', selectedP2, selectedP2Skin, p2Locked, (id, nextSkin) => {
+      selectedP2 = id;
+      selectedP2Skin = nextSkin;
+      if (uiMode === 'online' && net.role === 'guest') {
+        guestReady = false;
+        sendLocalLobbySelection();
+        updateLobbyUiState();
+      }
+    });
   }
 
   function renderAllCards() {
-    const p1Locked = uiMode === 'online' && net.role === 'guest';
-    const p2Locked = uiMode === 'online' && net.role === 'host';
-    renderCards(
-      'p1-cards',
-      selectedP1,
-      selectedP1Skin,
-      p1Locked,
-      (id) => {
-        selectedP1 = id;
-        if (uiMode === 'online' && net.role === 'host') {
-          net.send({ type: 'lobby_select', fighter: id });
-        }
-      },
-      (nextSkin) => {
-        selectedP1Skin = nextSkin;
-      }
-    );
-    renderCards(
-      'p2-cards',
-      selectedP2,
-      selectedP2Skin,
-      p2Locked,
-      (id) => {
-        selectedP2 = id;
-        if (uiMode === 'online' && net.role === 'guest') {
-          guestReady = false;
-          net.send({ type: 'lobby_select', fighter: id });
-          updateLobbyUiState();
-        }
-      },
-      (nextSkin) => {
-        selectedP2Skin = nextSkin;
-      }
-    );
+    renderDualPortraitGrids();
+    renderStageStatus();
   }
+
+  function toggleMagalSkin(side: 'p1' | 'p2') {
+    const locked = side === 'p1'
+      ? uiMode === 'online' && net.role === 'guest'
+      : uiMode === 'online' && net.role === 'host';
+    const fighter = side === 'p1' ? selectedP1 : selectedP2;
+    if (locked || fighter !== 'whitebeard' || !hasMagalUnlocked()) return;
+    if (side === 'p1') selectedP1Skin = selectedP1Skin === 'magalhaes' ? 'default' : 'magalhaes';
+    else selectedP2Skin = selectedP2Skin === 'magalhaes' ? 'default' : 'magalhaes';
+    if (side === 'p2' && uiMode === 'online') guestReady = false;
+    syncShowcase();
+    renderAllCards();
+    sendLocalLobbySelection();
+    sound.select();
+  }
+
+  p1SkinToggle?.addEventListener('click', () => toggleMagalSkin('p1'));
+  p2SkinToggle?.addEventListener('click', () => toggleMagalSkin('p2'));
 
   function activateModeTab(mode: 'ai' | 'training' | 'online') {
     uiMode = mode;
@@ -911,8 +1279,8 @@ function initFullGame() {
   });
 
   function launchMatch() {
-    const p1Loadout = getFighterLoadout(selectedP1, progression);
-    const p2Loadout = getFighterLoadout(selectedP2, progression);
+    const p1Loadout = getSideLoadout('p1');
+    const p2Loadout = getSideLoadout('p2');
 
     if (uiMode === 'online') {
       if (net.role === 'guest' && net.connected) {
@@ -925,12 +1293,22 @@ function initFullGame() {
       }
       if (net.role !== 'host' || !net.connected) return;
       guestReady = false;
-      net.send({ type: 'start_match', p1: selectedP1, p2: selectedP2 });
+      net.send({
+        type: 'start_match',
+        p1: selectedP1,
+        p2: selectedP2,
+        p1Skin: selectedP1Skin,
+        p2Skin: selectedP2Skin,
+        p1Loadout,
+        p2Loadout,
+      });
       sound.awaken();
       showHud();
       game.startMatch({
         p1: selectedP1,
         p2: selectedP2,
+        p1Skin: selectedP1Skin,
+        p2Skin: selectedP2Skin,
         difficulty: selectedDiff,
         mode: 'online_host',
         p1Loadout,
@@ -953,9 +1331,120 @@ function initFullGame() {
     });
   }
 
-  fightBtn.addEventListener('click', launchMatch);
+  function launchCurrentTowerStage() {
+    const tower = towerManager.getCurrentTower();
+    const stage = towerManager.getCurrentStage();
+    const run = towerManager.getActiveRun();
+    if (!tower || !stage || !run) return;
+
+    const modifier = TOWER_MODIFIERS[stage.modifierId] ?? TOWER_MODIFIERS.none;
+    const stageCfg = buildStageMatchConfig({
+      p1Fighter: selectedP1,
+      stage,
+      modifier,
+    });
+
+    towerModeActive = true;
+    towerPendingAction = null;
+    document.getElementById('towers-panel')?.classList.add('hidden');
+    sound.awaken();
+    showHud();
+    game.startMatch({
+      p1: stageCfg.p1,
+      p2: stageCfg.p2,
+      p1Skin: selectedP1Skin,
+      p2Skin: 'default',
+      p1Loadout: getFighterLoadout(stageCfg.p1, progression),
+      p2Loadout: getFighterLoadout(stageCfg.p2, progression),
+      difficulty: stageCfg.difficulty,
+      mode: 'ai',
+      towerRules: {
+        towerId: tower.id,
+        stageNumber: stage.stageNumber,
+        totalStages: tower.stages.length,
+        stageTitle: stage.title,
+        modifierLabel: modifier.label,
+        isFinalBoss: stage.isFinalBoss,
+        opponentHpMult: stageCfg.hpMultP2,
+        opponentDamageMult: stageCfg.damageMultP2,
+        stormGainMult: stageCfg.stormGainMult,
+        heavyDamageMult: stageCfg.heavyDamageMult,
+        guardDamageMult: stageCfg.guardDamageMult,
+        opponentStartsAwakened: stageCfg.opponentStartsAwakened,
+      },
+    });
+  }
+
+  function renderTowersPanel() {
+    const list = document.getElementById('towers-list');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const tower of TIME_TOWERS) {
+      const unlocked = tower.rewardGearIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
+      const boss = tower.stages[tower.stages.length - 1];
+      const card = document.createElement('div');
+      card.className = 'tower-card';
+      card.style.setProperty('--tower-color', tower.themeColor);
+      card.innerHTML = `
+        <div>
+          <div class="tower-card-title">${tower.name}</div>
+          <div class="tower-card-sub">${tower.subtitle}</div>
+        </div>
+        <div class="tower-card-meta">
+          <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase()}</strong></span>
+          <span>🎁 Recompensa: ${unlocked}/${tower.rewardGearIds.length} peças • +${tower.bonusXpOnClear} XP</span>
+        </div>
+        <button class="tower-start-btn" type="button">INICIAR ESCALADA</button>
+      `;
+      card.querySelector('.tower-start-btn')?.addEventListener('click', () => {
+        towerManager.startRun(tower.id);
+        launchCurrentTowerStage();
+      });
+      list.appendChild(card);
+    }
+  }
+
+  document.getElementById('btn-towers-toggle')?.addEventListener('click', () => {
+    sound.select();
+    if (armoryOpen) setArmoryOpen(false);
+    if (activeMenuPanel === 'towers') {
+      setFocusPanel(null);
+      return;
+    }
+    renderTowersPanel();
+    setFocusPanel('towers');
+  });
+
+  document.getElementById('btn-towers-close')?.addEventListener('click', () => {
+    sound.select();
+    setFocusPanel(null);
+  });
+
+  fightBtn.addEventListener('click', () => {
+    towerModeActive = false;
+    towerPendingAction = null;
+    towerManager.clearRun();
+    launchMatch();
+  });
 
   rematchBtn.addEventListener('click', () => {
+    if (towerModeActive) {
+      if (towerPendingAction === 'next') {
+        launchCurrentTowerStage();
+      } else if (towerPendingAction === 'retry') {
+        towerManager.retryCurrentStage();
+        launchCurrentTowerStage();
+      } else {
+        towerModeActive = false;
+        towerPendingAction = null;
+        towerManager.clearRun();
+        game.stopMatch();
+        showMenu();
+        renderTowersPanel();
+        setFocusPanel('towers');
+      }
+      return;
+    }
     if (uiMode === 'online' && net.role === 'guest') {
       if (net.connected) {
         net.send({ type: 'lobby_rematch_request' });
@@ -970,12 +1459,18 @@ function initFullGame() {
 
   document.getElementById('btn-charselect')?.addEventListener('click', () => {
     sound.select();
+    towerModeActive = false;
+    towerPendingAction = null;
+    towerManager.clearRun();
     game.stopMatch();
     showMenu();
   });
 
   document.getElementById('btn-menu-small')?.addEventListener('click', () => {
     sound.select();
+    towerModeActive = false;
+    towerPendingAction = null;
+    towerManager.clearRun();
     game.stopMatch();
     showMenu();
   });

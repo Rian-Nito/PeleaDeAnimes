@@ -1,0 +1,107 @@
+export type GameAction =
+  | 'moveUp'
+  | 'moveDown'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'jump'
+  | 'dash'
+  | 'attack'
+  | 'block'
+  | 'skill1'
+  | 'skill2'
+  | 'skill3'
+  | 'skill4'
+  | 'awaken'
+  | 'ultimate'
+  | 'lockon';
+
+export type KeybindMap = Record<GameAction, string>;
+
+const STORAGE_KEY = 'ab3d_keybinds_v1';
+
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  moveUp: 'KeyW',
+  moveDown: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  jump: 'Space',
+  dash: 'ShiftLeft',
+  attack: 'Mouse0',
+  block: 'Mouse2',
+  skill1: 'Digit1',
+  skill2: 'Digit2',
+  skill3: 'Digit3',
+  skill4: 'Digit4',
+  awaken: 'KeyG',
+  ultimate: 'KeyR',
+  lockon: 'Tab',
+};
+
+export const ACTION_LABELS: Record<GameAction, string> = {
+  moveUp: 'Mover Frente',
+  moveDown: 'Mover Trás',
+  moveLeft: 'Mover Esquerda',
+  moveRight: 'Mover Direita',
+  jump: 'Pular',
+  dash: 'Dash / Cancel',
+  attack: 'Ataque Básico',
+  block: 'Guarda / Parry',
+  skill1: 'Skill 1',
+  skill2: 'Skill 2',
+  skill3: 'Skill 3',
+  skill4: 'Skill 4',
+  awaken: 'Awakening',
+  ultimate: 'Ultimate',
+  lockon: 'Alternar Lock-On',
+};
+
+const GAME_ACTIONS = Object.keys(DEFAULT_KEYBINDS) as GameAction[];
+
+export function loadKeybinds(): KeybindMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const binds = { ...DEFAULT_KEYBINDS };
+        for (const action of GAME_ACTIONS) {
+          const value = (parsed as Record<string, unknown>)[action];
+          if (typeof value === 'string' && value.length > 0) binds[action] = value;
+        }
+        return binds;
+      }
+    }
+  } catch {
+    // Ignore unavailable or malformed local storage.
+  }
+  return { ...DEFAULT_KEYBINDS };
+}
+
+export function saveKeybinds(binds: KeybindMap): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(binds));
+  } catch {
+    // Ignore unavailable local storage.
+  }
+}
+
+export function resetKeybinds(): KeybindMap {
+  const fresh = { ...DEFAULT_KEYBINDS };
+  saveKeybinds(fresh);
+  return fresh;
+}
+
+export function formatBindLabel(code: string): string {
+  if (code === 'Mouse0') return 'LMB';
+  if (code === 'Mouse1') return 'MMB';
+  if (code === 'Mouse2') return 'RMB';
+  if (code === 'Space') return 'ESPAÇO';
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'SHIFT';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'CTRL';
+  if (code === 'AltLeft' || code === 'AltRight') return 'ALT';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Arrow')) return code.slice(5).toUpperCase();
+  if (code.startsWith('Mouse')) return `MOUSE ${code.slice(5)}`;
+  return code.toUpperCase();
+}
