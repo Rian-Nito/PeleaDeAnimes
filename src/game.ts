@@ -252,6 +252,13 @@ export class BattleGame {
   private dummyWasInHitstun = false;
 
   private keys = new Set<string>();
+  private readonly guidedPointer = new THREE.Vector2();
+  private readonly guidedRay = new THREE.Raycaster();
+
+  private guideDirection(out: THREE.Vector3) {
+    this.guidedRay.setFromCamera(this.guidedPointer, this.camera);
+    return out.copy(this.guidedRay.ray.direction);
+  }
   private keybinds: KeybindMap = loadKeybinds();
   private lockedOn = true;
   private camYaw = 0;
@@ -1015,6 +1022,11 @@ export class BattleGame {
       if (reset) this.resetTrainingPositions(undefined, true);
     });
     if (wasRecording && !recorder.isRecording) this.keys.clear();
+    if (dummy.gyro) {
+      dummy.gyro.held = recorder.held.has('skill1');
+      if (recorder.isRecording) this.guideDirection(dummy.gyro.aim);
+      else dummy.gyro.aim.copy(opponent.position).sub(dummy.position).setY(0).normalize();
+    }
     if (!recorder.held.has('block') && dummy.wantBlock) dummy.setBlocking(false);
     for (const action of ['moveUp', 'moveDown', 'moveLeft', 'moveRight'] as const) {
       if (this.labInputOptions.enabled && !recorder.held.has(action)) this.labInputs.release(1, action);
@@ -1116,6 +1128,8 @@ export class BattleGame {
     const blocking = blockingOverride ?? this.keys.has(this.keybinds.block);
     this.net.send({
       type: 'guest_input',
+      guidedHeld: this.p2?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
+      guidedAim: this.p2?.gyro ? this.guideDirection(new THREE.Vector3()).toArray() : undefined,
       moveX: mv.x,
       moveZ: mv.z,
       blocking,
@@ -1146,6 +1160,8 @@ export class BattleGame {
     if (!this.isOnlineMatchActive()) return;
     this.onlineDisconnectPaused = true;
     this.keys.clear();
+    if (this.p1?.gyro) this.p1.gyro.held = false;
+    if (this.p2?.gyro) this.p2.gyro.held = false;
     this.p1?.setBlocking(false);
     this.p2?.setBlocking(false);
     this.remoteMoveVec.set(0, 0, 0);
@@ -1164,6 +1180,7 @@ export class BattleGame {
     this.onlineDisconnectPaused = false;
     this.reconnectOverlay?.classList.add('hidden');
     this.matchEnded = true;
+    this.clearGyroNetworkEnd();
     const winnerSlot: 0 | 1 =
       this.matchMode === 'online_guest' && this.net?.remotePeerUnavailable ? 1 : 0;
     const winner = winnerSlot === 0 ? this.p1 : this.p2;
@@ -1171,6 +1188,14 @@ export class BattleGame {
     this.net?.send({ type: 'event_ko', winner: winner.config.name, subtitle, winnerSlot });
     sound.ko();
     this.onMatchEndCallback(winner.config.name, subtitle, winnerSlot);
+  }
+
+  private clearGyroNetworkEnd() {
+    this.p1?.resetGyro();
+    this.p2?.resetGyro();
+    for (const assist of this.assistFighters) assist?.resetGyro();
+    this.cinematicTimer = 0;
+    this.hud.cinematicBanner?.classList.add('hidden');
   }
 
   private updateReconnectOverlay() {
@@ -1488,6 +1513,11 @@ export class BattleGame {
 
     if (this.matchMode === 'online_host' && msg.type === 'guest_input') {
       if (this.onlineDisconnectPaused) return;
+      if (this.p2.gyro) {
+        this.p2.gyro.held = msg.guidedHeld === true;
+        const aim = msg.guidedAim;
+        if (aim?.length === 3 && aim.every(Number.isFinite)) this.p2.gyro.aim.fromArray(aim).normalize();
+      }
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteLockedOn = msg.lockedOn ?? true;
       this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
@@ -1572,7 +1602,12 @@ export class BattleGame {
         }
       } else if (msg.type === 'event_cinematic') {
         const f = msg.slot === 0 ? this.p1 : this.p2;
-        this.triggerCinematic(f, msg.mode, msg.duration);
+        if (f.gyro && msg.mode === 'ultimate') {
+          const target = f === this.p1 ? this.p2 : this.p1;
+          f.gyroCinematicConfirmed = true;
+          this.vfx.spawnRotationOrbit(target.position.clone().add(new THREE.Vector3(0, 1.3, 0)), (msg.duration ?? 1.85) * 0.25);
+        }
+        this.triggerCinematic(f, msg.mode, msg.duration, msg.ultimateName);
         if (msg.mode === 'awakening') sound.awaken();
         else sound.ultimateStart(f.config.id);
       } else if (msg.type === 'event_toast') {
@@ -1621,6 +1656,7 @@ export class BattleGame {
         }
       } else if (msg.type === 'event_ko') {
         this.matchEnded = true;
+        this.clearGyroNetworkEnd();
         sound.ko();
         this.onMatchEndCallback(msg.winner, msg.subtitle, msg.winnerSlot ?? 0);
       }
@@ -1629,6 +1665,9 @@ export class BattleGame {
 
   private captureSnapshot(f: Fighter): FighterSnapshot {
     return {
+      gyro: f.gyro?.snapshot(),
+      gyroAging: f.gyroAging || undefined,
+      gyroUltimateName: f.gyroUltimateName || undefined,
       x: f.position.x,
       y: f.position.y,
       z: f.position.z,
@@ -1795,6 +1834,10 @@ export class BattleGame {
       f.rig.setAwakened(s.awakened);
     }
     f.awakeningTimer = s.awakeningTimer;
+    f.gyroAging = s.gyroAging ?? 0;
+    f.gyroUltimateName = s.gyroUltimateName ?? '';
+    if (s.state !== 'ultimate') f.gyroCinematicConfirmed = false;
+    if (s.gyro) f.gyro?.applySnapshot(s.gyro);
     f.isBlocking = s.isBlocking;
     f.wantBlock = s.isBlocking;
     f.guestParryWindow = s.parryWindow ?? false;
@@ -1953,6 +1996,11 @@ export class BattleGame {
     window.addEventListener(
       'mousemove',
       (e) => {
+        if (this.running && (this.p1?.gyro || this.p2?.gyro)) {
+          const rect = this.canvas.getBoundingClientRect();
+          this.guidedPointer.set(2 * (e.clientX - rect.left) / Math.max(1, rect.width) - 1,
+            1 - 2 * (e.clientY - rect.top) / Math.max(1, rect.height)).clampScalar(-1, 1);
+        }
         if (!this.armoryDragging) return;
         const dx = e.clientX - this.armoryLastMouseX;
         this.armoryLastMouseX = e.clientX;
@@ -2123,6 +2171,7 @@ export class BattleGame {
             slot: fighter.slotIndex as 0 | 1,
             mode,
             duration,
+            ultimateName: fighter.gyro && mode === 'ultimate' ? fighter.activeUltimate.name : undefined,
           });
         }
       },
@@ -2160,7 +2209,8 @@ export class BattleGame {
   private triggerCinematic(
     fighter: Fighter,
     mode: 'awakening' | 'ultimate',
-    duration?: number
+    duration?: number,
+    ultimateName?: string
   ) {
     this.cinematicDuration = duration ?? (mode === 'ultimate' ? 1.55 : 1.15);
     this.cinematicTimer = this.cinematicDuration;
@@ -2174,7 +2224,7 @@ export class BattleGame {
       stripe.style.boxShadow = `0 0 40px ${fighter.config.primaryColor}88`;
       tag.style.color = fighter.config.primaryColor;
       tag.textContent = mode === 'ultimate' ? `ULTIMATE • ${fighter.config.name}` : `AWAKENING • ${fighter.config.name}`;
-      title.textContent = mode === 'ultimate' ? fighter.activeUltimate.name : fighter.config.awakening.name;
+      title.textContent = mode === 'ultimate' ? ultimateName ?? fighter.activeUltimate.name : fighter.config.awakening.name;
       quote.textContent = mode === 'ultimate' ? fighter.activeUltimate.quote : fighter.config.awakening.quote;
     }
   }
@@ -2211,8 +2261,8 @@ export class BattleGame {
       this.getDefaultAssistId(config.p2, config.p2AssistId),
     ];
     this.assistFighters = [
-      new Fighter(0, FIGHTER_CONFIGS[this.assistIds[0]], this.scene, new THREE.Vector3(-10, 0, 8)),
-      new Fighter(1, FIGHTER_CONFIGS[this.assistIds[1]], this.scene, new THREE.Vector3(10, 0, -8)),
+      new Fighter(0, FIGHTER_CONFIGS[this.assistIds[0]], this.scene, new THREE.Vector3(-10, 0, 8), 'default', undefined, this.p1),
+      new Fighter(1, FIGHTER_CONFIGS[this.assistIds[1]], this.scene, new THREE.Vector3(10, 0, -8), 'default', undefined, this.p2),
     ];
     this.academyAssistStacks = [0, 0];
     this.academyDumbbells = [null, null];
@@ -2384,17 +2434,20 @@ export class BattleGame {
   private clearFighters() {
     this.clearAssistRescue();
     if (this.p1) {
+      this.p1.gyro?.dispose();
       this.scene.remove(this.p1.rig.root);
       disposeObject3D(this.p1.rig.root);
       this.p1 = null;
     }
     if (this.p2) {
+      this.p2.gyro?.dispose();
       this.scene.remove(this.p2.rig.root);
       disposeObject3D(this.p2.rig.root);
       this.p2 = null;
     }
     for (const assist of this.assistFighters) {
       if (!assist) continue;
+      assist.gyro?.dispose();
       this.scene.remove(assist.rig.root);
       disposeObject3D(assist.rig.root);
     }
@@ -2713,6 +2766,8 @@ export class BattleGame {
   }
 
   private finishMatch(winner: Fighter, _loser: Fighter, subtitle: string) {
+    winner.resetGyro();
+    _loser.resetGyro();
     this.matchEnded = true;
     sound.ko();
     this.hitstopTimer = 0.25;
@@ -2806,7 +2861,7 @@ export class BattleGame {
         const dist = p.position.distanceTo(this._v2);
         if (
           target.invulnTimer <= 0 &&
-          sphereHitboxIntersectsFighter(p.position, p.radius + 8.5, target.position, target.combatScale) &&
+          sphereHitboxIntersectsFighter(p.position, p.radius + 8.5, target.position, target.hurtboxScale) &&
           dist > 1.3
         ) {
           this._v3.subVectors(p.position, this._v2).normalize();
@@ -2814,7 +2869,7 @@ export class BattleGame {
           target.clampToArena();
         }
         if (
-          sphereHitboxIntersectsFighter(p.position, p.radius, target.position, target.combatScale) &&
+          sphereHitboxIntersectsFighter(p.position, p.radius, target.position, target.hurtboxScale) &&
           (!p.tickCooldown || p.tickCooldown <= 0)
         ) {
           p.tickCooldown = 0.55;
@@ -2871,7 +2926,7 @@ export class BattleGame {
           cb.onToast('VAZIO ROXO ILIMITADO! (FUSÃO)', '#a855f7');
 
           this._v2.set(target.position.x, target.position.y + 1.5, target.position.z);
-          if (sphereHitboxIntersectsFighter(fusionPos, 14.5, target.position, target.combatScale)) {
+          if (sphereHitboxIntersectsFighter(fusionPos, 14.5, target.position, target.hurtboxScale)) {
             const dmg = Math.round(185 * attacker.damageMult);
             this._v3.subVectors(this._v2, fusionPos).normalize();
             this._v3.y = 0.55;
@@ -2896,7 +2951,7 @@ export class BattleGame {
       if (
         p.pullStrength > 0 &&
         target.invulnTimer <= 0 &&
-        sphereHitboxIntersectsFighter(p.position, p.radius + 7.5, target.position, target.combatScale) &&
+        sphereHitboxIntersectsFighter(p.position, p.radius + 7.5, target.position, target.hurtboxScale) &&
         dist > 1.2
       ) {
         this._v3.subVectors(p.position, this._v2).normalize();
@@ -2910,7 +2965,7 @@ export class BattleGame {
           p.position,
           p.radius,
           target.position,
-          target.combatScale
+          target.hurtboxScale
         ) &&
         (!p.hitOnce || !p.piercing)
       ) {
@@ -3015,6 +3070,12 @@ export class BattleGame {
         this._desiredPos.y += height;
         this._lookTarget.copy(f.position).lerp(opp.position, progress * 0.55);
         this._lookTarget.y += THREE.MathUtils.lerp(2.7, 3.2, progress);
+      } else if (this.cinematicMode === 'ultimate' && f.config.ultimateSequence.cinematicStyle === 'gyro_rotation') {
+        this._lookTarget.copy(f.position).lerp(opp.position, 0.48);
+        this._lookTarget.y += 1.85;
+        this._desiredPos.copy(this._lookTarget).addScaledVector(forward, 5.8 - progress * 7.5)
+          .addScaledVector(side, 5.8 + Math.sin(progress * Math.PI) * 2.6);
+        this._desiredPos.y += 0.5 + progress * 2.4;
       } else if (this.cinematicMode === 'ultimate' && f.config.ultimateSequence.cinematicStyle === 'sukuna_shrine') {
         const sweep = THREE.MathUtils.smoothstep(progress, 0, 0.85);
         this._lookTarget.copy(f.position).lerp(opp.position, 0.26).addScaledVector(forward, -1.7);
@@ -3196,7 +3257,9 @@ export class BattleGame {
       trailEl.style.width = `${Math.max(fillPct, trailPct)}%`;
     }
     if (textEl) {
-      textEl.textContent = `${Math.ceil(hp)} / ${maxHp}  •  x${remainingBars}`;
+      const balls = (isP1 ? this.p1 : this.p2)?.gyro;
+      const stock = balls ? '  •  ' + '●'.repeat(balls.stock) + '○'.repeat(2 - balls.stock) : '';
+      textEl.textContent = `${Math.ceil(hp)} / ${maxHp}  •  x${remainingBars}${stock}`;
     }
 
     // Only rebuild stock pips DOM when bar count changes
@@ -3645,6 +3708,10 @@ export class BattleGame {
     if (this.zeroCooldowns) {
       this.p1.clearPracticeCooldowns();
       this.p2.clearPracticeCooldowns();
+    }
+    if (this.p1.gyro) {
+      this.p1.gyro.held = this.keys.has(this.keybinds.skill1) && !this.labRecording.isRecording;
+      this.guideDirection(this.p1.gyro.aim);
     }
     const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
     this.p1.move(playerMove, dt, this.p2, this.lockedOn);

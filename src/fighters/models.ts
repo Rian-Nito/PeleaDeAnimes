@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildGyro } from './gyro/model';
 import { FighterId, FighterLoadout, FighterSkin, GearSlot } from '../types';
 import { SpringBone } from '../techArt';
 import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
@@ -36,6 +37,11 @@ export interface FighterRig {
   rightShin: THREE.Group;
   auraGroup: THREE.Group;
   weapon?: THREE.Object3D;
+  mount?: THREE.Group;
+  mountLimbs?: THREE.Group[];
+  breaker?: THREE.Group;
+  handBall?: THREE.Mesh;
+  riderPivot?: THREE.Group;
   blindfold?: THREE.Object3D;
   sixEyes?: THREE.Object3D;
   quakeFists?: THREE.Object3D[];
@@ -261,7 +267,7 @@ export function buildFighterRig(
       ? 0x38bdf8
       : id === 'whitebeard'
         ? 0xf59e0b
-        : id === 'itadori'
+        : id === 'gyro' ? 0xfbc454 : id === 'itadori'
           ? 0xdc2626
           : 0x10b981;
 
@@ -320,7 +326,12 @@ export function buildFighterRig(
   let spiralDrill: THREE.Object3D | undefined;
   let weapon: THREE.Object3D | undefined;
 
-  if (id === 'gojo') {
+  const gyro = id === 'gyro' ? buildGyro(body) : undefined;
+  if (gyro) {
+    ({ head, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin } = gyro);
+    root.add(gyro.mount, gyro.riderPivot);
+    gyro.riderPivot.add(body);
+  } else if (id === 'gojo') {
     const gojo = buildGojoRig(1.0, legacyVisual || skin === 'gojo_glb' ? undefined : 'arcade-v2');
     head = gojo.head;
     leftArm = gojo.leftArm;
@@ -840,6 +851,11 @@ export function buildFighterRig(
     quakeFists,
     spiralDrill,
     awakeningExtras,
+    mount: gyro?.mount,
+    mountLimbs: gyro?.limbs,
+    breaker: gyro?.breaker,
+    handBall: gyro?.handBall,
+    riderPivot: gyro?.riderPivot,
     legacyVisual,
     mountedGear,
     mountedMeshIds,

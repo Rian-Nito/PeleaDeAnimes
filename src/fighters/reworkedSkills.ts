@@ -49,7 +49,7 @@ export function executeReworkedSkill(context: SkillContext): boolean {
   };
   const strike = (amount: number, push: number, lift: number, heavy: boolean, hitstun: number) => {
     if (!hitboxIntersectsFighter(skill.hitbox, fighter.position, fighter.yaw, fighter.combatScale,
-      target.position, target.combatScale)) {
+      target.position, target.hurtboxScale)) {
       context.interruptAssist();
       return 'miss';
     }

@@ -1,3 +1,4 @@
+import type { GyroSnapshot } from './fighters/gyro/steelBalls';
 import type { AssistRescuePath } from './assistRescue';
 import Peer, { DataConnection } from 'peerjs';
 import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase } from './types';
@@ -6,6 +7,9 @@ import type { VoidOrbSnapshot } from './towers/arenaHazards';
 export type NetRole = 'none' | 'host' | 'guest';
 
 export interface FighterSnapshot {
+  gyro?: GyroSnapshot;
+  gyroAging?: number;
+  gyroUltimateName?: string;
   x: number;
   y: number;
   z: number;
@@ -142,7 +146,7 @@ export type NetMessage =
       p1Loadout?: FighterLoadout;
       p2Loadout?: FighterLoadout;
     }
-  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; action?: GuestAction }
+  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
   | ({ type: 'reconnect_sync' } & StateSyncPayload)
   | { type: 'reconnect_ack' }
@@ -158,7 +162,7 @@ export type NetMessage =
   }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }
-  | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate'; duration?: number }
+  | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate'; duration?: number; ultimateName?: string }
   | { type: 'event_toast'; text: string; color: string }
   | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1 }
   | {

@@ -447,6 +447,7 @@ const createDefaultEquipped = (): Record<FighterId, FighterLoadout> => ({
   whitebeard: createEmptyLoadout(),
   simon: createEmptyLoadout(),
   itadori: createEmptyLoadout(),
+  gyro: createEmptyLoadout(),
 });
 
 export function loadProgression(): PlayerProgression {
@@ -465,6 +466,7 @@ export function loadProgression(): PlayerProgression {
           whitebeard: parsed.fighterWins?.whitebeard ?? 0,
           simon: parsed.fighterWins?.simon ?? 0,
           itadori: parsed.fighterWins?.itadori ?? 0,
+          gyro: parsed.fighterWins?.gyro ?? 0,
         },
         unlockedGearIds: Array.isArray(parsed.unlockedGearIds) ? parsed.unlockedGearIds : [],
         unlockedSkins: Array.isArray(parsed.unlockedSkins) ? parsed.unlockedSkins : [],
@@ -473,6 +475,7 @@ export function loadProgression(): PlayerProgression {
           whitebeard: { ...defaultEquipped.whitebeard, ...parsed.equipped?.whitebeard },
           simon: { ...defaultEquipped.simon, ...parsed.equipped?.simon },
           itadori: { ...defaultEquipped.itadori, ...parsed.equipped?.itadori },
+          gyro: { ...defaultEquipped.gyro, ...parsed.equipped?.gyro },
         },
         redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
       };
@@ -485,7 +488,7 @@ export function loadProgression(): PlayerProgression {
     totalWins: 0,
     totalMatches: 0,
     bestStreak: 0,
-    fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0 },
+    fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0, gyro: 0 },
     unlockedGearIds: [], // Tudo começa bloqueado
     unlockedSkins: [],
     equipped: defaultEquipped,

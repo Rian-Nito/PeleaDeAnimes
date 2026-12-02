@@ -1,4 +1,4 @@
-export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori';
+export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori' | 'gyro';
 
 export type TowerModifierId =
   | 'none'
@@ -219,7 +219,7 @@ export type UltimateCinematicStyle =
   | 'gojo_domain'
   | 'whitebeard_tsunami'
   | 'simon_giga_drill'
-  | 'sukuna_shrine';
+  | 'sukuna_shrine' | 'gyro_rotation';
 export interface UltimateSequenceConfig {
   openingStyle: UltimateOpeningStyle;
   cinematicStyle: UltimateCinematicStyle;
@@ -250,7 +250,7 @@ export interface UltimateSequenceConfig {
   cinematicKnockback: number;
   cinematicVerticalKnockback: number;
 }
-export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash';
+export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash' | 'golden_spin';
 export interface AssistConfig {
   action: AssistActionKind;
   arrival: 'hold' | 'approach';

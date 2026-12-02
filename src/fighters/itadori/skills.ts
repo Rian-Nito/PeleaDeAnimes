@@ -23,7 +23,7 @@ function strike(context: ItadoriSkillContext, damage: number, knockback: number,
   heavy: boolean, event?: ScheduledHit) {
   const { fighter, target, skill, vfx, callbacks } = context;
   if (!hitboxIntersectsFighter(skill.hitbox, fighter.position, fighter.yaw, fighter.combatScale,
-    target.position, target.combatScale)) {
+    target.position, target.hurtboxScale)) {
     context.interruptAssist();
     return 'miss';
   }

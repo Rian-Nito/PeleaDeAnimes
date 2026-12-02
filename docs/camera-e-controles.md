@@ -59,3 +59,7 @@ Na aba **Dados** do Combat Lab, ative **Mostrar histórico de inputs** e escolha
 Na aba **Gravações** do treino local, escolha um dos cinco slots e clique em **Gravar** para controlar o dummy com seus comandos. As direções são relativas ao adversário com lock-on ativo. Pressione **F8** para encerrar a gravação ou parar a reprodução. Cada slot aceita até 30 segundos de simulação. **Reproduzir** pode repetir, sortear slots preenchidos, aguardar até 10 segundos e aplicar o reset de treino configurado antes de cada início. Os slots ficam na memória até fechar ou recarregar o jogo.
 
 Em **Dados**, o treino local permite jogar a 100%, 50% ou 25%, pausar e avançar um quadro com **F7** ou **+1 quadro**. Cada avanço consome um quadro de hitstop, quando houver, ou executa um tick de combate a 60 Hz. O painel **F2** mostra frames de estado e medições do último contato.
+
+## Gyro Zeppeli
+
+Segure a Skill 1 para guiar a Steel Ball pela direção do raio da câmera sob o ponteiro. Solte para começar a queda. A HUD de vida mostra o estoque de duas bolas com círculos preenchidos e vazios. A Skill 3 alterna entre combate a pé e montado. O rótulo da Ultimate acompanha a postura e o Storm. O Host resolve os contatos das bolas, e o Guest recebe estado e posição das entidades junto dos snapshots dos lutadores.

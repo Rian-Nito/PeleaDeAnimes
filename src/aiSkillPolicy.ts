@@ -31,6 +31,10 @@ export function hasIncomingProjectile(self: Fighter, projectiles: readonly Proje
 
 function scoreSkill(skill: SkillDef, situation: SkillSituation): number {
   const { distance, height, incomingProjectile, advancing, pressure, punishable, airborne, guarding, combo } = situation;
+  if (skill.id === 'guided_spin') return distance >= 5 && distance <= skill.range ? 9 : 0;
+  if (skill.id === 'resonant_recall') return combo || pressure ? 12 : distance >= 10 ? 6 : 0;
+  if (skill.id === 'valkyrie_ride') return distance >= 6 && distance <= skill.range ? 10 : 0;
+  if (skill.id === 'golden_spin') return distance <= skill.range && !guarding ? (punishable ? 12 : 6) : 0;
   if (skill.id === 'core_throw') return height >= -1 && (airborne || advancing) ? 11 : 0;
   if (skill.id === 'spiral_boomerang') {
     return incomingProjectile ? 13 : distance <= skill.range && punishable ? 7 : 0;
@@ -64,7 +68,7 @@ export function rankAvailableSkills(self: Fighter, target: Fighter, distance: nu
   };
   return self.activeSkills.map((skill, slot) => ({
     slot, skill,
-    score: self.skillCooldowns[slot] > 0 || (skill.skillCommitment && !self.onGround) ||
+    score: (self.gyro && (!self.gyro.canCast(slot) || (slot === 2 && self.gyro.mounted))) || self.skillCooldowns[slot] > 0 || (skill.skillCommitment && !self.onGround) ||
       (skill.id === 'core_throw' && distance > skill.range) ? 0 : scoreSkill(skill, situation),
   })).filter(({ score }) => score > 0).sort((first, second) => second.score - first.score);
 }

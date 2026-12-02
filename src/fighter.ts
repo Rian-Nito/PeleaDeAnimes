@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { SteelBalls } from './fighters/gyro/steelBalls';
+import { gyroTuning } from './fighters/gyro/config';
 import { ActionState, AssistConfig, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef } from './types';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
@@ -64,6 +66,56 @@ export class Fighter {
   public readonly slotIndex: number; // 0 = P1, 1 = P2
   public readonly config: FighterConfig;
   public readonly rig: FighterRig;
+  public readonly gyro?: SteelBalls;
+  public gyroAging = 0;
+  public gyroCinematicConfirmed = false;
+  public gyroUltimateName = '';
+  private gyroBarrage: { launched: number; golden: boolean; next: number } | null = null;
+
+  private updateGyroPose() {
+    if (!this.gyro || !this.rig.mountLimbs) return;
+    const { body, rightArm, rightForearm, leftArm, leftForearm, breaker, handBall } = this.rig;
+    const casting = this.state === 'skill';
+    const throwing = casting && ['guided_spin', 'golden_spin'].includes(this.activeSkillId);
+    if (breaker) breaker.visible = (this.awakened && casting && this.activeSkillId !== 'valkyrie_ride') ||
+      (this.state === 'ultimate' && (this.pendingUltConfirmed || this.gyroCinematicConfirmed));
+    if (handBall) {
+      const loadedM1 = this.state === 'attack' && this.gyro.stock > 0 &&
+        (this.comboStep < this.comboLength || this.attackElapsed < this.attackStartup);
+      handBall.visible = loadedM1 || (throwing && this.skillElapsed < this.skillStartup);
+      if (loadedM1 && this.comboStep === 3) {
+        rightArm.rotation.x = -1.2;
+        rightForearm.rotation.x = -0.4;
+        this.rig.rightLeg.rotation.x = 0.1;
+      }
+    }
+    if (throwing) {
+      const wind = Math.min(1, this.skillElapsed / Math.max(0.01, this.skillStartup));
+      rightArm.rotation.x = wind < 0.76 ? -0.5 + wind * 1.9 : -1.42;
+      rightForearm.rotation.x = -0.45 - (1 - wind) * 0.75;
+      body.rotation.y = 0.52 * Math.sin(wind * Math.PI);
+    } else if (this.gyro.guiding) {
+      rightArm.rotation.x = -1.55;
+      rightForearm.rotation.x = -0.18;
+    }
+    if (!this.gyro.mounted) return;
+    if ((this.state === 'move' || this.state === 'dash') && !this.gyro.guiding) {
+      leftArm.rotation.x = rightArm.rotation.x = -0.92;
+      leftForearm.rotation.x = rightForearm.rotation.x = -0.7;
+    }
+    const pace = Math.min(1, Math.hypot(this.velocity.x, this.velocity.z) / 9);
+    this.rig.mountLimbs.forEach((limb, index) => {
+      limb.rotation.x = Math.sin(this.elapsed * 17 + (index % 2) * Math.PI + index * 0.5) * pace * 0.57;
+      if (this.state === 'attack' && index % 2 === 1 && this.comboStep !== 2) {
+        const attack = Math.sin(Math.PI * Math.min(1, this.attackElapsed / this.attackDuration));
+        limb.rotation.x -= attack * (this.comboStep === 3 ? 1.35 : 0.75);
+      }
+    });
+    this.rig.leftLeg.rotation.x = this.rig.rightLeg.rotation.x = -0.75;
+    this.rig.leftShin.rotation.x = this.rig.rightShin.rotation.x = 0.85;
+  }
+
+  public applyGyroAging() { this.gyroAging = gyroTuning.agingDuration; }
   private guardShield: THREE.Mesh;
   private readonly locomotionGait = new LocomotionGait();
   private appliedGroundBrake = false;
@@ -248,6 +300,7 @@ export class Fighter {
     this.wantBlock = false;
     this.counterWindowTimer = 0;
     this.parryCooldown = 0;
+    this.resetGyro();
     this.skillCooldowns = [0, 0, 0, 0];
     this.activeSkillId = '';
     this.skillElapsed = 0;
@@ -276,7 +329,16 @@ export class Fighter {
     this.rig.root.rotation.y = this.yaw;
   }
 
+  public resetGyro() {
+    this.gyro?.reset();
+    this.gyroAging = 0;
+    this.gyroBarrage = null;
+    this.gyroUltimateName = '';
+    this.gyroCinematicConfirmed = false;
+  }
+
   public prepareForRoundTransition(isLoser: boolean) {
+    this.resetGyro();
     this.releaseGrabPair();
     this.blockstunTimer = 0;
     this.grabLandingFx = false;
@@ -357,7 +419,8 @@ export class Fighter {
     scene: THREE.Scene,
     startPos: THREE.Vector3,
     skin: FighterSkin = 'default',
-    loadout?: FighterLoadout
+    loadout?: FighterLoadout,
+    assistOwner?: Fighter
   ) {
     this.slotIndex = slotIndex;
     this.config = config;
@@ -384,12 +447,17 @@ export class Fighter {
     this.rig.root.add(this.guardShield);
 
     scene.add(this.rig.root);
+    if (config.id === 'gyro') this.gyro = new SteelBalls(this, scene, assistOwner);
   }
 
   public externalDamageMult = 1.0;
 
   public get damageMult(): number {
     return (this.awakened ? this.config.awakening.damageMult : 1.0) * this.externalDamageMult;
+  }
+
+  public get hurtboxScale(): number {
+    return this.combatScale * (this.gyro?.mounted ? gyroTuning.mountedHurtboxScale : 1);
   }
 
   public get combatScale(): number {
@@ -450,7 +518,8 @@ export class Fighter {
 
   public get speedMult(): number {
     return (this.awakened ? this.config.awakening.speedMult : 1.0) *
-      this.externalCombatModifiers.movement;
+      this.externalCombatModifiers.movement * (this.gyro?.speed ?? 1) *
+      (this.gyroAging > 0 ? gyroTuning.agingSpeed : 1);
   }
 
   public get cooldownMult(): number {
@@ -464,6 +533,16 @@ export class Fighter {
   }
 
   public get activeUltimate() {
+    if (this.gyro) {
+      const golden = this.awakened || this.stormGauge >= 100;
+      const base = golden ? this.config.awakenedUltimate ?? this.config.ultimate : this.config.ultimate;
+      const name = this.state === 'ultimate' && this.gyroUltimateName ? this.gyroUltimateName :
+        this.gyro.mounted ? (golden ? 'Infinite Rotation' : 'Lesson 5') : base.name;
+      const variant = this.state === 'ultimate' && this.gyroUltimateName
+        ? ['Golden Barrage', 'Infinite Rotation'].includes(name) ? this.config.awakenedUltimate ?? base : this.config.ultimate
+        : base;
+      return { ...variant, name, shortName: name };
+    }
     const useTrue = this.awakened || (this.state === 'ultimate' && this.pendingUltIsTrue);
     return useTrue && this.config.awakenedUltimate
       ? this.config.awakenedUltimate
@@ -522,7 +601,7 @@ export class Fighter {
     const grab = this.config.grab;
     return !!grab && opponent.hp > 0 && opponent.onGround && opponent.invulnTimer <= 0 && opponent.blockstunTimer <= 0 &&
       hitboxIntersectsFighter({ shape: 'capsule', range: grab.reach * this.combatScale, radius: grab.radius * this.combatScale,
-        offsetY: 1.35 * this.combatScale }, this.position, this.yaw, this.combatScale, opponent.position, opponent.combatScale);
+        offsetY: 1.35 * this.combatScale }, this.position, this.yaw, this.combatScale, opponent.position, opponent.hurtboxScale);
   }
 
   private beginGrabRecovery(duration: number) {
@@ -661,6 +740,7 @@ export class Fighter {
   }
 
   public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening'): boolean {
+    if (this.gyro?.guiding) return false;
     if (this.state === 'dash') return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady);
     if (this.state === 'skill') {
       return !this.committedSkill && target !== 'm1' && !this.pendingSkillCast && !this.pendingSkillContacts && this.stateTimer < 0.28;
@@ -696,6 +776,7 @@ export class Fighter {
   }
 
   public setBlocking(active: boolean, allowParry = true) {
+    if (active && this.gyro?.guiding) return;
     if (!active) {
       this.wantBlock = false;
       if (this.isBlocking) {
@@ -725,8 +806,10 @@ export class Fighter {
   }
 
   public move(moveDir: THREE.Vector3, dt: number, opponent: Fighter, lockedOn: boolean) {
-    if (!this.canAct() || this.isBlocking) return;
-    const moving = steerLocomotion(this.velocity, moveDir, this.config.moveSpeed * this.speedMult, this.onGround, dt);
+    const guiding = this.gyro?.guiding && this.state === 'skill';
+    if ((!this.canAct() && !guiding) || this.isBlocking) return;
+    const steeringDt = this.gyro?.mounted && moveDir.lengthSq() > 0.001 ? dt * gyroTuning.mountedSteering : dt;
+    const moving = steerLocomotion(this.velocity, moveDir, this.config.moveSpeed * this.speedMult, this.onGround, steeringDt);
     if (lockedOn) this.yaw = targetHeading(this.position, opponent.position, this.yaw);
     if (!this.onGround) return;
 
@@ -734,11 +817,13 @@ export class Fighter {
     if (moving && !lockedOn) {
       this.yaw = turnLocomotion(this.yaw, Math.atan2(moveDir.x, moveDir.z), dt);
     }
+    if (guiding) return;
     if (moving) this.state = 'move';
     else if (this.state === 'move') this.state = 'idle';
   }
 
   public jump() {
+    if (this.gyro?.guiding) return;
     if ((!this.canAct() && !this.canComboCancel('jump')) || this.isBlocking) return;
     if (this.onGround && this.jumpsRemaining > 0) {
       this.velocity.y = 16.2;
@@ -762,6 +847,7 @@ export class Fighter {
       return;
     }
 
+    if (this.gyro?.guiding) return;
     const withinCancelWindow = this.canComboCancel('dash');
     if (!this.canAct() && !withinCancelWindow) return;
     if (this.dashCooldown > 0 && !withinCancelWindow) return;
@@ -896,6 +982,7 @@ export class Fighter {
    */
   public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
     if (this.isBlocking) return;
+    if (this.gyro?.guiding) return;
     const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
     const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1');
     const canExtendFromSkill = this.state === 'skill' && !this.committedSkill && !this.pendingSkillCast &&
@@ -978,6 +1065,7 @@ export class Fighter {
     const fd = this.config.frameData;
     const finisherStep = this.comboStep === this.comboLength;
     const isFinisher = finisherStep && event.dominant;
+    if (isFinisher && firstSample) this.gyro?.finish(this.comboRoute);
     const toOpp = opponent.position.clone().sub(this.position);
     const flatDist = Math.hypot(toOpp.x, toOpp.z);
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -1014,7 +1102,7 @@ export class Fighter {
     }
 
     const range =
-      fd.meleeRange * this.externalCombatModifiers.meleeRange * (finisherStep ? 1.18 : 1.0);
+      fd.meleeRange * (this.gyro?.mounted ? gyroTuning.mountedReach : 1) * this.externalCombatModifiers.meleeRange * (finisherStep ? 1.18 : 1.0);
     const authoredHitbox = event.definition.hitbox;
     const attackHitbox = authoredHitbox?.shape === 'capsule'
       ? { ...authoredHitbox, range: authoredHitbox.range * this.externalCombatModifiers.meleeRange }
@@ -1030,7 +1118,7 @@ export class Fighter {
         this.yaw,
         this.combatScale,
         opponent.position,
-        opponent.combatScale
+        opponent.hurtboxScale
       )
     ) {
       const damageBudget = Math.round(
@@ -1164,7 +1252,7 @@ export class Fighter {
       return true;
     }
     if (enemyAssist?.canInterruptAssist && hitboxIntersectsFighter(
-      attackHitbox, this.position, this.yaw, this.combatScale, enemyAssist.position, enemyAssist.combatScale
+      attackHitbox, this.position, this.yaw, this.combatScale, enemyAssist.position, enemyAssist.hurtboxScale
     )) return enemyAssist.interruptAssist(vfx, cb);
     return false;
   }
@@ -1179,6 +1267,7 @@ export class Fighter {
 
   public canUseSkill(slot: number): boolean {
     if (slot < 0 || slot > 3) return false;
+    if (this.gyro && (this.gyro.guiding || !this.gyro.canCast(slot))) return false;
     if (this.isBlocking) return false;
     if (this.globalSkillLock > 0) return false;
     const isCancel = this.canComboCancel('skill');
@@ -1197,7 +1286,8 @@ export class Fighter {
     const skillStartup = skill.startup * (isGuardCounter ? 0.8 : 1);
     this.counterWindowTimer = 0;
     if (isGuardCounter) cb.onToast('CONTRA-ATAQUE!', '#38bdf8');
-    this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
+    const deferredCooldown = this.gyro && (slot === 0 || slot === 2);
+    if (!deferredCooldown) this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
     this.m1ChainTarget = null;
     this.globalSkillLock = 0.9;
     this.faceTarget(opponent);
@@ -1225,6 +1315,7 @@ export class Fighter {
 
   private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
     const { definition: skill, damage: dmg } = cast;
+    if (this.gyro?.execute(skill, dmg, cast.awakened, vfx)) return;
     if (!itadoriSkillChoreography[skill.id] && !skill.skillCommitment) this.faceTarget(opponent);
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -1235,7 +1326,7 @@ export class Fighter {
     const aimHeight = aimFromNearMuzzle ? 1.22 * opponent.combatScale : 1.4;
     const toOpponent = opponent.position.clone().add(new THREE.Vector3(0, aimHeight, 0)).sub(spawnPos).normalize();
     const skillIntersects = (target: Fighter) => hitboxIntersectsFighter(
-      skill.hitbox, this.position, this.yaw, this.combatScale, target.position, target.combatScale
+      skill.hitbox, this.position, this.yaw, this.combatScale, target.position, target.hurtboxScale
     );
     const interruptAssist = () => {
       if (enemyAssist?.canInterruptAssist && skillIntersects(enemyAssist)) enemyAssist.interruptAssist(vfx, cb);
@@ -1395,7 +1486,7 @@ export class Fighter {
               beamEnd,
               skill.hitbox.radius,
               opponent.position,
-              opponent.combatScale
+              opponent.hurtboxScale
             )
           ) {
               const knock = shootDir.clone();
@@ -1664,6 +1755,7 @@ export class Fighter {
   }
 
   public activateAwakening(vfx: VfxManager, cb: CombatCallbacks): boolean {
+    if (this.gyro?.guiding) return false;
     if (this.awakened || this.stormGauge < 100 || (!this.canAct() && !this.canComboCancel('awakening'))) return false;
     this.stormGauge = 0;
     this.awakened = true;
@@ -1687,11 +1779,15 @@ export class Fighter {
   public activateUltimate(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
     if (!this.canAct() && !this.canComboCancel('ultimate')) return false;
 
-    const isTrueUlt = this.awakened;
+    if (this.gyro?.guiding || this.hp <= 0) return false;
+    const isTrueUlt = this.awakened || (!!this.gyro && this.stormGauge >= 100);
+    const gyroBarraging = this.gyro && !this.gyro.mounted;
+    if (this.gyro) this.gyroUltimateName = this.activeUltimate.name;
     if (!isTrueUlt && this.stormGauge < 50) return false;
     const sequence = this.config.ultimateSequence;
 
     if (isTrueUlt) {
+      if (this.gyro) this.stormGauge = 0;
       // CASH-OUT: encerra o Awakening imediatamente e aplica Exaustão pós-Ult
       this.awakened = false;
       this.awakeningTimer = 0;
@@ -1719,6 +1815,12 @@ export class Fighter {
     this.invulnTimer = 0;
     this.velocity.set(0, 0, 0);
 
+    if (gyroBarraging) {
+      this.gyroBarrage = { launched: 0, golden: isTrueUlt, next: this.pendingUltTimer };
+      this.stateTimer = this.pendingUltTimer + gyroTuning.barrageBalls * gyroTuning.barrageInterval + 0.42;
+      this.pendingUltTimer = 0;
+      this.pendingUltTarget = null;
+    }
     sound.ultimateStart(this.config.id);
     cb.onShake(isTrueUlt ? 0.9 : sequence.baseFollowup ? 0.2 : 0.55);
 
@@ -1735,12 +1837,22 @@ export class Fighter {
         break;
       }
       case 'drill_dash':
+        if (this.gyro && !this.gyro.mounted) break;
         this.velocity.copy(forward).multiplyScalar(30);
         vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
         vfx.spawnShockwave(this.position, this.config.accentHex, 8, 0.38);
         break;
     }
     return true;
+  }
+
+  public resolveGyroLesson(result: 'hit' | 'blocked' | 'parried', cb: CombatCallbacks) {
+    if (result === 'hit' && this.state === 'ultimate') {
+      this.stateTimer = this.config.ultimateSequence.baseRecovery;
+      cb.onToast('LESSON 5 CONFIRMADA!', this.config.primaryColor);
+      return;
+    }
+    if (this.state === 'ultimate' || result === 'parried') this.applyUltimateWhiffRecovery(false, cb, 'LESSON 5 PUNIDA!');
   }
 
   private detonateUltimate(vfx: VfxManager, cb: CombatCallbacks) {
@@ -1767,6 +1879,10 @@ export class Fighter {
         vfx.spawnShockwave(target.position, this.config.accentHex, 24, 1.1);
         vfx.spawnHitSparks(hitPos, this.config.accentHex, 34);
         break;
+      case 'gyro_rotation':
+        vfx.spawnShockwave(hitPos, this.config.awakening.colorHex, 12, 0.5);
+        vfx.spawnHitSparks(hitPos, this.config.awakening.colorHex, 36);
+        break;
       case 'sukuna_shrine':
         vfx.spawnCursedCuts(hitPos, this.yaw + 0.38, 9, 2);
         vfx.spawnShockwave(target.position, 0xff365a, 9, 0.48);
@@ -1781,7 +1897,7 @@ export class Fighter {
     if (pushDir.lengthSq() < 0.001) pushDir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     pushDir.normalize();
     pushDir.y = sequence.cinematicVerticalKnockback;
-    target.receiveHit(
+    const result = target.receiveHit(
       this,
       ultDef.damage,
       pushDir.multiplyScalar(sequence.cinematicKnockback),
@@ -1789,8 +1905,9 @@ export class Fighter {
       vfx,
       cb,
       false,
-      { hitstun: sequence.cinematicHitstun }
+      { hitstun: sequence.cinematicHitstun, ultimateHit: this.gyro ? true : undefined }
     );
+    if (result === 'hit' && this.gyro) target.applyGyroAging();
   }
 
   private resolveUltimateOpening(vfx: VfxManager, cb: CombatCallbacks) {
@@ -1798,6 +1915,13 @@ export class Fighter {
     if (!target) return;
     const sequence = this.config.ultimateSequence;
     const isTrueUlt = this.pendingUltIsTrue;
+    if (this.gyro && !isTrueUlt && this.gyroUltimateName === 'Lesson 5') {
+      this.gyro.lesson(sequence.baseOpeningDamage);
+      this.pendingUltTarget = null;
+      this.velocity.set(0, 0, 0);
+      this.stateTimer = sequence.baseWhiffRecovery + gyroTuning.lessonRange / gyroTuning.lessonSpeed;
+      return;
+    }
     const openingHitbox = isTrueUlt
       ? sequence.awakenedOpeningHitbox
       : sequence.baseOpeningHitbox;
@@ -1810,7 +1934,7 @@ export class Fighter {
         this.yaw,
         this.combatScale,
         target.position,
-        target.combatScale
+        target.hurtboxScale
       ) ||
       (isDashOpening &&
         segmentHitboxIntersectsFighter(
@@ -1818,7 +1942,7 @@ export class Fighter {
           this.position.clone().add(new THREE.Vector3(0, 1.25, 0)),
           openingHitbox.shape === 'capsule' ? openingHitbox.radius : openingHitbox.radius,
           target.position,
-          target.combatScale
+          target.hurtboxScale
         ));
 
     if (!intersects) {
@@ -1842,7 +1966,7 @@ export class Fighter {
       false,
       {
         guardDamage: sequence.guardDamage,
-        ultimateHit: !isTrueUlt && !!sequence.baseFollowup,
+        ultimateHit: this.gyro ? true : !isTrueUlt && !!sequence.baseFollowup,
         hitstun: isTrueUlt ? sequence.awakenedOpeningHitstun : sequence.baseHitstun,
       }
     );
@@ -1905,7 +2029,7 @@ export class Fighter {
     }
     timeline.advance(this.skillElapsed - this.skillStartup, (event) => {
       if (!hitboxIntersectsFighter(sequence.baseOpeningHitbox, this.position, this.yaw, this.combatScale,
-        target.position, target.combatScale)) {
+        target.position, target.hurtboxScale)) {
         stop();
         return true;
       }
@@ -1950,6 +2074,13 @@ export class Fighter {
         vfx.spawnGigaDrill(topPos, target.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
         break;
       }
+      case 'gyro_rotation': {
+        const center = target.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+        vfx.spawnShockwave(center, this.config.awakening.colorHex, 7, 0.55);
+        vfx.spawnHitSparks(center, this.config.awakening.colorHex, 24);
+        vfx.spawnRotationOrbit(center, sequence.cinematicDuration * 0.25);
+        break;
+      }
       case 'sukuna_shrine': {
         const shrine = this.position.clone();
         shrine.x -= Math.sin(this.yaw) * 4.6;
@@ -1986,6 +2117,7 @@ export class Fighter {
       blockPushback?: number;
       damageMultiplier?: number;
       environmental?: boolean;
+      detached?: boolean;
       impactBudget?: { damage: number; share: number; heavy: boolean; chip: number; armor: number };
       feelScale?: number;
       impactSparks?: number;
@@ -1999,7 +2131,7 @@ export class Fighter {
       if (cb.onLabContact && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('hitDebug')) {
         console.debug('[Combat Lab] impacto rejeitado: invulnerabilidade', {
           attacker: attacker.state, defender: this.state, attack: attacker.activeSkillId || 'M1-' + attacker.comboStep,
-          contact: 'geometria resolvida pelo chamador', hurtbox: createHurtbox(this.position, this.combatScale),
+          contact: 'geometria resolvida pelo chamador', hurtbox: createHurtbox(this.position, this.hurtboxScale),
           invulnerability: this.invulnTimer, recovery: this.stateTimer, blockstun: this.blockstunTimer,
         });
       }
@@ -2009,6 +2141,7 @@ export class Fighter {
     this.releaseGrabPair();
     this.cancelAcademyWeightLift();
     const budget = hitProperties?.impactBudget;
+    const punishesAttacker = !hitProperties?.environmental && !hitProperties?.detached;
 
     // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
@@ -2020,7 +2153,7 @@ export class Fighter {
         }
         this.guard = Math.min(this.maxGuard, this.guard + 25);
         this.invulnTimer = 0.35;
-        if (!hitProperties?.environmental) {
+        if (punishesAttacker) {
           attacker.state = 'hitstun';
           attacker.stateTimer = 0.72;
           attacker.velocity.set(0, 0, 0);
@@ -2050,14 +2183,14 @@ export class Fighter {
       const chip = budget?.chip ?? Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
       this.velocity.addScaledVector(impulse, 0.22);
-      if (!hitProperties?.environmental && attacker.state === 'attack') attacker.attackConnected = false;
+      if (punishesAttacker && attacker.state === 'attack') attacker.attackConnected = false;
       if (this.guard <= 0) {
         this.guard = 0;
         this.isBlocking = false;
         this.wantBlock = false;
         this.state = 'hitstun';
         this.stateTimer = 1.15;
-        if (!hitProperties?.environmental && attacker.state === 'attack') {
+        if (punishesAttacker && attacker.state === 'attack') {
           attacker.comboStep = 0;
           attacker.comboResetTimer = 0;
         }
@@ -2067,7 +2200,7 @@ export class Fighter {
         cb.onShake(0.55);
       } else {
         sound.block();
-        if (!hitProperties?.environmental && attacker.state === 'attack') {
+        if (punishesAttacker && attacker.state === 'attack') {
           this.counterWindowTimer = 0.35;
           const pushback = attacker.position.clone().sub(this.position).setY(0);
           if (pushback.lengthSq() < 0.01) pushback.set(0, 0, 1);
@@ -2297,6 +2430,7 @@ export class Fighter {
   }
 
   public clearAssistAction() {
+    this.gyro?.reset();
     this.assistEntry = null;
     this.pendingAssistTarget = null;
     this.pendingAssistConfig = null;
@@ -2391,6 +2525,10 @@ export class Fighter {
       const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
       const front = this.position.clone().addScaledVector(forward, 1.75);
       front.y += 1.45 * this.combatScale;
+      if (assist.action === 'golden_spin' && this.gyro) {
+        this.gyro.launchGolden(damage);
+        continue;
+      }
       if (assist.action === 'hollow_purple') {
         const aim = target.position.clone().add(new THREE.Vector3(0, 1.2 * target.combatScale, 0)).sub(front).normalize();
         vfx.spawnShockwave(front, 0xa855f7, 3.5, 0.32);
@@ -2423,7 +2561,7 @@ export class Fighter {
           this.yaw,
           this.combatScale,
           target.position,
-          target.combatScale
+          target.hurtboxScale
         )
       ) {
         continue;
@@ -2531,6 +2669,8 @@ export class Fighter {
     this.elapsed += dt;
     this.blockstunTimer = Math.max(0, this.blockstunTimer - dt);
     this.updateGrab(dt, vfx, cb, opponent);
+    this.gyroAging = Math.max(0, this.gyroAging - dt);
+    if (opponent) this.gyro?.update(dt, opponent, vfx, cb, enemyAssist);
     if (this.m1ChainTarget?.canAct()) this.m1ChainTarget = null;
     this.updateAssistAction(dt, vfx, cb);
     this.updateAssistEntry(dt, vfx);
@@ -2632,6 +2772,19 @@ export class Fighter {
       if (contacts.timeline.finished || this.state !== 'skill') this.pendingSkillContacts = null;
     }
 
+    if (this.gyroBarrage && this.gyro) {
+      const barrage = this.gyroBarrage;
+      if (this.state !== 'ultimate') this.gyroBarrage = null;
+      else {
+        barrage.next -= dt;
+        if (barrage.next <= 0) {
+          const ult = barrage.golden ? this.config.awakenedUltimate ?? this.config.ultimate : this.config.ultimate;
+          this.gyro.barrage(barrage.launched++, barrage.golden, Math.round(ult.damage / gyroTuning.barrageBalls));
+          barrage.next += gyroTuning.barrageInterval;
+          if (barrage.launched >= gyroTuning.barrageBalls) this.gyroBarrage = null;
+        }
+      }
+    }
     if (this.pendingUltTimer > 0) {
       this.pendingUltTimer -= dt;
       if (this.pendingUltTimer <= 0) {
@@ -2683,7 +2836,7 @@ export class Fighter {
             this.yaw,
             this.combatScale,
             target.position,
-            target.combatScale
+            target.hurtboxScale
           )
         ) {
           const dir = target.position.clone().sub(this.position).normalize();
@@ -2713,7 +2866,7 @@ export class Fighter {
             this.yaw,
             this.combatScale,
             opponent.position,
-            opponent.combatScale
+            opponent.hurtboxScale
           )
         ) {
           const isFinalTick = this.bisentoSpinTimer <= 0.36;
@@ -2778,7 +2931,7 @@ export class Fighter {
       this.getupElapsed = 0;
     }
     const canCollideWithBody = !!this.committedSkill || this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
-      this.state === 'jump' || this.appliedGroundBrake;
+      this.state === 'jump' || (this.state === 'ultimate' && this.gyro?.mounted) || this.appliedGroundBrake;
     if (this.stateTimer > 0) {
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
@@ -2902,6 +3055,7 @@ export class Fighter {
     this.rig.root.rotation.y = this.yaw;
     this.animateRig(dt);
     this.animateActionRecovery(this.actionRecovery);
+    this.updateGyroPose();
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 
@@ -2913,7 +3067,7 @@ export class Fighter {
     const start = this.position.clone().addScaledVector(forward, 0.38 * this.combatScale);
     start.y += 1.2 * this.combatScale;
     const end = start.clone().addScaledVector(this.velocity, dt);
-    if (!sweptHitboxIntersectsFighter(start, end, 0.84 * this.combatScale, opponent.position, opponent.combatScale)) return;
+    if (!sweptHitboxIntersectsFighter(start, end, 0.84 * this.combatScale, opponent.position, opponent.hurtboxScale)) return;
 
     this.dashContactPending = false;
     const hitstun = THREE.MathUtils.clamp(this.config.frameData.lightStartup * 1.18 + 0.06, 0.32, 0.46);
@@ -2995,6 +3149,7 @@ export class Fighter {
     if (this.guestBisentoSpinning) {
       this.rig.body.rotation.y += dt * 11;
     }
+    this.updateGyroPose();
     this.rig.updateVisuals(dt, this.elapsed, this.awakened);
   }
 

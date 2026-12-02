@@ -155,6 +155,22 @@ export class VfxManager {
     });
   }
 
+  public spawnRotationOrbit(center: THREE.Vector3, duration: number) {
+    const mesh = new THREE.Group();
+    const geometry = new THREE.IcosahedronGeometry(0.22, 1);
+    const color = new THREE.MeshBasicMaterial({ color: 0xffd167 });
+    for (let i = 0; i < 6; i++) mesh.add(new THREE.Mesh(geometry, color));
+    mesh.position.copy(center);
+    this.scene.add(mesh);
+    this.items.push({ mesh, age: 0, maxAge: duration, update: (_dt, progress) => {
+      const orbit = 0.3 + (1 - progress) * 2.8;
+      mesh.children.forEach((ball, index) => {
+        const angle = index * Math.PI / 3 + progress * Math.PI * 5;
+        ball.position.set(Math.cos(angle) * orbit, Math.sin(angle * 2 + index) * 0.65, Math.sin(angle) * orbit);
+      });
+    }, release: () => { geometry.dispose(); color.dispose(); } });
+  }
+
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
     this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius });
     const geo = new THREE.RingGeometry(0.42, 0.95, 36);

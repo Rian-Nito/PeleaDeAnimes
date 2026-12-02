@@ -85,6 +85,7 @@ export class FighterAI {
   ) {
     if (self.hp <= 0 || target.hp <= 0) return;
 
+    self.gyro?.updateBotInput(target, dt, this.difficulty);
     const profile = AI_DIFFICULTY_PROFILES[this.difficulty];
     this.observedGuardTime = target.isBlocking ? this.observedGuardTime + dt : 0;
     this.grabDecisionCooldown = Math.max(0, this.grabDecisionCooldown - dt);
@@ -346,6 +347,8 @@ export class FighterAI {
       const strafe = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir * 0.5);
       moveVec.add(strafe);
     }
+    const pickup = this.difficulty !== 'easy' && dist > 6 ? self.gyro?.pickupTarget() : undefined;
+    if (pickup) moveVec.copy(pickup).sub(self.position).setY(0).normalize();
     self.move(moveVec, dt, target, true);
     this.traceDecision(
       dist > self.config.frameData.meleeRange ? 'approach' : 'neutral',

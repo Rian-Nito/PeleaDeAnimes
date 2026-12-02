@@ -1,3 +1,4 @@
+import { createGyroConfig } from './gyro/config';
 import { kokusenBarrage } from './itadori/ultimate';
 import { ComboRoute, ComboRouteData, ComboStepData, FighterConfig, FighterId } from '../types';
 import { choreographItadoriNeutral } from './itadori/neutralCombo';
@@ -160,6 +161,7 @@ const createAttackRoutes = (
 };
 
 export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
+  gyro: createGyroConfig(createAttackRoutes(1, 0.83, 0.78)),
   gojo: {
     id: 'gojo',
     name: 'GOJO SATORU',
@@ -1047,4 +1049,5 @@ export const FIGHTER_LIST: FighterConfig[] = [
   FIGHTER_CONFIGS.whitebeard,
   FIGHTER_CONFIGS.simon,
   FIGHTER_CONFIGS.itadori,
+  FIGHTER_CONFIGS.gyro,
 ];

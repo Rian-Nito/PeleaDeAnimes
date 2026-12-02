@@ -74,7 +74,7 @@ export class LabCollisionViewer {
     for (let index = 0; index < fighters.length; index++) {
       if (!showHurt) break;
       const fighter = fighters[index];
-      this.place(this.hurt[index] ??= this.entry(this.hurtMaterial), createHurtbox(fighter.position, fighter.combatScale));
+      this.place(this.hurt[index] ??= this.entry(this.hurtMaterial), createHurtbox(fighter.position, fighter.hurtboxScale));
     }
     this.hurt.forEach((entry, index) => { entry.root.visible = showHurt && index < fighters.length; });
   }

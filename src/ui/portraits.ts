@@ -1,6 +1,7 @@
 import { FighterId, FighterSkin } from '../types';
 
 export const FIGHTER_PORTRAIT_URLS: Record<FighterId, string> = {
+  gyro: import.meta.env.BASE_URL + 'portraits/gyro.png',
   gojo: new URL('../../portraits/gojo.png', import.meta.url).href,
   whitebeard: new URL('../../portraits/whitebeard.png', import.meta.url).href,
   itadori: new URL('../../portraits/itadori.png', import.meta.url).href,

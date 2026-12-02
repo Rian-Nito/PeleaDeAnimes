@@ -272,7 +272,7 @@ function projectileTick(match) {
   };
 }
 
-test('all 32 skill slots follow the universal categories', () => {
+test('all roster skill slots follow the universal categories', () => {
   assert.deepEqual([...SKILL_SLOT_CATEGORY], ['offense', 'utility', 'engage', 'signature']);
   const exceptions = [];
   let count = 0;
@@ -287,7 +287,7 @@ test('all 32 skill slots follow the universal categories', () => {
       }
     }
   }
-  assert.equal(count, 32);
+  assert.equal(count, Object.keys(FIGHTER_CONFIGS).length * 8);
   assert.deepEqual(exceptions, []);
   assert.deepEqual(FIGHTER_CONFIGS.itadori.skills.map(({ id }) => id),
     ['divergent_fist', 'manji_kick', 'cursed_rush', 'black_flash']);
@@ -1771,4 +1771,208 @@ test('Combat Lab presets use finite resources and restore an airborne saved setu
   assert.deepEqual(p2.position.toArray(), [2, 2.6, 6]);
   assert.equal(p2.onGround, false);
   assert.equal(p2.state, 'jump');
+});
+
+test('Guided Spin owns one ball and defers cooldown until it settles', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  const spin = attacker.gyro;
+  target.position.set(20, 0, 0);
+  assert.equal(spin.stock, 2);
+  assert.equal(attacker.canUseSkill(1), false);
+  spin.held = true;
+  spin.aim.set(0, 0, 1);
+  assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+  run(match, 34);
+  assert.equal(spin.stock, 1);
+  assert.equal(spin.guiding, true);
+  assert.equal(attacker.skillCooldowns[0], 0);
+  assert.equal(attacker.canUseSkill(3), false);
+  attacker.setBlocking(true);
+  assert.equal(attacker.isBlocking, false);
+  spin.held = false;
+  run(match, 100);
+  assert.equal(spin.snapshot().balls[0].phase, 'setup');
+  assert.ok(attacker.skillCooldowns[0] > 6);
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  run(match, 210);
+  assert.equal(spin.stock, 2);
+  assert.equal(spin.snapshot().balls.length, 0);
+});
+
+test('Valkyrie starts its cooldown on dismount and reset clears Gyro state', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  run(match, 65);
+  assert.equal(attacker.gyro.mounted, true);
+  assert.equal(attacker.skillCooldowns[2], 0);
+  assert.equal(attacker.speedMult, 1.35);
+  assert.equal(attacker.activeUltimate.name, 'Lesson 5');
+  attacker.stormGauge = 100;
+  assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  run(match, 27);
+  assert.equal(attacker.gyro.mounted, false);
+  assert.ok(attacker.skillCooldowns[2] > 14);
+  attacker.gyro.finish('up');
+  attacker.applyGyroAging();
+  attacker.resetForTraining(new Vector3(), target);
+  assert.equal(attacker.gyro.stock, 2);
+  assert.equal(attacker.gyroAging, 0);
+  assert.equal(attacker.gyro.snapshot().balls.length, 0);
+});
+
+test('Spin Barrage starts without hit-confirm and launches sequentially', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  target.position.set(0, 0, 22);
+  attacker.stormGauge = 50;
+  assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+  run(match, 21);
+  assert.equal(attacker.gyro.snapshot().balls.length, 1);
+  run(match, 120);
+  assert.equal(attacker.stormGauge, 0);
+  assert.equal(attacker.gyro.stock, 2);
+  assert.equal(attacker.gyro.snapshot().balls.length, 6);
+  assert.ok(attacker.gyro.snapshot().balls.every(ball => ball.phase === 'setup'));
+  assert.equal(attacker.state, 'idle');
+});
+
+test('two Gyros own distinct balls and guest snapshots render without simulating combat', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const first = match.attacker;
+  const second = new Fighter(1, FIGHTER_CONFIGS.gyro, new Scene(), new Vector3(8, 0, 0));
+  first.gyro.finish('down');
+  second.gyro.finish('up');
+  const snapshot = first.gyro.snapshot();
+  assert.equal(snapshot.stock, 1);
+  assert.equal(snapshot.balls.length, 1);
+  assert.notDeepEqual(snapshot.balls[0].position, second.gyro.snapshot().balls[0].position);
+  const replica = new Fighter(0, FIGHTER_CONFIGS.gyro, new Scene(), new Vector3());
+  replica.gyro.applySnapshot(snapshot);
+  assert.deepEqual(replica.gyro.snapshot(), snapshot);
+  first.prepareForRoundTransition(false);
+  assert.equal(first.gyro.snapshot().balls.length, 0);
+  assert.equal(second.gyro.snapshot().balls.length, 1);
+});
+
+test('return deadline, field cap and full inventory are deterministic', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target } = match;
+  target.position.set(-21, 0, 0);
+  for (let i = 0; i < 12; i++) attacker.gyro.barrage(i % 6, false, 38);
+  assert.deepEqual(attacker.gyro.snapshot().balls.map(ball => ball.id), [5, 6, 7, 8, 9, 10, 11, 12]);
+  run(match, 1700);
+  assert.ok(attacker.gyro.snapshot().balls.some(ball => ball.warning));
+  run(match, 420);
+  assert.equal(attacker.gyro.snapshot().balls.length, 0);
+  assert.equal(attacker.gyro.stock, 2);
+  assert.equal(target.hp, target.maxHp);
+});
+
+test('Golden Spin repositions multiple owned setups without spending stock', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  const spin = attacker.gyro;
+  target.position.set(0, 0, 24);
+  spin.applySnapshot({ stock: 0, mounted: false, balls: [5, 8].map((z, id) => ({
+    id: id + 1, phase: 'setup', position: [0, 0.33, z], velocity: [0, 0, 0], warning: false,
+  })) });
+  assert.equal(attacker.useSkill(3, target, vfx, cb), true);
+  run(match, 42);
+  const ricochets = spin.snapshot().balls.filter(ball => ball.phase === 'ricochet');
+  assert.equal(ricochets.length, 2);
+  assert.equal(spin.stock, 0);
+  run(match, 92);
+  assert.ok(spin.snapshot().balls.every(ball => ball.phase === 'setup'));
+});
+
+test('Infinite Rotation confirms before cut-in and a miss incurs recovery', () => {
+  for (const confirm of [true, false]) {
+    const match = makeMatch(undefined, 'neutral', true, 'gyro');
+    const { attacker, target, vfx, cb } = match;
+    const cinematics = [];
+    cb.onCinematic = (_fighter, mode) => cinematics.push(mode);
+    attacker.gyro.applySnapshot({ stock: 2, mounted: true, balls: [] });
+    target.position.set(0, 0, confirm ? 6 : 30);
+    attacker.stormGauge = 100;
+    assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+    assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
+    assert.deepEqual(cinematics, []);
+    run(match, 29);
+    assert.deepEqual(cinematics, confirm ? ['ultimate'] : []);
+    if (confirm) {
+      run(match, 38);
+      assert.ok(target.gyroAging > 0);
+      assert.ok(target.hp <= target.maxHp - 350);
+    } else {
+      assert.equal(attacker.state, 'hitstun');
+      assert.ok(attacker.stateTimer > 1);
+      assert.equal(target.hp, target.maxHp);
+    }
+  }
+});
+
+test('an interrupted Guided Spin startup spends neither a ball nor its cooldown', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  attacker.gyro.held = true;
+  assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+  run(match, 3);
+  attacker.receiveHit(target, 60, new Vector3(0, 0, -4), false, vfx, cb);
+  run(match, 30);
+  assert.equal(attacker.gyro.stock, 2);
+  assert.equal(attacker.skillCooldowns[0], 0);
+});
+
+test('Lesson 5 throws a separate projectile and Golden Barrage spends 100 Storm on foot', () => {
+  const mounted = makeMatch(undefined, 'neutral', true, 'gyro');
+  mounted.attacker.gyro.applySnapshot({ stock: 2, mounted: true, balls: [] });
+  mounted.target.position.set(0, 0, 14);
+  mounted.attacker.stormGauge = 50;
+  const cine = [];
+  mounted.cb.onCinematic = () => cine.push(true);
+  assert.equal(mounted.attacker.activateUltimate(mounted.target, mounted.vfx, mounted.cb), true);
+  run(mounted, 21);
+  assert.equal(mounted.attacker.activeUltimate.name, 'Lesson 5');
+  assert.ok(mounted.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'lesson'));
+  run(mounted, 37);
+  assert.ok(mounted.target.hp < mounted.target.maxHp);
+  assert.deepEqual(cine, []);
+
+  const foot = makeMatch(undefined, 'neutral', true, 'gyro');
+  foot.target.position.set(0, 0, 21);
+  foot.attacker.stormGauge = 100;
+  foot.cb.onCinematic = mounted.cb.onCinematic;
+  assert.equal(foot.attacker.activateUltimate(foot.target, foot.vfx, foot.cb), true);
+  assert.equal(foot.attacker.activeUltimate.name, 'Golden Barrage');
+  run(foot, 29);
+  assert.ok(foot.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'barrage'));
+  assert.equal(foot.attacker.stormGauge, 0);
+  run(foot, 205);
+  assert.deepEqual(cine, []);
+  assert.equal(foot.attacker.gyro.snapshot().balls.length, 0);
+});
+
+test('Gyro M1 spends only at the directional finisher event and can fight at zero stock', () => {
+  for (const [route, stock] of [['up', 2], ['down', 2], ['neutral', 0]]) {
+    const match = makeMatch(undefined, 'neutral', true, 'gyro');
+    const { attacker, target, vfx, cb } = match;
+    attacker.gyro.applySnapshot({ stock, mounted: false, balls: [] });
+    target.position.z = 20;
+    for (let step = 1; step <= 4; step++) {
+      attacker.attackM1(target, vfx, cb, step === 4 ? route : 'neutral');
+      assert.equal(attacker.comboStep, step);
+      assert.equal(attacker.gyro.stock, stock);
+      if (step < 4) {
+        for (let i = 0; i < 60 && !attacker.canComboCancel('m1'); i++) match.step();
+        assert.equal(attacker.canComboCancel('m1'), true);
+      }
+    }
+    assert.equal(attacker.comboRoute, route);
+    run(match, 17);
+    assert.equal(attacker.gyro.stock, Math.max(0, stock - 1));
+    assert.equal(attacker.gyro.snapshot().balls.length, Number(stock > 0));
+  }
 });
