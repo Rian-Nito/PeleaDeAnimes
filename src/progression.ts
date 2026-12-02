@@ -2,6 +2,7 @@ import {
   Difficulty,
   FighterId,
   FighterLoadout,
+  FighterSkin,
   GearItem,
   GearSlot,
   MatchMode,
@@ -16,6 +17,7 @@ export interface PlayerProgression {
   bestStreak: number;
   fighterWins: Record<FighterId, number>;
   unlockedGearIds: string[];
+  unlockedSkins: FighterSkin[];
   equipped: Record<FighterId, FighterLoadout>;
   redeemedCodes: string[];
 }
@@ -465,6 +467,7 @@ export function loadProgression(): PlayerProgression {
           itadori: parsed.fighterWins?.itadori ?? 0,
         },
         unlockedGearIds: Array.isArray(parsed.unlockedGearIds) ? parsed.unlockedGearIds : [],
+        unlockedSkins: Array.isArray(parsed.unlockedSkins) ? parsed.unlockedSkins : [],
         equipped: {
           gojo: { ...defaultEquipped.gojo, ...parsed.equipped?.gojo },
           whitebeard: { ...defaultEquipped.whitebeard, ...parsed.equipped?.whitebeard },
@@ -484,6 +487,7 @@ export function loadProgression(): PlayerProgression {
     bestStreak: 0,
     fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0 },
     unlockedGearIds: [], // Tudo começa bloqueado
+    unlockedSkins: [],
     equipped: defaultEquipped,
     redeemedCodes: [],
   };

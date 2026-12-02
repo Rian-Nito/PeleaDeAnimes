@@ -1,0 +1,61 @@
+.gojo-study {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  padding: 28px clamp(16px, 3vw, 48px);
+  background: #111820;
+  color: #eff4fa;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+.gojo-study header, .study-grid {
+  width: min(100%, 1440px);
+  margin-inline: auto;
+}
+
+.gojo-study h1 {
+  margin: 0 0 12px;
+  font-size: clamp(24px, 4vw, 40px);
+}
+
+.study-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.study-controls select, .study-controls button {
+  background: #202b37;
+  color: inherit;
+  border: 1px solid #647589;
+  border-radius: 4px;
+  padding: 4px;
+}
+
+.study-motion:not([hidden]) { display: flex; align-items: center; gap: 10px; }
+.study-motion label { display: flex; align-items: center; gap: 8px; }
+
+.study-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.study-grid-pair { grid-template-columns: repeat(2, minmax(0, 400px)); }
+
+.study-grid figure {
+  margin: 0;
+  background: #293441;
+  border: 1px solid #475669;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.study-grid figcaption { padding: 10px 12px; font-weight: 650; }
+.study-grid canvas { display: block; width: 100%; height: auto; }
+
+@media (max-width: 620px) {
+  .study-grid { grid-template-columns: 1fr; }
+}

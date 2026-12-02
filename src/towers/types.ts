@@ -1,4 +1,4 @@
-import { Difficulty, FighterId, TowerModifierId } from '../types';
+import { Difficulty, FighterId, FighterSkin, TowerModifierId } from '../types';
 
 export type { TowerModifierId } from '../types';
 
@@ -27,6 +27,7 @@ export interface TowerStage {
   stageNumber: number;
   title: string;
   opponentId: FighterId;
+  opponentSkin?: FighterSkin;
   difficulty: Difficulty;
   modifierId: TowerModifierId;
   isFinalBoss?: boolean;
@@ -48,6 +49,7 @@ export interface TowerDefinition {
   blackFlashFinisher?: boolean;
   recommendedFighter?: FighterId;
   rewardGearIds: string[];
+  rewardSkin?: Exclude<FighterSkin, 'default'>;
   bonusXpOnClear: number;
   stages: TowerStage[];
   /** Pool de modificadores reais sorteados uma vez por andar e mantidos na revanche. */

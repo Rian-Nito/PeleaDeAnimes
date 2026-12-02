@@ -104,7 +104,7 @@ export interface ComboRouteData {
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
-export type FighterSkin = 'default' | 'magalhaes';
+export type FighterSkin = 'default' | 'magalhaes' | 'gojo_glb';
 
 export interface ActiveTowerStageRules {
   towerId: string;

@@ -15,6 +15,7 @@ import {
   toonMat,
 } from './shared';
 import { buildGojoRig } from './gojo';
+import { buildFighterArcadeHair } from './shared/arcadeHair';
 import { createGojoImportedVisual, type GojoGear } from './gojo/importedVisual';
 import { buildWhitebeardRig } from './whitebeard';
 
@@ -44,6 +45,7 @@ export interface FighterRig {
   mountedMeshIds?: Partial<Record<GearSlot, string | null>>;
   setAwakened: (active: boolean) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
+  legacyVisual?: boolean;
   importedGear?: GojoGear;
   updateImportedVisual?: (dt: number, awakened: boolean) => void;
 }
@@ -170,6 +172,7 @@ function buildTekkenLimb(
     lowerIsSkin?: boolean;
     endIsSkin?: boolean;
     endIsSecondary?: boolean;
+    retro?: boolean;
   }
 ): {
   upperGroup: THREE.Group;
@@ -178,6 +181,11 @@ function buildTekkenLimb(
   lowerMesh: THREE.Object3D;
   endMesh: THREE.Object3D;
 } {
+  if (opts?.retro) {
+    return buildArticulatedLimb(upperMat, lowerMat, endMat, rTop, rMid, rBot, len, isLeg, isRight, slot, {
+      ...opts, sculptedProfileSegments: 10, arcadeShape: true,
+    });
+  }
   const upperGroup = new THREE.Group();
   const half = len * 0.5;
 
@@ -233,7 +241,8 @@ function buildTekkenLimb(
 export function buildFighterRig(
   id: FighterId,
   scale = 1.0,
-  skin: FighterSkin = 'default'
+  skin: FighterSkin = 'default',
+  legacyVisual = false
 ): FighterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -312,7 +321,7 @@ export function buildFighterRig(
   let weapon: THREE.Object3D | undefined;
 
   if (id === 'gojo') {
-    const gojo = buildGojoRig(1.0);
+    const gojo = buildGojoRig(1.0, legacyVisual || skin === 'gojo_glb' ? undefined : 'arcade-v2');
     head = gojo.head;
     leftArm = gojo.leftArm;
     leftForearm = gojo.leftForearm;
@@ -330,7 +339,7 @@ export function buildFighterRig(
     auraGroup = gojo.awakening.auraGroup;
     body.add(gojo.body);
   } else if (id === 'whitebeard') {
-  const wb = buildWhitebeardRig(1.0);
+  const wb = buildWhitebeardRig(1.0, legacyVisual);
   head = wb.head;
   leftArm = wb.leftArm;
   leftForearm = wb.leftForearm;
@@ -346,11 +355,11 @@ export function buildFighterRig(
   auraGroup = wb.awakening.auraGroup;
   body.add(wb.body);
   } else if (id === 'itadori') {
-    const hoodieMat = toonMat(0x1b1d24, 0x090a0f, 0.08, THREE.FrontSide, true);
+    const hoodieMat = toonMat(legacyVisual ? 0x1b1d24 : 0x343946, 0x090a0f, 0.08, THREE.FrontSide, true);
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
     const zipperMat = toonMat(0x9ca3af, 0x374151, 0.15, THREE.FrontSide, true);
     const redAccentMat = toonMat(0xdc2626, 0x7f1d1d, 0.25, THREE.FrontSide, true);
-    const pantsMat = toonMat(0x14161c, 0x000000, 0, THREE.FrontSide, true);
+    const pantsMat = toonMat(legacyVisual ? 0x14161c : 0x2d3340, 0x000000, 0, THREE.FrontSide, true);
     const sneakerMat = toonMat(0xdc2626, 0x450a0a, 0.1, THREE.FrontSide, true);
     const pinkHairMat = toonMat(0xf29ca3, 0x9d174d, 0.12, THREE.FrontSide, true);
     const undercutMat = toonMat(0x18181b, 0x000000, 0, THREE.FrontSide, true);
@@ -365,8 +374,8 @@ export function buildFighterRig(
     const hoodiePts = [
       new THREE.Vector2(0.0, 1.02),
       new THREE.Vector2(0.36, 1.02),
-      new THREE.Vector2(0.33, 1.32),
-      new THREE.Vector2(0.46, 1.9),
+      new THREE.Vector2(legacyVisual ? 0.33 : 0.314, 1.32),
+      new THREE.Vector2(legacyVisual ? 0.46 : 0.475, 1.9),
       new THREE.Vector2(0.42, 2.02),
       new THREE.Vector2(0.22, 2.08),
       new THREE.Vector2(0.0, 2.08),
@@ -378,13 +387,21 @@ export function buildFighterRig(
     tagPart(hoodieMesh, 'torso', { isDefaultMesh: true });
     itadoriTorsoGroup.add(addNormalOutline(hoodieMesh, 0.02));
 
-    const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.96, 0.04), zipperMat);
+    const zipper = new THREE.Mesh(new THREE.BoxGeometry(legacyVisual ? 0.04 : 0.018, 0.96, legacyVisual ? 0.04 : 0.022), zipperMat);
     zipper.position.set(0, 1.54, 0.295);
     tagPart(zipper, 'torso', { isSecondary: true, isDefaultMesh: true });
     itadoriTorsoGroup.add(zipper);
 
-    const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, 0.28, 8, 1, true);
+    const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, legacyVisual ? 0.28 : 0.19, 8, 1, true);
     hoodOuterGeo.scale(1.12, 1.0, 0.92);
+    if (!legacyVisual) {
+      const vertices = hoodOuterGeo.getAttribute('position');
+      for (let i = 0; i < vertices.count; i++) {
+        const front = Math.max(0, vertices.getZ(i));
+        vertices.setY(i, vertices.getY(i) - front * 0.3);
+      }
+      hoodOuterGeo.computeVertexNormals();
+    }
     const hoodOuter = new THREE.Mesh(hoodOuterGeo, hoodieMat);
     hoodOuter.position.set(0, 2.12, -0.04);
     tagPart(hoodOuter, 'torso', { isDefaultMesh: true });
@@ -428,7 +445,7 @@ export function buildFighterRig(
 
     const kimonoSkirtPivot = new THREE.Group();
     kimonoSkirtPivot.position.set(0, 1.08, 0);
-    const kimonoSkirtGeo = new THREE.CylinderGeometry(0.38, 0.56, 0.92, 8, 1, true);
+    const kimonoSkirtGeo = new THREE.CylinderGeometry(0.38, legacyVisual ? 0.56 : 0.47, 0.92, 8, 1, true);
     kimonoSkirtGeo.scale(1.08, 1.0, 0.7);
     const kimonoSkirtMesh = new THREE.Mesh(kimonoSkirtGeo, kimonoMat);
     kimonoSkirtMesh.position.y = -0.45;
@@ -462,10 +479,10 @@ export function buildFighterRig(
     tagPart(undercut, 'head', { isSecondary: true, isDefaultMesh: true });
     head.add(undercut);
 
-    const itadoriHairParts: Parameters<typeof mergeParts>[0] = [
+    const itadoriHairParts: Parameters<typeof mergeParts>[0] = legacyVisual ? [
       { geo: new THREE.SphereGeometry(0.312, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.44), pos: [0, 0.11, -0.01] },
-    ];
-    for (let i = 0; i < 12; i++) {
+    ] : [];
+    if (legacyVisual) for (let i = 0; i < 12; i++) {
       const angle = (i / 12) * Math.PI * 2;
       itadoriHairParts.push({
         geo: new THREE.ConeGeometry(0.11, 0.34, 4),
@@ -473,18 +490,18 @@ export function buildFighterRig(
         rot: [Math.sin(angle) * 0.58, 0, -Math.cos(angle) * 0.58],
       });
     }
-    const itadoriHairRaw = new THREE.Mesh(mergeParts(itadoriHairParts), pinkHairMat);
+    const itadoriHairRaw = new THREE.Mesh(legacyVisual ? mergeParts(itadoriHairParts) : buildFighterArcadeHair('itadori'), pinkHairMat);
     tagPart(itadoriHairRaw, 'head', { isDefaultMesh: true });
-    const itadoriHair = addNormalOutline(itadoriHairRaw, 0.016);
+    const itadoriHair = legacyVisual ? addNormalOutline(itadoriHairRaw, 0.016) : itadoriHairRaw;
     itadoriHair.castShadow = true;
     head.add(itadoriHair);
     baseFormParts.push(itadoriHair);
 
     const sukunaHeadGroup = new THREE.Group();
-    const sukunaHairParts: Parameters<typeof mergeParts>[0] = [
+    const sukunaHairParts: Parameters<typeof mergeParts>[0] = legacyVisual ? [
       { geo: new THREE.SphereGeometry(0.31, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), pos: [0, 0.12, -0.03] },
-    ];
-    for (let i = 0; i < 11; i++) {
+    ] : [];
+    if (legacyVisual) for (let i = 0; i < 11; i++) {
       const spread = ((i / 10) - 0.5) * 2.2;
       sukunaHairParts.push({
         geo: new THREE.ConeGeometry(0.115, 0.42, 4),
@@ -492,9 +509,9 @@ export function buildFighterRig(
         rot: [-0.85, 0, -spread * 0.45],
       });
     }
-    const sukunaHairRaw = new THREE.Mesh(mergeParts(sukunaHairParts), pinkHairMat);
+    const sukunaHairRaw = new THREE.Mesh(legacyVisual ? mergeParts(sukunaHairParts) : buildFighterArcadeHair('sukuna'), pinkHairMat);
     tagPart(sukunaHairRaw, 'head');
-    const sukunaHair = addNormalOutline(sukunaHairRaw, 0.016);
+    const sukunaHair = legacyVisual ? addNormalOutline(sukunaHairRaw, 0.016) : sukunaHairRaw;
     sukunaHair.castShadow = true;
     sukunaHeadGroup.add(sukunaHair);
 
@@ -516,11 +533,13 @@ export function buildFighterRig(
     awakenedFormParts.push(sukunaHeadGroup);
 
     const lA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, false, 'body', {
+      retro: !legacyVisual,
       upperSlot: 'torso',
       lowerIsSkin: true,
       endIsSkin: true,
     });
     const rA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, true, 'body', {
+      retro: !legacyVisual,
       upperSlot: 'torso',
       lowerIsSkin: true,
       endIsSkin: true,
@@ -582,9 +601,11 @@ export function buildFighterRig(
     makeSukunaSleeve(rightArm, rightForearm);
 
     const lL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, false, 'body', {
+      retro: !legacyVisual,
       endIsSecondary: true,
     });
     const rL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, true, 'body', {
+      retro: !legacyVisual,
       endIsSecondary: true,
     });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
@@ -629,7 +650,9 @@ export function buildFighterRig(
     }
   } else {
     // SIMON (Tengen Toppa Gurren Lagann)
-    const jacketMat = toonMat(0x2563eb, 0x1e3a8a, 0.14);
+    const jacketMat = legacyVisual
+      ? toonMat(0x2563eb, 0x1e3a8a, 0.14)
+      : new THREE.MeshStandardMaterial({ color: 0x365eaa, roughness: 0.93 });
     const capeMat = toonMat(0xdc2626, 0x7f1d1d, 0.2, THREE.DoubleSide);
     const goldMat = toonMat(0xfacc15, 0xca8a04, 0.28);
     const hairMat = toonMat(0x1e3a8a, 0x1d4ed8, 0.16);
@@ -639,8 +662,8 @@ export function buildFighterRig(
     const torsoPts = [
       new THREE.Vector2(0.0, 1.0),
       new THREE.Vector2(0.35, 1.0),
-      new THREE.Vector2(0.32, 1.35),
-      new THREE.Vector2(0.45, 1.9),
+      new THREE.Vector2(legacyVisual ? 0.32 : 0.295, 1.35),
+      new THREE.Vector2(legacyVisual ? 0.45 : 0.465, 1.9),
       new THREE.Vector2(0.42, 2.0),
       new THREE.Vector2(0.24, 2.04),
       new THREE.Vector2(0.0, 2.04),
@@ -681,23 +704,36 @@ export function buildFighterRig(
     body.add(capePivot);
     springs.push(new SpringBone(capePivot, { axis: 'x', restAngle: 0.1, stiffness: 52, damping: 7.5, minAngle: -0.1, maxAngle: 0.72 }));
 
-    const { headGroup } = buildAnimeHead('simon', skinMat, 0x10b981, 0.29);
+    const { headGroup } = buildAnimeHead('simon', skinMat, 0x10b981, 0.29, !legacyVisual, !legacyVisual);
     head = headGroup;
     head.position.set(0, 2.38, 0);
     body.add(head);
 
-    const glassesGeo = mergeParts([
+    const lensPoints = [
+      new THREE.Vector2(-0.157, 0.068), new THREE.Vector2(0.16, 0.041),
+      new THREE.Vector2(0.105, -0.074), new THREE.Vector2(0.018, -0.101),
+    ];
+    const lensOptions = { depth: 0.018, bevelEnabled: false };
+    const leftLens = new THREE.ExtrudeGeometry(new THREE.Shape(lensPoints), lensOptions);
+    const rightLens = new THREE.ExtrudeGeometry(new THREE.Shape(lensPoints.map(point => new THREE.Vector2(-point.x, point.y)).reverse()), lensOptions);
+    const glassesGeo = legacyVisual ? mergeParts([
       { geo: new THREE.ConeGeometry(0.13, 0.36, 3), pos: [-0.17, 0.025, 0.285], rot: [0, 0, Math.PI * 0.36] },
       { geo: new THREE.ConeGeometry(0.13, 0.36, 3), pos: [0.17, 0.025, 0.285], rot: [0, 0, -Math.PI * 0.36] },
+    ]) : mergeParts([
+      { geo: leftLens, pos: [-0.14, 0.025, 0.275], rot: [0, -0.24, -0.13] },
+      { geo: rightLens, pos: [0.14, 0.025, 0.275], rot: [0, 0.24, 0.13] },
+      { geo: new THREE.BoxGeometry(0.10, 0.035, 0.024), pos: [0, 0.03, 0.292] },
     ]);
+    leftLens.dispose();
+    rightLens.dispose();
     const glassesMesh = new THREE.Mesh(glassesGeo, glassesMat);
     tagPart(glassesMesh, 'head', { isSecondary: true, isDefaultMesh: true });
-    head.add(addNormalOutline(glassesMesh, 0.012));
+    head.add(addNormalOutline(glassesMesh, legacyVisual ? 0.012 : 0.006));
 
-    const hairParts: Parameters<typeof mergeParts>[0] = [
+    const hairParts: Parameters<typeof mergeParts>[0] = legacyVisual ? [
       { geo: new THREE.SphereGeometry(0.305, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), pos: [0, 0.1, -0.01] },
-    ];
-    for (let i = 0; i < 14; i++) {
+    ] : [];
+    if (legacyVisual) for (let i = 0; i < 14; i++) {
       const angle = (i / 14) * Math.PI * 2;
       hairParts.push({
         geo: new THREE.ConeGeometry(0.11, 0.38, 5),
@@ -705,15 +741,17 @@ export function buildFighterRig(
         rot: [Math.sin(angle) * 0.65, 0, -Math.cos(angle) * 0.65],
       });
     }
-    const hairMesh = new THREE.Mesh(mergeParts(hairParts), hairMat);
+    const hairMesh = new THREE.Mesh(legacyVisual ? mergeParts(hairParts) : buildFighterArcadeHair('simon'), hairMat);
     hairMesh.castShadow = true;
     tagPart(hairMesh, 'head', { isDefaultMesh: true });
-    head.add(addNormalOutline(hairMesh, 0.018));
+    head.add(legacyVisual ? addNormalOutline(hairMesh, 0.018) : hairMesh);
 
     const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false, 'body', {
+      sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
       endIsSecondary: true,
     });
     const rA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, true, 'body', {
+      sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
       endIsSecondary: true,
     });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
@@ -764,9 +802,11 @@ export function buildFighterRig(
     }
 
     const lL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, false, 'body', {
+      sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
       endIsSecondary: true,
     });
     const rL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, true, 'body', {
+      sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
       endIsSecondary: true,
     });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
@@ -800,6 +840,7 @@ export function buildFighterRig(
     quakeFists,
     spiralDrill,
     awakeningExtras,
+    legacyVisual,
     mountedGear,
     mountedMeshIds,
     setAwakened(active: boolean) {
@@ -871,7 +912,7 @@ export function buildFighterRig(
     },
   };
 
-  if (id === 'gojo') rig.updateImportedVisual = createGojoImportedVisual(rig);
+  if (id === 'gojo' && skin === 'gojo_glb') rig.updateImportedVisual = createGojoImportedVisual(rig);
 
   if (skin === 'magalhaes' && id === 'whitebeard') {
     applyFighterLoadout(rig, {

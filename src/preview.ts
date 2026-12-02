@@ -8,6 +8,7 @@ import { VfxManager } from './vfx';
 import { createAnimeComposer } from './techArt';
 
 export type PreviewPose =
+  | 'neutral'
   | 'idle'
   | 'attack'
   | 'hit3'
@@ -18,49 +19,15 @@ export type PreviewPose =
   | 'ultimate';
 export type PreviewVfx = 'quake' | 'purple' | 'tsunami' | 'haki' | 'blackflash' | 'gigadrill' | 'domain';
 
-function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose, awakened = false) {
-  if (id === 'whitebeard') {
-    const ctx: FighterAnimContext = {
-      state:
-        pose === 'attack' || pose === 'hit3' || pose === 'finisher'
-          ? 'attack'
-          : pose === 'block'
-            ? 'block'
-            : pose === 'airshatter' || pose === 'seaquake'
-              ? 'skill'
-              : pose === 'ultimate'
-                ? 'ultimate'
-                : 'idle',
-      elapsed: 1.2,
-      awakened,
-      comboStep: pose === 'hit3' ? 3 : pose === 'finisher' ? 4 : 1,
-      comboRoute: pose === 'finisher' ? 'down' : 'neutral',
-      attackElapsed: pose === 'hit3' ? 0.52 : pose === 'finisher' ? 0.72 : 0.52,
-      attackStartup: pose === 'finisher' ? 0.5 : 0.34,
-      attackDuration: pose === 'finisher' ? 1.0 : 0.72,
-      activeSkillId: pose === 'airshatter' ? 'air_shatter' : pose === 'seaquake' ? 'seaquake' : 'gura_orb',
-      skillElapsed: pose === 'ultimate' ? 0.65 : 0.58,
-      skillStartup: 0.46,
-      bisentoSpinning: false,
-      bisentoQuakeStage2: false,
-    };
-    for (let i = 0; i < 45; i++) {
-      animateWhitebeardRig(rig, ctx, 0.04);
-    }
-    return;
-  }
-  const {
-    body,
-    leftArm,
-    leftForearm,
-    rightArm,
-    rightForearm,
-    leftLeg,
-    leftShin,
-    rightLeg,
-    rightShin,
-  } = rig;
+type PreviewPoseRig = Pick<FighterRig, 'body' | 'leftArm' | 'leftForearm' | 'rightArm' |
+  'rightForearm' | 'leftLeg' | 'leftShin' | 'rightLeg' | 'rightShin'>;
 
+export function applyHumanoidPreviewPose(rig: PreviewPoseRig, pose: PreviewPose) {
+  const { body, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin } = rig;
+  body.position.y = 0;
+  for (const pivot of [body, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin]) {
+    pivot.rotation.set(0, 0, 0);
+  }
   if (pose === 'idle') {
     body.position.y = -0.08;
     body.rotation.set(0.06, 0.28, 0);
@@ -95,6 +62,40 @@ function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose, awa
     rightLeg.rotation.x = 0.35;
     rightShin.rotation.x = 0.65;
   }
+}
+
+export function applyPreviewPose(rig: FighterRig, id: FighterId, pose: PreviewPose, awakened = false) {
+  if (id === 'whitebeard') {
+    const ctx: FighterAnimContext = {
+      state:
+        pose === 'attack' || pose === 'hit3' || pose === 'finisher'
+          ? 'attack'
+          : pose === 'block'
+            ? 'block'
+            : pose === 'airshatter' || pose === 'seaquake'
+              ? 'skill'
+              : pose === 'ultimate'
+                ? 'ultimate'
+                : 'idle',
+      elapsed: 1.2,
+      awakened,
+      comboStep: pose === 'hit3' ? 3 : pose === 'finisher' ? 4 : 1,
+      comboRoute: pose === 'finisher' ? 'down' : 'neutral',
+      attackElapsed: pose === 'hit3' ? 0.52 : pose === 'finisher' ? 0.72 : 0.52,
+      attackStartup: pose === 'finisher' ? 0.5 : 0.34,
+      attackDuration: pose === 'finisher' ? 1.0 : 0.72,
+      activeSkillId: pose === 'airshatter' ? 'air_shatter' : pose === 'seaquake' ? 'seaquake' : 'gura_orb',
+      skillElapsed: pose === 'ultimate' ? 0.65 : 0.58,
+      skillStartup: 0.46,
+      bisentoSpinning: false,
+      bisentoQuakeStage2: false,
+    };
+    for (let i = 0; i < 45; i++) {
+      animateWhitebeardRig(rig, ctx, 0.04);
+    }
+    return;
+  }
+  applyHumanoidPreviewPose(rig, pose);
 }
 
 export function runModelPreview(canvas: HTMLCanvasElement, modelId: FighterId, pose: PreviewPose, awakened = false) {

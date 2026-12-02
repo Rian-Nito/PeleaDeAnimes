@@ -1,6 +1,7 @@
 import './style.css';
 import './ui/combatHud.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode } from './types';
+import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
@@ -43,7 +44,10 @@ import {
 const params = new URLSearchParams(window.location.search);
 const previewModel = params.get('model') as FighterId | null;
 const previewVfx = params.get('vfx') as PreviewVfx | null;
-if (previewVfx) {
+const visualStudy = params.get('study');
+if (visualStudy && ['gojo', 'itadori', 'sukuna', 'simon', 'whitebeard', 'magalhaes'].includes(visualStudy)) {
+  void import('./gojoStudyPreview').then(({ runGojoStudyPreview }) => runGojoStudyPreview(visualStudy));
+} else if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   runVfxPreview(canvas, previewVfx);
 } else if (previewModel && characterRegistry.has(previewModel)) {
@@ -117,6 +121,9 @@ function initFullGame() {
     isGearUnlocked('wb_magal_torso', progression) &&
     isGearUnlocked('wb_magal_body', progression) &&
     isGearUnlocked('wb_magal_weapon', progression);
+
+  const isAlternateSkinUnlocked = (skin: Exclude<FighterSkin, 'default'>) =>
+    skin === 'magalhaes' ? hasMagalUnlocked() : progression.unlockedSkins.includes(skin);
 
   if (hasMagalUnlocked() && progression.equipped.whitebeard.head === 'wb_magal_head') {
     selectedP2Skin = 'magalhaes';
@@ -314,12 +321,12 @@ function initFullGame() {
           towerPendingAction = 'done';
           setText('ko-winner', `🏆 ${tower.name} CONQUISTADA!`);
           const unlockedCount = rewardSummary.newlyUnlockedGearIds.length;
-          setText(
-            'ko-sub',
-            unlockedCount > 0
-              ? `${unlockedCount} peças exclusivas desbloqueadas no Armário + ${rewardSummary.bonusXpEarned} XP!`
-              : `Torre concluída novamente! +${rewardSummary.bonusXpEarned} XP bônus!`
-          );
+          const rewards = [`+${rewardSummary.bonusXpEarned} XP bônus`];
+          if (rewardSummary.newlyUnlockedSkin) {
+            rewards.push(`Skin ${SKIN_NAMES[rewardSummary.newlyUnlockedSkin]} liberada na seleção de lutadores`);
+          }
+          if (unlockedCount > 0) rewards.push(`${unlockedCount} peças exclusivas liberadas no Armário`);
+          setText('ko-sub', rewards.join(' • '));
           rematchBtn.textContent = 'VOLTAR ÀS TORRES';
           rematchBtn.disabled = false;
         }
@@ -574,7 +581,7 @@ function initFullGame() {
         : uiMode === 'training'
           ? 'DUMMY'
           : 'BOT';
-    const skinName = (skin: FighterSkin) => skin === 'magalhaes' ? 'MAGALHÃES' : 'PADRÃO';
+    const skinName = (skin: FighterSkin) => (SKIN_NAMES[skin] ?? SKIN_NAMES.default).toUpperCase();
     const summarizeLoadout = (loadout: FighterLoadout) => {
       const equipped = Object.values(loadout)
         .map((id) => (id ? getGearById(id)?.name : undefined))
@@ -595,16 +602,15 @@ function initFullGame() {
       [p2SkinToggle, selectedP2, selectedP2Skin, uiMode === 'online' && net.role === 'host'],
     ] as const) {
       if (!button) continue;
-      const available = fighterId === 'whitebeard' && hasMagalUnlocked() && !locked;
-      button.disabled = !available;
-      button.textContent =
-        fighterId !== 'whitebeard'
-          ? 'SKIN: —'
-          : !hasMagalUnlocked()
-            ? 'MAGAL: BLOQUEADO'
-            : skin === 'magalhaes'
-              ? 'SKIN: MAGALHÃES ✓'
-              : 'SKIN: PADRÃO';
+      const alternate = ALTERNATE_SKINS[fighterId];
+      const unlocked = alternate !== undefined && isAlternateSkinUnlocked(alternate);
+      const remoteSkinVisible = locked && skin === alternate;
+      button.disabled = locked || !unlocked;
+      button.textContent = !alternate
+        ? 'SKIN: —'
+        : unlocked || remoteSkinVisible
+          ? `SKIN: ${skinName(skin)}${skin === alternate ? ' ✓' : ''}`
+          : `${skinName(alternate)} BLOQUEADO`;
       button.classList.toggle('active', skin !== 'default');
     }
     if (p2ColLabel) {
@@ -1241,8 +1247,8 @@ function initFullGame() {
       ? uiMode === 'online' && net.role === 'guest'
       : uiMode === 'online' && net.role === 'host';
     const fighter = side === 'p1' ? selectedP1 : selectedP2;
-    if (locked || fighter !== 'whitebeard' || !hasMagalUnlocked()) return;
-    const alternate = 'magalhaes';
+    const alternate = ALTERNATE_SKINS[fighter];
+    if (locked || !alternate || !isAlternateSkinUnlocked(alternate)) return;
     if (side === 'p1') selectedP1Skin = selectedP1Skin === alternate ? 'default' : alternate;
     else selectedP2Skin = selectedP2Skin === alternate ? 'default' : alternate;
     if (side === 'p2' && uiMode === 'online') guestReady = false;
@@ -1445,8 +1451,8 @@ function initFullGame() {
       p1: stageCfg.p1,
       p2: stageCfg.p2,
       p1Skin: selectedP1Skin,
-      p2Skin: 'default',
-      p1Loadout: getFighterLoadout(stageCfg.p1, progression),
+      p2Skin: stage.opponentSkin ?? 'default',
+      p1Loadout: getSideLoadout('p1'),
       p2Loadout: getFighterLoadout(stageCfg.p2, progression),
       difficulty: stageCfg.difficulty,
       mode: 'ai',
@@ -1491,6 +1497,9 @@ function initFullGame() {
         isRunInProgress || (!anotherRunInProgress && (tower.permanent || inRotation))
       );
       const unlocked = tower.rewardGearIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
+      const skinReward = tower.rewardSkin
+        ? ` • Skin ${SKIN_NAMES[tower.rewardSkin]}${isAlternateSkinUnlocked(tower.rewardSkin) ? ' ✓' : ''}`
+        : '';
       const boss = tower.stages[tower.stages.length - 1];
       const pool = (tower.modifierPool ?? [...new Set(tower.stages.map((stage) => stage.modifierId))])
         .map((id) => TOWER_MODIFIERS[id])
@@ -1517,7 +1526,7 @@ function initFullGame() {
         <div class="tower-condition-details hidden">${modifierDetails}</div>
         <div class="tower-card-meta">
           <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase() ?? '—'}</strong></span>
-          <span>🎁 Recompensa: ${unlocked}/${tower.rewardGearIds.length} peças • +${tower.bonusXpOnClear} XP</span>
+          <span>🎁 Recompensa: ${unlocked}/${tower.rewardGearIds.length} peças${skinReward} • +${tower.bonusXpOnClear} XP</span>
         </div>
         <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'CONTINUAR ESCALADA' : 'INICIAR ESCALADA'}</button>
       `;

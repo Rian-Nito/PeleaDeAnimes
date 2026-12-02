@@ -2,6 +2,9 @@ import { MathUtils } from 'three';
 import type { ComboPoseKey } from '../types';
 import type { FighterRig } from './models';
 
+type PoseRig = Pick<FighterRig, 'body' | 'leftArm' | 'rightArm' | 'leftForearm' | 'rightForearm' |
+  'leftLeg' | 'rightLeg' | 'leftShin' | 'rightShin'>;
+
 export function animateComboPose(
   rig: FighterRig,
   keys: readonly ComboPoseKey[],
@@ -16,7 +19,7 @@ export function animateComboPose(
   animatePoseAt(rig, keys, phase, dt);
 }
 
-export function animatePoseAt(rig: FighterRig, keys: readonly ComboPoseKey[], phase: number, dt: number, response = 90) {
+export function animatePoseAt(rig: PoseRig, keys: readonly ComboPoseKey[], phase: number, dt: number, response = 90) {
   const nextIndex = keys.findIndex((key) => key.at >= phase);
   const next = keys[nextIndex] ?? keys[keys.length - 1];
   const previous = nextIndex > 0 ? keys[nextIndex - 1] : next;

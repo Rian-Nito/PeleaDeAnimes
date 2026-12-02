@@ -25,6 +25,9 @@ const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
 const { TIME_TOWERS } = await vite.ssrLoadModule('/src/towers/catalog.ts');
+const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
+const { loadProgression } = await vite.ssrLoadModule('/src/progression.ts');
+const { buildFighterRig } = await vite.ssrLoadModule('/src/fighters/models.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/vfxShaders.ts');
 const { SKILL_SLOT_CATEGORY } = await vite.ssrLoadModule('/src/types.ts');
 
@@ -34,6 +37,35 @@ const strikes = [
   { id: 'kick', at: 0.6, weight: 1 },
 ];
 const noOp = () => {};
+
+test('VALORANT awards the Gojo GLB skin only on final clear, independently of owned gear', () => {
+  const storage = new Map([['ab3d_progression_v1', JSON.stringify({
+    unlockedGearIds: TIME_TOWERS.find(tower => tower.id === 'tower_valorant').rewardGearIds,
+  })]]);
+  globalThis.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  };
+  try {
+    const progression = loadProgression();
+    const manager = new TowerManager();
+    manager.startRun('tower_valorant');
+    assert.deepEqual(progression.unlockedSkins, []);
+    while (manager.getCurrentStage().opponentSkin !== 'gojo_glb') {
+      assert.ok(manager.completeCurrentStage(progression).nextStage);
+      assert.deepEqual(progression.unlockedSkins, []);
+    }
+    const { rewardSummary } = manager.completeCurrentStage(progression);
+    assert.equal(rewardSummary.newlyUnlockedSkin, 'gojo_glb');
+    assert.deepEqual(rewardSummary.newlyUnlockedGearIds, []);
+    assert.deepEqual(loadProgression().unlockedSkins, ['gojo_glb']);
+    assert.equal(manager.completeCurrentStage(progression).rewardSummary, null);
+    assert.equal(buildFighterRig('gojo', 1).updateImportedVisual, undefined);
+    assert.equal(typeof buildFighterRig('gojo', 1, 'gojo_glb').updateImportedVisual, 'function');
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
 
 test('breaker rescue picks up, carries and sets down inside the arena even at the wall', () => {
   const { attacker, target: owner } = makeMatch();

@@ -31,17 +31,19 @@ export interface WhitebeardRigAssembly {
   springs: SpringBone[];
 }
 
-export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
+export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): WhitebeardRigAssembly {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
   const springs: SpringBone[] = [];
 
-  const skinMat = toonMat(0xeab692, 0x000000, 0, THREE.FrontSide, false);
+  const skinMat = legacyVisual
+    ? toonMat(0xeab692)
+    : new THREE.MeshStandardMaterial({ color: 0xdca781, roughness: 0.92 });
   const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
   const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
-  const pantsMat = toonMat(0x1f2937);
+  const pantsMat = toonMat(legacyVisual ? 0x1f2937 : 0x344058);
   const bandanaMat = toonMat(0x0b0f1a);
   const mustacheMat = toonMat(0xffffff, 0xe2e8f0, 0.2);
   const sashMat = toonMat(0xb91c1c, 0x450a0a, 0.14);
@@ -60,20 +62,32 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
     new THREE.Vector2(0.26, 2.26),
     new THREE.Vector2(0.0, 2.26),
   ];
-  const torsoLathe = new THREE.LatheGeometry(torsoPts, 16);
+  const torsoLathe = new THREE.LatheGeometry(torsoPts, legacyVisual ? 16 : 24);
   torsoLathe.scale(1.12, 1.0, 0.65);
-  const torsoMerged = mergeParts([
+  if (!legacyVisual) {
+    const positions = torsoLathe.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i);
+      const y = positions.getY(i);
+      const z = positions.getZ(i);
+      const chest = Math.max(0, 1 - Math.abs(y - 1.96) / 0.34);
+      const pectoral = Math.max(0, 1 - Math.abs(Math.abs(x) - 0.29) / 0.35);
+      positions.setZ(i, z + Math.max(0, z) * chest * (0.15 + pectoral * 0.24));
+    }
+    torsoLathe.computeVertexNormals();
+  }
+  const torsoMerged = legacyVisual ? mergeParts([
     { geo: torsoLathe },
     { geo: new THREE.SphereGeometry(0.3, 12, 10), pos: [-0.26, 1.88, 0.24], scale: [1.05, 0.72, 0.62] },
     { geo: new THREE.SphereGeometry(0.3, 12, 10), pos: [0.26, 1.88, 0.24], scale: [1.05, 0.72, 0.62] },
-  ]);
+  ]) : torsoLathe;
   const torsoMesh = new THREE.Mesh(torsoMerged, skinMat);
   torsoMesh.castShadow = true;
   tagPart(torsoMesh, 'torso', { isSkin: true });
-  defaultTorsoGroup.add(addNormalOutline(torsoMesh, 0.022));
+  defaultTorsoGroup.add(legacyVisual ? addNormalOutline(torsoMesh, 0.022) : torsoMesh);
 
   const scar = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.62, 4, 6), toonMat(0x991b1b));
-  scar.position.set(0.04, 1.78, 0.42);
+  scar.position.set(0.04, 1.78, legacyVisual ? 0.42 : 0.467);
   scar.rotation.z = -0.55;
   tagPart(scar, 'torso', { isSkin: true });
   defaultTorsoGroup.add(scar);
@@ -94,13 +108,23 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
   coatPivot.position.set(0, 2.22, -0.18);
   const coatParts: Parameters<typeof mergeParts>[0] = [
     {
-      geo: new THREE.CylinderGeometry(0.68, 1.02, 1.78, 16, 1, true, Math.PI * 0.62, Math.PI * 0.76),
+      geo: new THREE.CylinderGeometry(0.68, legacyVisual ? 1.02 : 0.9, 1.78, 16, legacyVisual ? 1 : 4, true, Math.PI * 0.62, Math.PI * 0.76),
       pos: [0, -0.9, 0.14],
     },
     { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [-0.74, -0.44, -0.14], rot: [0.16, 0, -0.22] },
     { geo: new THREE.CylinderGeometry(0.14, 0.19, 0.85, 10), pos: [0.74, -0.44, -0.14], rot: [0.16, 0, 0.22] },
   ];
   const coatMesh = new THREE.Mesh(mergeParts(coatParts), coatMat);
+  if (!legacyVisual) {
+    const positions = coatMesh.geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i);
+      const y = positions.getY(i);
+      const z = positions.getZ(i);
+      positions.setZ(i, z + Math.sin(x * 16) * Math.max(0, -y - 0.35) * 0.045);
+    }
+    coatMesh.geometry.computeVertexNormals();
+  }
   coatMesh.castShadow = true;
   tagPart(coatMesh, 'torso');
   coatPivot.add(addNormalOutline(coatMesh, 0.022));
@@ -126,7 +150,7 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
   body.add(defaultTorsoGroup);
 
   // --- 2. CABEÇA BASE ---
-  const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x1e293b, 0.31);
+  const { headGroup } = buildAnimeHead('whitebeard', skinMat, 0x1e293b, 0.31, !legacyVisual, !legacyVisual);
   const head = headGroup;
   head.position.set(0, 2.52, 0);
   body.add(head);
@@ -168,11 +192,13 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
 
   // --- 3. BRAÇOS ---
   const lA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, false, 'body', {
+    sculptedProfileSegments: legacyVisual ? undefined : 12, arcadeShape: !legacyVisual,
     upperIsSkin: true,
     lowerIsSkin: true,
     endIsSkin: true,
   });
   const rA = buildArticulatedLimb(skinMat, skinMat, skinMat, 0.21, 0.165, 0.135, 1.04, false, true, 'body', {
+    sculptedProfileSegments: legacyVisual ? undefined : 12, arcadeShape: !legacyVisual,
     upperIsSkin: true,
     lowerIsSkin: true,
     endIsSkin: true,
@@ -233,9 +259,11 @@ export function buildWhitebeardRig(scale = 1.0): WhitebeardRigAssembly {
 
   // --- 5. PERNAS BASE ---
   const lL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, false, 'body', {
+    sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
     endIsSecondary: true,
   });
   const rL = buildArticulatedLimb(pantsMat, pantsMat, leatherBoot, 0.195, 0.155, 0.135, 0.98, true, true, 'body', {
+    sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
     endIsSecondary: true,
   });
   const leftLeg = lL.upperGroup;

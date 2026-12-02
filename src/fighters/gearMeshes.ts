@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { addNormalOutline, mergeParts } from '../techArt';
 import { FighterRig } from './models';
+import { buildFighterArcadeHair } from './shared/arcadeHair';
 
 export interface MountedGearHandle {
   /** Objetos raiz adicionados ao rig para remoção/dispose automático ao desequipar */
@@ -27,14 +28,14 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     const group = new THREE.Group();
     group.userData.gearSlot = 'head';
 
-    const hairParts: Parameters<typeof mergeParts>[0] = [
+    const hairParts: Parameters<typeof mergeParts>[0] = rig.legacyVisual ? [
       { geo: new THREE.SphereGeometry(0.328, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), pos: [0, 0.08, -0.02] },
       { geo: new THREE.DodecahedronGeometry(0.16, 0), pos: [-0.14, 0.24, 0.14] },
       { geo: new THREE.DodecahedronGeometry(0.17, 0), pos: [0.02, 0.27, 0.16] },
       { geo: new THREE.DodecahedronGeometry(0.15, 0), pos: [0.16, 0.22, 0.13] },
       { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
-    ];
-    const hairMesh = new THREE.Mesh(mergeParts(hairParts), flatMat(0x1c1917));
+    ] : [];
+    const hairMesh = new THREE.Mesh(rig.legacyVisual ? mergeParts(hairParts) : buildFighterArcadeHair('magalhaes'), flatMat(rig.legacyVisual ? 0x1c1917 : 0x2f2927));
     hairMesh.castShadow = true;
 
     const glassesGeo = mergeParts([
@@ -54,7 +55,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     const goateeMesh = new THREE.Mesh(goateeGeo, flatMat(0x271c19));
     goateeMesh.userData.isSecondary = true;
 
-    group.add(addNormalOutline(hairMesh, 0.016), glassesMesh, goateeMesh);
+    group.add(rig.legacyVisual ? addNormalOutline(hairMesh, 0.016) : hairMesh, glassesMesh, goateeMesh);
     rig.head.add(group);
     return { roots: [group] };
   },
@@ -68,7 +69,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     const pts = [
       new THREE.Vector2(0.0, 1.05),
       new THREE.Vector2(0.45, 1.05),
-      new THREE.Vector2(0.44, 1.38),
+      new THREE.Vector2(rig.legacyVisual ? 0.44 : 0.49, 1.38),
       new THREE.Vector2(0.64, 1.98),
       new THREE.Vector2(0.6, 2.16),
       new THREE.Vector2(0.25, 2.22),
@@ -78,12 +79,18 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     torsoGeo.scale(1.1, 1.0, 0.66);
     const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
     torsoMesh.castShadow = true;
-    torsoGroup.add(addNormalOutline(torsoMesh, 0.02));
+    torsoGroup.add(rig.legacyVisual ? addNormalOutline(torsoMesh, 0.02) : torsoMesh);
     rig.body.add(torsoGroup);
 
     const roots: THREE.Object3D[] = [torsoGroup];
     for (const arm of [rig.leftArm, rig.rightArm]) {
-      const sleeve = addNormalOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12), shirtMat), 0.018);
+      const sleeveGeo = rig.legacyVisual ? new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12) : new THREE.LatheGeometry([
+        new THREE.Vector2(0.215, -0.206), new THREE.Vector2(0.231, -0.166),
+        new THREE.Vector2(0.254, -0.062), new THREE.Vector2(0.241, 0.152),
+        new THREE.Vector2(0.178, 0.263), new THREE.Vector2(0, 0.292),
+      ], 12);
+      const sleeve = new THREE.Mesh(sleeveGeo, shirtMat);
+      if (rig.legacyVisual) addNormalOutline(sleeve, 0.018);
       sleeve.position.y = -0.2;
       sleeve.userData.gearSlot = 'torso';
       arm.add(sleeve);

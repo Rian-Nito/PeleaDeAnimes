@@ -15,6 +15,7 @@ import {
 export interface StageClearRewardSummary {
   newlyUnlockedGearIds: string[];
   alreadyUnlockedGearIds: string[];
+  newlyUnlockedSkin?: TowerDefinition['rewardSkin'];
   bonusXpEarned: number;
   leveledUp: boolean;
   newLevel: number;
@@ -112,7 +113,7 @@ export class TowerManager {
     nextStage: TowerStage | null;
     rewardSummary: StageClearRewardSummary | null;
   } {
-    if (!this.activeRun) return { nextStage: null, rewardSummary: null };
+    if (!this.activeRun || this.activeRun.completed) return { nextStage: null, rewardSummary: null };
     const tower = this.getCurrentTower();
     if (!tower) return { nextStage: null, rewardSummary: null };
 
@@ -143,6 +144,11 @@ export class TowerManager {
       }
     }
 
+    const newlyUnlockedSkin = tower.rewardSkin && !progression.unlockedSkins.includes(tower.rewardSkin)
+      ? tower.rewardSkin
+      : undefined;
+    if (newlyUnlockedSkin) progression.unlockedSkins.push(newlyUnlockedSkin);
+
     // XP bônus da torre + compensação por peças já possuídas
     const duplicateBonusXp = alreadyUnlockedGearIds.length * 45;
     const bonusXpEarned =
@@ -160,6 +166,7 @@ export class TowerManager {
       rewardSummary: {
         newlyUnlockedGearIds,
         alreadyUnlockedGearIds,
+        newlyUnlockedSkin,
         bonusXpEarned,
         leveledUp: newLevel > prevLevel,
         newLevel,

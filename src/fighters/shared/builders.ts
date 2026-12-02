@@ -15,10 +15,13 @@ export interface PartTagOptions {
 }
 
 export interface ArticulatedLimbOptions {
+  upperSlot?: GearSlot;
   upperIsSkin?: boolean;
   lowerIsSkin?: boolean;
   endIsSkin?: boolean;
   endIsSecondary?: boolean;
+  sculptedProfileSegments?: number;
+  arcadeShape?: boolean;
 }
 
 export function toonMat(
@@ -81,41 +84,59 @@ export function buildArticulatedLimb(
   isRight: boolean,
   slot: GearSlot = 'body',
   opts?: ArticulatedLimbOptions
-): { upperGroup: THREE.Group; lowerGroup: THREE.Group } {
+): { upperGroup: THREE.Group; lowerGroup: THREE.Group; upperMesh: THREE.Mesh; lowerMesh: THREE.Mesh; endMesh: THREE.Mesh } {
   const upperGroup = new THREE.Group();
   const half = len * 0.5;
 
-  const upperGeo = mergeParts([
+  const profileSegments = opts?.sculptedProfileSegments;
+  const upperGeo = profileSegments ? new THREE.LatheGeometry([
+    new THREE.Vector2(0, -half - rMid * 0.4),
+    new THREE.Vector2(rMid * (opts?.arcadeShape ? 0.92 : 0.78), -half - rMid * 0.18),
+    new THREE.Vector2(rMid, -half * 0.82),
+    new THREE.Vector2(rTop * 1.1, -half * 0.36),
+    new THREE.Vector2(rTop, 0),
+    new THREE.Vector2(rTop * 0.72, rTop * 0.65),
+    new THREE.Vector2(0, rTop * 0.8),
+  ], profileSegments) : mergeParts([
     { geo: new THREE.SphereGeometry(rTop * 1.06, 10, 8), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rTop, rMid, half, 12), pos: [0, -half * 0.5, 0] },
   ]);
   const upperMesh = new THREE.Mesh(upperGeo, upperMat);
   upperMesh.castShadow = true;
-  tagPart(upperMesh, slot, { isSkin: opts?.upperIsSkin });
-  upperGroup.add(addNormalOutline(upperMesh, 0.02));
+  tagPart(upperMesh, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin });
+  upperGroup.add(opts?.arcadeShape ? upperMesh : addNormalOutline(upperMesh, profileSegments ? 0.009 : 0.02));
 
   const lowerGroup = new THREE.Group();
   lowerGroup.position.y = -half;
   upperGroup.add(lowerGroup);
 
-  const lowerGeo = mergeParts([
+  const lowerGeo = profileSegments ? new THREE.LatheGeometry([
+    new THREE.Vector2(0, -half * 0.95),
+    new THREE.Vector2(rBot, -half * 0.87),
+    new THREE.Vector2(rBot * 0.96, -half * 0.68),
+    new THREE.Vector2(rMid * 1.02, -half * 0.30),
+    new THREE.Vector2(rMid * (opts?.arcadeShape ? 0.95 : 0.91), 0),
+    new THREE.Vector2(rMid * 0.62, rMid * 0.60),
+    new THREE.Vector2(0, rMid * 0.69),
+  ], profileSegments) : mergeParts([
     { geo: new THREE.SphereGeometry(rMid * 1.02, 10, 8), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rMid, rBot, half * 0.88, 12), pos: [0, -half * 0.44, 0] },
   ]);
   const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
   lowerMesh.castShadow = true;
   tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin });
-  lowerGroup.add(addNormalOutline(lowerMesh, 0.02));
+  lowerGroup.add(opts?.arcadeShape ? lowerMesh : addNormalOutline(lowerMesh, profileSegments ? 0.009 : 0.02));
 
   if (isLeg) {
-    const bootGeo = mergeParts([
+    const bootGeo = opts?.arcadeShape ? createArcadeBoot(half, rBot) : mergeParts([
       { geo: new THREE.CylinderGeometry(rBot * 1.22, rBot * 1.1, 0.14, 10), pos: [0, -half * 0.72, 0] },
       { geo: new THREE.CapsuleGeometry(rBot * 1.12, 0.22, 6, 10), pos: [0, -half * 0.92, 0.11], rot: [Math.PI / 2, 0, 0] },
     ]);
     const bootMesh = new THREE.Mesh(bootGeo, endMat);
     bootMesh.castShadow = true;
     tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
-    lowerGroup.add(addNormalOutline(bootMesh, 0.02));
+    lowerGroup.add(opts?.arcadeShape ? bootMesh : addNormalOutline(bootMesh, 0.02));
+    return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh: bootMesh };
   } else {
     const handScale = rBot / 0.095;
     const handGeo = createSculptedHandGeometry(handScale, isRight);
@@ -123,10 +144,25 @@ export function buildArticulatedLimb(
     handMesh.position.y = -half * 0.88;
     handMesh.castShadow = true;
     tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
-    lowerGroup.add(addNormalOutline(handMesh, 0.016));
+    lowerGroup.add(opts?.arcadeShape ? handMesh : addNormalOutline(handMesh, 0.016));
+    return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh: handMesh };
   }
+}
 
-  return { upperGroup, lowerGroup };
+function createArcadeBoot(half: number, ankleRadius: number) {
+  const footprint = new THREE.Shape([
+    new THREE.Vector2(-0.067, 0.07), new THREE.Vector2(0.067, 0.07),
+    new THREE.Vector2(0.084, -0.12), new THREE.Vector2(0.061, -0.215),
+    new THREE.Vector2(-0.063, -0.22), new THREE.Vector2(-0.087, -0.16),
+  ]);
+  const boot = new THREE.ExtrudeGeometry(footprint, {
+    depth: 0.09, bevelThickness: 0.018, bevelSize: 0.012, bevelSegments: 1, steps: 1,
+  });
+  boot.rotateX(-Math.PI * 0.5);
+  const footprintScale = Math.min(1.48, ankleRadius / 0.077);
+  boot.scale(footprintScale, Math.sqrt(footprintScale), footprintScale);
+  boot.translate(0, -half * 0.96, 0);
+  return boot;
 }
 
 export function buildAnimeHead(
@@ -134,14 +170,15 @@ export function buildAnimeHead(
   skinMat: THREE.Material,
   irisColor: number,
   radius = 0.3,
-  angular = false
+  angular = false,
+  definedJaw = false,
 ): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
   const headGroup = new THREE.Group();
 
   const headPts = [
     new THREE.Vector2(0.0, -radius * 0.98),
-    new THREE.Vector2(radius * 0.44, -radius * 0.85),
-    new THREE.Vector2(radius * 0.8, -radius * 0.45),
+    new THREE.Vector2(radius * (definedJaw ? 0.54 : 0.44), -radius * 0.85),
+    new THREE.Vector2(radius * (definedJaw ? 0.85 : 0.8), -radius * 0.45),
     new THREE.Vector2(radius * 0.95, 0.05),
     new THREE.Vector2(radius * 0.93, radius * 0.55),
     new THREE.Vector2(radius * 0.65, radius * 0.92),
@@ -151,7 +188,7 @@ export function buildAnimeHead(
   const skull = new THREE.Mesh(skullGeo, skinMat);
   skull.castShadow = true;
   tagPart(skull, 'head', { isSkin: true });
-  headGroup.add(addNormalOutline(skull, 0.02));
+  headGroup.add(definedJaw ? skull : addNormalOutline(skull, 0.02));
 
   const decalTex = createFaceDecalTexture(id);
   const decalGeo = new THREE.CylinderGeometry(
@@ -194,6 +231,10 @@ export function buildAnimeHead(
     { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [-0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
     { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
   ]);
+  if (id === 'gojo' && definedJaw) {
+    irisGeo.translate(0, 0, 0.009);
+    pupilGeo.translate(0, 0, 0.014);
+  }
   eyesGroup.add(new THREE.Mesh(scleraGeo, scleraMat), new THREE.Mesh(irisGeo, irisMat), new THREE.Mesh(pupilGeo, pupilMat));
   headGroup.add(eyesGroup);
 
