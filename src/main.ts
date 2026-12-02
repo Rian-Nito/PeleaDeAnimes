@@ -574,7 +574,7 @@ function initFullGame() {
         : uiMode === 'training'
           ? 'DUMMY'
           : 'BOT';
-    const skinName = (skin: FighterSkin) => (skin === 'magalhaes' ? 'MAGALHÃES' : 'PADRÃO');
+    const skinName = (skin: FighterSkin) => skin === 'magalhaes' ? 'MAGALHÃES' : 'PADRÃO';
     const summarizeLoadout = (loadout: FighterLoadout) => {
       const equipped = Object.values(loadout)
         .map((id) => (id ? getGearById(id)?.name : undefined))
@@ -605,7 +605,7 @@ function initFullGame() {
             : skin === 'magalhaes'
               ? 'SKIN: MAGALHÃES ✓'
               : 'SKIN: PADRÃO';
-      button.classList.toggle('active', skin === 'magalhaes' && fighterId === 'whitebeard');
+      button.classList.toggle('active', skin !== 'default');
     }
     if (p2ColLabel) {
       p2ColLabel.textContent =
@@ -1236,14 +1236,15 @@ function initFullGame() {
     updateLobbyUiState();
   }
 
-  function toggleMagalSkin(side: 'p1' | 'p2') {
+  function toggleFighterSkin(side: 'p1' | 'p2') {
     const locked = side === 'p1'
       ? uiMode === 'online' && net.role === 'guest'
       : uiMode === 'online' && net.role === 'host';
     const fighter = side === 'p1' ? selectedP1 : selectedP2;
     if (locked || fighter !== 'whitebeard' || !hasMagalUnlocked()) return;
-    if (side === 'p1') selectedP1Skin = selectedP1Skin === 'magalhaes' ? 'default' : 'magalhaes';
-    else selectedP2Skin = selectedP2Skin === 'magalhaes' ? 'default' : 'magalhaes';
+    const alternate = 'magalhaes';
+    if (side === 'p1') selectedP1Skin = selectedP1Skin === alternate ? 'default' : alternate;
+    else selectedP2Skin = selectedP2Skin === alternate ? 'default' : alternate;
     if (side === 'p2' && uiMode === 'online') guestReady = false;
     syncShowcase();
     renderAllCards();
@@ -1251,8 +1252,8 @@ function initFullGame() {
     sound.select();
   }
 
-  p1SkinToggle?.addEventListener('click', () => toggleMagalSkin('p1'));
-  p2SkinToggle?.addEventListener('click', () => toggleMagalSkin('p2'));
+  p1SkinToggle?.addEventListener('click', () => toggleFighterSkin('p1'));
+  p2SkinToggle?.addEventListener('click', () => toggleFighterSkin('p2'));
   document.getElementById('p1-assist-select')?.addEventListener('change', () => setSelectedAssist('p1'));
   document.getElementById('p2-assist-select')?.addEventListener('change', () => setSelectedAssist('p2'));
 

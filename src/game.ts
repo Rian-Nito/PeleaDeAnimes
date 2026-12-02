@@ -7,6 +7,7 @@ import { Fighter, CombatCallbacks } from './fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
+import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from './assistRescue';
 import { VfxManager } from './vfx';
 import { LabRecording, type DummyInput } from './labRecording';
 import { LabInputHistory } from './labInputHistory';
@@ -174,6 +175,7 @@ export class BattleGame {
   private assistIds: [FighterId, FighterId] = ['whitebeard', 'gojo'];
   private assistActiveTimers: [number, number] = [0, 0];
   private assistCharges: [number, number] = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
+  private assistRescue?: AssistRescue;
   private assistRecharge: [number, number] = [0, 0];
   private academyAssistStacks: [number, number] = [0, 0];
   private academyDumbbells: [THREE.Group | null, THREE.Group | null] = [null, null];
@@ -1250,10 +1252,11 @@ export class BattleGame {
   }
 
   private tryAssistBreaker(side: 0 | 1, owner: Fighter, attacker: Fighter, assist: Fighter): boolean {
-    if ((!this.unlimitedAssistCharges && this.assistCharges[side] < ASSIST_BREAKER_COST) ||
+    if (this.assistRescue || (!this.unlimitedAssistCharges && this.assistCharges[side] < ASSIST_BREAKER_COST) ||
       !owner.canUseAssistBreaker || attacker.state === 'ultimate') return false;
 
     if (!this.unlimitedAssistCharges) this.assistCharges[side] -= ASSIST_BREAKER_COST;
+    const path = planAssistRescue(owner, attacker);
     owner.escapeWithAssist();
     const dx = attacker.position.x - owner.position.x;
     const dz = attacker.position.z - owner.position.z;
@@ -1265,23 +1268,16 @@ export class BattleGame {
     assist.state = 'jump';
     assist.stateTimer = 0;
     assist.onGround = false;
-    assist.velocity.set(0, -1, 0);
-    assist.position.copy(owner.position).add(new THREE.Vector3(Math.cos(owner.yaw) * 1.1, 1.5, -Math.sin(owner.yaw) * 1.1));
-    assist.arenaRadius = owner.arenaRadius;
-    assist.clampToArena();
-    assist.faceTarget(attacker);
-    assist.rig.root.position.copy(assist.position);
-    assist.rig.root.rotation.y = assist.yaw;
-    assist.rig.root.visible = true;
-    this.assistActiveTimers[side] = 0.55;
+    assist.velocity.set(0, 0, 0);
+    this.assistActiveTimers[side] = ASSIST_RESCUE_DURATION;
+    this.startAssistRescue(side, path);
     const center = owner.position.clone().add(new THREE.Vector3(0, 1.15, 0));
     this.vfx.spawnShockwave(center, 0x6ee7ff, 7.5, 0.42);
     this.vfx.spawnHitSparks(center, 0xe0faff, 18);
     this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
-    this.combatCallbacks.onHitstop(0.075);
     this.combatCallbacks.onShake(0.46);
     this.combatCallbacks.onToast('COMBO BREAKER!', '#7eeeff');
-    if (this.matchMode === 'online_host') this.net?.send({ type: 'event_feel', breakerSlot: side });
+    if (this.matchMode === 'online_host') this.net?.send({ type: 'event_feel', breakerSlot: side, assistRescue: path });
     sound.parry();
     if (side === 0) {
       this.p2ComboCount = 0;
@@ -1290,6 +1286,47 @@ export class BattleGame {
       this.comboCount = 0;
       this.comboDamage = 0;
       this.comboTimer = 0;
+    }
+    return true;
+  }
+
+  private startAssistRescue(side: 0 | 1, path: AssistRescuePath) {
+    const owner = side === 0 ? this.p1 : this.p2;
+    const assist = this.assistFighters[side];
+    if (!owner || !assist) return;
+    this.assistRescue = new AssistRescue(side, path);
+    this.assistRescue.advance(0, owner, assist, this.matchMode !== 'online_guest');
+    document.getElementById('breaker-rescue-filter')?.classList.remove('hidden');
+  }
+
+  private clearAssistRescue() {
+    this.assistRescue = undefined;
+    document.getElementById('breaker-rescue-filter')?.classList.add('hidden');
+  }
+
+  private updateAssistRescue(dt: number) {
+    const rescue = this.assistRescue;
+    if (!rescue) return false;
+    const owner = rescue.slot === 0 ? this.p1 : this.p2;
+    const assist = this.assistFighters[rescue.slot];
+    if (!owner || !assist) {
+      this.clearAssistRescue();
+      return false;
+    }
+    const guest = this.matchMode === 'online_guest';
+    if (rescue.advance(dt, owner, assist, !guest)) {
+      if (guest) {
+        const target = rescue.slot === 0 ? this.guestP1TargetPos : this.guestP2TargetPos;
+        target.copy(owner.rig.root.position);
+      } else {
+        this.assistActiveTimers[rescue.slot] = 0;
+        this.localRenderReady = false;
+        owner.invulnTimer = 0.45;
+        if ((rescue.slot === 0 && this.keys.has(this.keybinds.block)) ||
+          (rescue.slot === 1 && this.matchMode === 'online_host' && this.remoteBlocking)) owner.setBlocking(true);
+      }
+      assist.rig.root.visible = false;
+      this.clearAssistRescue();
     }
     return true;
   }
@@ -1426,6 +1463,7 @@ export class BattleGame {
   }
 
   private dismissAssists() {
+    this.clearAssistRescue();
     for (const side of [0, 1] as const) {
       const assist = this.assistFighters[side];
       this.assistActiveTimers[side] = 0;
@@ -1453,7 +1491,7 @@ export class BattleGame {
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteLockedOn = msg.lockedOn ?? true;
       this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
-      if (msg.action && !this.matchEnded) {
+      if (msg.action && !this.matchEnded && !this.assistRescue) {
         const cb = this.combatCallbacks;
         const a = msg.action;
         if (a.kind === 'jump') this.p2.jump();
@@ -1514,6 +1552,9 @@ export class BattleGame {
           this.showToast('CONEXÃO RESTABELECIDA!', '#4ade80');
         }
       } else if (msg.type === 'event_feel') {
+        if (msg.breakerSlot !== undefined && msg.assistRescue) {
+          this.startAssistRescue(msg.breakerSlot, msg.assistRescue);
+        }
         if (msg.breakerSlot === 0) {
           this.comboCount = 0;
           this.comboDamage = 0;
@@ -1962,6 +2003,7 @@ export class BattleGame {
       if (this.matchMode === 'training') this.setCombatDebugVisible(!this.debugVisible);
       return;
     }
+    if (this.assistRescue) return;
     if (code === kb.lockon) {
       this.lockedOn = !this.lockedOn;
       if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
@@ -2340,6 +2382,7 @@ export class BattleGame {
   }
 
   private clearFighters() {
+    this.clearAssistRescue();
     if (this.p1) {
       this.scene.remove(this.p1.rig.root);
       disposeObject3D(this.p1.rig.root);
@@ -3721,6 +3764,15 @@ export class BattleGame {
       return;
     }
 
+    if (this.updateAssistRescue(clockDt)) {
+      this.simulationAccumulator = 0;
+      this.updateHud(frameDt);
+      this.vfx.updateEffects(clockDt);
+      this.updateCamera(frameDt);
+      this.postFx.composer.render();
+      return;
+    }
+
     // Impact Frame (2-3 frames B&W high-contrast anime flash!)
     if (this.impactFrameTimer > 0) {
       this.impactFrameTimer -= dt;
@@ -3789,7 +3841,7 @@ export class BattleGame {
         this.updateHud(dt);
       } else {
         this.simulationAccumulator += dt;
-        while (this.simulationAccumulator + 1e-8 >= SIMULATION_STEP && !this.matchEnded) {
+        while (this.simulationAccumulator + 1e-8 >= SIMULATION_STEP && !this.matchEnded && !this.assistRescue) {
           this.previousRenderPositions[0].copy(this.p1.position);
           this.previousRenderPositions[1].copy(this.p2.position);
           this.previousRenderYaws[0] = this.p1.yaw;

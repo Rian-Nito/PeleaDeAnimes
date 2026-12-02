@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 
 // Fighter builds procedural textures and attempts audio playback during combat.
 const canvasContext = new Proxy({}, { get: () => () => canvasContext });
-globalThis.document = { createElement: () => ({ getContext: () => canvasContext }) };
+globalThis.document = { createElement: () => ({ getContext: () => canvasContext }), getElementById: () => null };
 globalThis.window = { location: { search: '' } };
 
 const vite = await createServer({
@@ -18,6 +18,7 @@ const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { FighterAI } = await vite.ssrLoadModule('/src/ai.ts');
 const { CombatLab } = await vite.ssrLoadModule('/src/combatLab.ts');
+const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/assistRescue.ts');
 const { LabInputHistory } = await vite.ssrLoadModule('/src/labInputHistory.ts');
 const { LabRecording } = await vite.ssrLoadModule('/src/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
@@ -33,6 +34,27 @@ const strikes = [
   { id: 'kick', at: 0.6, weight: 1 },
 ];
 const noOp = () => {};
+
+test('breaker rescue picks up, carries and sets down inside the arena even at the wall', () => {
+  const { attacker, target: owner } = makeMatch();
+  const assist = new Fighter(1, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
+  const rim = owner.arenaRadius - 1.2;
+  for (const x of [0, rim]) {
+    owner.position.set(x, 0, 0);
+    attacker.position.set(x - 2, 0, 0);
+    const path = planAssistRescue(owner, attacker);
+    const end = new Vector3().fromArray(path.end);
+    assert.ok(end.distanceTo(owner.position) > 3);
+    assert.ok(end.distanceTo(attacker.position) > 2);
+    const rescue = new AssistRescue(1, path);
+    for (let i = 0; i < 13; i++) assert.equal(rescue.advance(tick, owner, assist, true), false);
+    assert.ok(owner.position.y > 0.45);
+    assert.ok(Math.hypot(owner.position.x, owner.position.z) <= rim + 1e-8);
+    assert.equal(rescue.advance(1, owner, assist, true), true);
+    assert.ok(owner.position.distanceTo(end) < 1e-8);
+    assert.equal(owner.onGround, true);
+  }
+});
 
 test('protection from knockdown ends when control returns across the roster', () => {
   for (const fighterId of Object.keys(FIGHTER_CONFIGS)) for (const hits of [0, 6]) {

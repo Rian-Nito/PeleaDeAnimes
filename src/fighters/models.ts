@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FighterId, FighterLoadout, GearSlot } from '../types';
+import { FighterId, FighterLoadout, FighterSkin, GearSlot } from '../types';
 import { SpringBone } from '../techArt';
 import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
 import { getGearById } from '../progression';
@@ -15,6 +15,7 @@ import {
   toonMat,
 } from './shared';
 import { buildGojoRig } from './gojo';
+import { createGojoImportedVisual, type GojoGear } from './gojo/importedVisual';
 import { buildWhitebeardRig } from './whitebeard';
 
 // Re-exporta para manter compatibilidade com ./gearMeshes
@@ -43,6 +44,8 @@ export interface FighterRig {
   mountedMeshIds?: Partial<Record<GearSlot, string | null>>;
   setAwakened: (active: boolean) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
+  importedGear?: GojoGear;
+  updateImportedVisual?: (dt: number, awakened: boolean) => void;
 }
 
 export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): void {
@@ -56,6 +59,8 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
     body: getGearById(loadout?.body ?? null),
     weapon: getGearById(loadout?.weapon ?? null),
   };
+
+  if (rig.updateImportedVisual) rig.importedGear = slotMap;
 
   // 1. Monta ou desmonta geometrias 3D customizadas sob demanda (com cache por meshId)
   for (const slot of slots) {
@@ -228,7 +233,7 @@ function buildTekkenLimb(
 export function buildFighterRig(
   id: FighterId,
   scale = 1.0,
-  skin: 'default' | 'magalhaes' = 'default'
+  skin: FighterSkin = 'default'
 ): FighterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -821,6 +826,8 @@ export function buildFighterRig(
         handle?.onUpdate?.(dt, elapsed);
       }
 
+      rig.updateImportedVisual?.(dt, awakened);
+
       if (spiralDrill) {
         spiralDrill.rotation.y += dt * (awakened ? 22 : 9);
       }
@@ -863,6 +870,8 @@ export function buildFighterRig(
       }
     },
   };
+
+  if (id === 'gojo') rig.updateImportedVisual = createGojoImportedVisual(rig);
 
   if (skin === 'magalhaes' && id === 'whitebeard') {
     applyFighterLoadout(rig, {

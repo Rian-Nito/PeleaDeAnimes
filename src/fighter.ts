@@ -3246,10 +3246,30 @@ export class Fighter {
       leftLeg.rotation.z = THREE.MathUtils.lerp(leftLeg.rotation.z, 0, lerp);
       rightLeg.rotation.z = THREE.MathUtils.lerp(rightLeg.rotation.z, 0, lerp);
     }
-    if (gait) {
+    if (this.config.id === 'gojo' && this.state === 'idle' && !gait) {
+      const blend = locomotionBlend(16, dt);
+      const breath = Math.sin(t * 2.6);
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.06 + breath * 0.022, blend);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.05, blend);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.13, blend);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.4 + breath * 0.025, blend);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.23 - breath * 0.02, blend);
+      leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.035, blend);
+      rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.045, blend);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.82, blend);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.53, blend);
+      leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, -0.2, blend);
+      rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0.16, blend);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.18, blend);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.13, blend);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.31, blend);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.21, blend);
+    } else if (gait) {
       const blend = locomotionBlend(22, dt);
       const swing = gait.forwardStride * 0.85;
       const lateral = gait.sideStride * 0.32;
+      const gojo = this.config.id === 'gojo';
+      const kneeStride = swing + (gojo ? lateral * 1.2 : 0);
       body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08 + gait.bounce * 0.12, blend);
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.06 + gait.forwardLean * 0.18, blend);
       body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.32 * (1 - gait.amount), blend);
@@ -3258,10 +3278,16 @@ export class Fighter {
       rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, -swing, blend);
       leftLeg.rotation.z = THREE.MathUtils.lerp(leftLeg.rotation.z, -0.10 - lateral, blend);
       rightLeg.rotation.z = THREE.MathUtils.lerp(rightLeg.rotation.z, 0.10 - lateral, blend);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, Math.max(0.15, -swing * 0.9 + 0.35), blend);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, Math.max(0.15, swing * 0.9 + 0.35), blend);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, Math.max(0.15, -kneeStride * 0.9 + 0.35), blend);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, Math.max(0.15, kneeStride * 0.9 + 0.35), blend);
       leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.48 - swing * 0.62, blend);
       rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 + swing * 0.62, blend);
+      if (gojo) {
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.06 + lateral * 0.15, blend);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.06 + lateral * 0.15, blend);
+        leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, -0.09, blend);
+        rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0.09, blend);
+      }
       leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.15, blend);
       rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.15, blend);
     } else if (this.state === 'jump') {

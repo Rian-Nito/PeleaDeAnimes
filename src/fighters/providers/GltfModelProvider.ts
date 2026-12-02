@@ -17,6 +17,10 @@ export class GltfModelProvider implements ModelProvider {
   public readonly kind = 'gltf' as const;
   private readonly loader = new GLTFLoader();
 
+  public loadAsset(url: string) {
+    return this.loader.loadAsync(url);
+  }
+
   public canProvide(definition: CharacterDefinition): boolean {
     return definition.providerKind === 'gltf' && typeof definition.gltfUrl === 'string' && definition.gltfUrl.length > 0;
   }
@@ -29,7 +33,7 @@ export class GltfModelProvider implements ModelProvider {
       );
     }
 
-    const gltf = await this.loader.loadAsync(definition.gltfUrl);
+    const gltf = await this.loadAsset(definition.gltfUrl);
     const root = new THREE.Group();
     const body = gltf.scene;
     body.traverse((node) => {

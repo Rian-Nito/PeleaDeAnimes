@@ -1726,6 +1726,15 @@ kbd {
   opacity: 0.72;
 }
 
+.breaker-rescue-filter {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  backdrop-filter: grayscale(1) contrast(1.12) brightness(.82);
+  background: radial-gradient(ellipse at center, transparent 45%, #07132052);
+}
+
 .impact-frame {
   position: fixed;
   inset: 0;

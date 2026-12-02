@@ -12,8 +12,10 @@ export function disposeObject3D(root: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
+  const skeletons = new Set<THREE.Skeleton>();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((obj as THREE.SkinnedMesh).skeleton);
     if (mesh.geometry && !mesh.geometry.userData?.[SHARED_TAG]) {
       geometries.add(mesh.geometry);
     }
@@ -41,6 +43,7 @@ export function disposeObject3D(root: THREE.Object3D) {
   }
   for (const texture of textures) texture.dispose();
   for (const geometry of geometries) geometry.dispose();
+  for (const skeleton of skeletons) skeleton.dispose();
 }
 
 // Shared GLSL Simplex/Value Noise snippet for fast live plasma shaders

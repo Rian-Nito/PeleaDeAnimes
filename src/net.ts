@@ -1,3 +1,4 @@
+import type { AssistRescuePath } from './assistRescue';
 import Peer, { DataConnection } from 'peerjs';
 import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase } from './types';
 import type { VoidOrbSnapshot } from './towers/arenaHazards';
@@ -153,6 +154,7 @@ export type NetMessage =
     fovKick?: number;
     finisherSlot?: 0 | 1;
     breakerSlot?: 0 | 1;
+    assistRescue?: AssistRescuePath;
   }
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }
