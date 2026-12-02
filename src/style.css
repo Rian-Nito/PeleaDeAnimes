@@ -2704,7 +2704,8 @@ kbd {
 }
 
 .menu-3d-stage.panel-focus #towers-panel {
-  z-index: 44;
+  z-index: 46;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;

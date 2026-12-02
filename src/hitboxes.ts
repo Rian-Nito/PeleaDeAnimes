@@ -1,13 +1,24 @@
 import * as THREE from 'three';
 import type { HitboxDefinition } from './types';
 
-interface VerticalHurtbox {
+export interface CollisionVolume {
   start: THREE.Vector3;
   end: THREE.Vector3;
   radius: number;
+  lateralScale?: number;
+  side?: THREE.Vector3;
+  swept?: boolean;
 }
 
-function createHurtbox(position: THREE.Vector3, scale: number): VerticalHurtbox {
+let collisionObserver: ((volume: CollisionVolume) => void) | undefined;
+
+export function observeCollisionTests(observer: (volume: CollisionVolume) => void, run: () => void) {
+  const previous = collisionObserver;
+  collisionObserver = observer;
+  try { run(); } finally { collisionObserver = previous; }
+}
+
+export function createHurtbox(position: THREE.Vector3, scale: number): CollisionVolume {
   const radius = 0.58 * scale;
   const height = 2.45 * scale;
   return {
@@ -24,6 +35,7 @@ export function sphereHitboxIntersectsFighter(
   targetScale: number
 ): boolean {
   const hurtbox = createHurtbox(targetPosition, targetScale);
+  collisionObserver?.({ start: center, end: center, radius });
   const closestY = THREE.MathUtils.clamp(center.y, hurtbox.start.y, hurtbox.end.y);
   const dx = center.x - targetPosition.x;
   const dy = center.y - closestY;
@@ -37,9 +49,11 @@ export function segmentHitboxIntersectsFighter(
   end: THREE.Vector3,
   radius: number,
   targetPosition: THREE.Vector3,
-  targetScale: number
+  targetScale: number,
+  swept = false
 ): boolean {
   const hurtbox = createHurtbox(targetPosition, targetScale);
+  collisionObserver?.({ start, end, radius, swept });
   const combinedRadius = radius + hurtbox.radius;
   return (
     segmentDistanceSquared(start, end, hurtbox.start, hurtbox.end) <=
@@ -98,7 +112,6 @@ export function hitboxIntersectsFighter(
   targetPosition: THREE.Vector3,
   targetScale: number
 ): boolean {
-  const hurtbox = createHurtbox(targetPosition, targetScale);
   const originY = hitbox.offsetY ?? 1.25 * attackerScale;
 
   if (hitbox.shape === 'sphere') {
@@ -124,7 +137,10 @@ export function hitboxIntersectsFighter(
   const lateral = (targetPosition.x - attackerPosition.x) * right.x +
     (targetPosition.z - attackerPosition.z) * right.z;
   const adjustedTarget = targetPosition.clone().addScaledVector(right, lateral * (1 / hitbox.lateralScale - 1));
-  return segmentHitboxIntersectsFighter(start, end, hitbox.radius, adjustedTarget, targetScale);
+  const hurtbox = createHurtbox(adjustedTarget, targetScale);
+  const radius = hitbox.radius + hurtbox.radius;
+  collisionObserver?.({ start, end, radius, side: right, lateralScale: hitbox.lateralScale });
+  return segmentDistanceSquared(start, end, hurtbox.start, hurtbox.end) <= radius * radius;
 }
 
 export function sweptHitboxIntersectsFighter(
@@ -134,7 +150,7 @@ export function sweptHitboxIntersectsFighter(
   targetPosition: THREE.Vector3,
   targetScale: number
 ): boolean {
-  return segmentHitboxIntersectsFighter(start, end, radius, targetPosition, targetScale);
+  return segmentHitboxIntersectsFighter(start, end, radius, targetPosition, targetScale, true);
 }
 
 /** First intersection of a swept point with a sphere centered at zero. */

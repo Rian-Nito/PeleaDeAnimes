@@ -315,7 +315,7 @@
   max-height: calc(100dvh - clamp(125px, 20vh, 170px) - 136px);
   overflow: auto;
 }
-#hud .combat-debug { top: auto; bottom: 18%; }
+#hud .combat-debug { top: auto; bottom: 18%; pointer-events: auto; }
 
 @media (max-width: 700px) {
   #hud .top-bars {
@@ -332,9 +332,6 @@
 }
 
 #hud .combat-debug pre { font: inherit; margin: 0; white-space: pre-wrap; }
-#hud .debug-controls { pointer-events: auto; margin-top: 8px; }
-#hud .debug-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-#hud .debug-controls button,
 #hud .tp-distance select {
   background: #15293d;
   color: #e4f4ff;
@@ -344,9 +341,90 @@
   font: inherit;
   cursor: pointer;
 }
-#hud .debug-controls button[aria-pressed="true"] { border-color: #9deed0; color: #9deed0; }
-#hud .practice-indicator { font-size: .66rem; padding: 2px 6px; color: #c3ebff; background: #17384f; border-radius: 4px; }
 #hud .tp-distance { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: .66rem; }
 
 #hud .hud-breaker.unlimited .hud-breaker-pips i { display: none; }
 #hud .hud-breaker.unlimited .hud-breaker-pips::before { content: '∞'; font: 800 .85rem/1 ui-monospace, monospace; }
+
+#hud .tp-distance select { min-width: 0; max-width: 61%; }
+#hud .tp-distance input[type="number"] {
+  width: 4.2rem;
+  background: #15293d;
+  color: #e4f4ff;
+  border: 1px solid #54748b;
+  border-radius: 4px;
+  padding: 3px 4px;
+  font: inherit;
+}
+
+#hud .lab-analysis summary { cursor: pointer; font-size: .72rem; font-weight: 750; }
+#hud .lab-analysis label { display: flex; align-items: center; gap: 4px; font-size: .66rem; }
+#hud #lab-combat-data { font: .66rem/1.5 ui-monospace, monospace; margin: 4px 0 0; white-space: pre-wrap; }
+
+#hud .lab-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+#hud .lab-tabs button {
+  padding: 4px 2px;
+  border: 1px solid #42617c;
+  border-radius: 4px;
+  color: var(--hud-muted);
+  background: #102032;
+  font: 700 .66rem var(--hud-font);
+  cursor: pointer;
+}
+#hud .lab-tabs button[aria-selected="true"] { color: #fff; background: #244762; border-color: #88bedc; }
+#hud .training-panel [role="tabpanel"]:not([hidden]) { display: grid; gap: 6px; }
+#hud .lab-check { display: flex; align-items: center; gap: 4px; font: 650 .69rem var(--hud-font); }
+#hud .lab-metrics { display: grid; gap: 3px; border-top: 1px solid var(--hud-line); padding-top: 5px; }
+#hud .lab-overlay {
+  position: fixed;
+  left: var(--hud-safe);
+  bottom: max(92px, calc(env(safe-area-inset-bottom) + 82px));
+  max-width: min(32rem, 76vw);
+  margin: 0;
+  padding: 5px 8px;
+  color: var(--hud-ink);
+  background: #0b1420e0;
+  border-left: 2px solid #70b8e1;
+  border-radius: 3px;
+  font: 650 clamp(.61rem, 1.05vw, .8rem)/1.4 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+#hud .lab-scenario { display: flex; align-items: center; gap: 6px; }
+#hud .lab-scenario .tp-distance { flex: 1; min-width: 0; }
+#hud .training-panel button:disabled { opacity: .48; cursor: default; }
+
+#hud #lab-input-history {
+  left: auto;
+  right: var(--hud-safe);
+  max-width: min(13rem, 34vw);
+  bottom: max(172px, calc(env(safe-area-inset-bottom) + 162px));
+  border-left: 0;
+  border-right: 2px solid #70b8e1;
+}
+#hud .lab-input-options {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 6px;
+  padding-bottom: 6px;
+}
+#hud .lab-input-options .lab-check { grid-column: 1 / -1; }
+
+#hud .lab-record-actions { flex-wrap: wrap; }
+#hud #lab-record-delay { width: 5em; }
+#hud #lab-record-status { display: block; margin-top: .35rem; }
+#hud #lab-record-indicator {
+  left: 50%;
+  bottom: max(92px, calc(env(safe-area-inset-bottom) + 82px));
+  transform: translateX(-50%);
+  border-color: #e5a37b;
+  white-space: nowrap;
+}
+
+#hud .debug-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#hud #debug-close { cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-line); border-radius: 4px; padding: 3px 5px; }
+#hud #debug-frames { margin-top: 8px; }
+#hud #debug-frames summary { cursor: pointer; margin-bottom: 4px; }

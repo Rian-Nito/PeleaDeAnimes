@@ -16,7 +16,7 @@
 | `Q` (padrão, configurável) | Chamar assistência ou ativar Combo Breaker em hitstun após dois impactos |
 | `G` (padrão, configurável) | Awakening |
 | `R` (padrão, configurável) | Ultimate |
-| `F2` | Painel local de diagnóstico de combate, inclusive no online |
+| `F2` | Diagnóstico de frames no treino local |
 | `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
 | `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
@@ -42,8 +42,20 @@ Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do
 
 No menu, **Guia de golpes** mostra os comandos configurados, categorias e descrições das formas base e desperta de cada lutador.
 
-O painel de diagnóstico mostra RTT no online, distância e diferença de altura, estado e tempo restante dos lutadores, HP, Storm, invulnerabilidade, recargas e último contato registrado. Host e Guest podem abrir o painel independentemente.
+O painel de F2 mostra os dados de frames no treino local.
 
-Na HUD de partida, as skills do jogador local ficam no centro inferior, com ícones de categoria e recarga sobre o ícone. O jogador local aparece no topo esquerdo, inclusive como Guest. O tempo de recarga do assist aparece junto do retrato, e as duas cargas compartilhadas entre ataque do assist e Combo Breaker ficam ao lado do retrato. No treino, clique em Treino ou pressione T para abrir e recolher o painel.
+Na HUD de partida, as skills do jogador local ficam no centro inferior, com ícones de categoria e recarga sobre o ícone. O jogador local aparece no topo esquerdo, inclusive como Guest. O progresso de recarga da próxima carga aparece junto do retrato, e as duas cargas compartilhadas entre ataque do assist e Combo Breaker ficam ao lado do retrato. No treino, clique em Treino ou pressione T para abrir e recolher o painel.
 
-No treino, CD Zero inclui o assist e o breaker. O dummy pode pular, tentar parry ou recuar com backdash. A distância escolhida é usada ao resetar as posições. No online, F2 abre o diagnóstico para os dois. O Host pode ativar Modo teste, CD Zero, Storm 100%, Auto-vida ou Resetar luta. O modo teste pausa o cronômetro e o nocaute não dá ponto.
+No Combat Lab local, o estoque de cargas compartilhadas e seu reset ficam em Recursos. CD Zero atua nas habilidades e permanece independente das cargas. O dummy também pode guardar após o primeiro hit, responder ao bloqueio e rolar ao cair. A distância escolhida é usada ao resetar as posições.
+
+No Combat Lab, abra Dados da simulação para acompanhar os contatos ou Volumes de colisão para ligar hitboxes, hurtboxes e varreduras de projétil. Ao focar o painel, os comandos mantidos são liberados. Clique na arena para retomar o teclado.
+
+O painel do Lab está dividido em Dummy, Recursos, Posição, Dados e Visor. Na aba Dados, ative Mostrar dados na tela e selecione os campos que devem aparecer no canto inferior esquerdo. O overlay continua visível com o painel recolhido. A aba Posição também permite começar perto da parede, trocar os lados e configurar P2 no ar ou caído.
+
+No Combat Lab, escolha um Preset e clique em Aplicar para carregar o cenário e resetar a luta. Na aba Posição, Salvar posição e Restaurar repetem as coordenadas e a condição inicial do P2 na sessão atual. A restauração inicializa uma nova tentativa com os recursos configurados.
+
+Na aba **Dados** do Combat Lab, ative **Mostrar histórico de inputs** e escolha **P1** ou **Dummy**. O painel no canto direito mostra os quatro comandos mais recentes. A duração é medida em ticks da simulação e reticências indicam um comando mantido. Com **F2** e **Mostrar rejeitados com debug** ativos, o símbolo **×** marca recusas confirmadas pela simulação, como uma habilidade em recarga. O histórico local é limpo ao reiniciar o treino.
+
+Na aba **Gravações** do treino local, escolha um dos cinco slots e clique em **Gravar** para controlar o dummy com seus comandos. As direções são relativas ao adversário com lock-on ativo. Pressione **F8** para encerrar a gravação ou parar a reprodução. Cada slot aceita até 30 segundos de simulação. **Reproduzir** pode repetir, sortear slots preenchidos, aguardar até 10 segundos e aplicar o reset de treino configurado antes de cada início. Os slots ficam na memória até fechar ou recarregar o jogo.
+
+Em **Dados**, o treino local permite jogar a 100%, 50% ou 25%, pausar e avançar um quadro com **F7** ou **+1 quadro**. Cada avanço consome um quadro de hitstop, quando houver, ou executa um tick de combate a 60 Hz. O painel **F2** mostra frames de estado e medições do último contato.

@@ -37,24 +37,12 @@ const AI_DIFFICULTY_PROFILES: Record<Difficulty, AIDifficultyProfile> = {
     neutralUltimateChance: 0.08,
   },
   normal: {
-    reaction: 0.34,
-    aggression: 0.58,
-    skillGap: 3.8,
-    comboDelay: 0.02,
-    defenseChance: 0.28,
-    confirmChance: 0.32,
-    punishUltimateChance: 0.24,
-    neutralUltimateChance: 0.14,
+    reaction: 0.2, aggression: 0.78, skillGap: 2.6, comboDelay: 0.01, defenseChance: 0.48,
+    confirmChance: 0.5, punishUltimateChance: 0.38, neutralUltimateChance: 0.22,
   },
   hard: {
-    reaction: 0.2,
-    aggression: 0.78,
-    skillGap: 2.6,
-    comboDelay: 0.005,
-    defenseChance: 0.48,
-    confirmChance: 0.5,
-    punishUltimateChance: 0.38,
-    neutralUltimateChance: 0.22,
+    reaction: 0.14, aggression: 0.84, skillGap: 2.2, comboDelay: 0.005, defenseChance: 0.62,
+    confirmChance: 0.62, punishUltimateChance: 0.5, neutralUltimateChance: 0.22,
   },
 };
 
@@ -65,6 +53,7 @@ export class FighterAI {
   private neutralPauseTimer = 0;
   private strafeDir = 1;
   private wantBlockTimer = 0;
+  private breakerConsidered = false;
   private observedGuardTime = 0;
   private grabDecisionCooldown = 0;
   private currentRushRoute: ComboRoute = 'neutral';
@@ -92,7 +81,7 @@ export class FighterAI {
     target: Fighter,
     vfx: VfxManager,
     cb: CombatCallbacks,
-    tower?: { avoidance: THREE.Vector3 | null; tryAcademyAssist?: () => boolean }
+    tower?: { avoidance: THREE.Vector3 | null; tryAcademyAssist?: () => boolean; tryBreaker?: () => boolean }
   ) {
     if (self.hp <= 0 || target.hp <= 0) return;
 
@@ -114,6 +103,15 @@ export class FighterAI {
     const dist = toTarget.length();
     const dir = dist > 0.01 ? toTarget.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
     this.combatState = this.getCombatState(self, target, dist);
+
+    if (self.state !== 'hitstun') this.breakerConsidered = false;
+    if (self.canUseAssistBreaker && !this.breakerConsidered) {
+      const threshold = this.difficulty === 'hard' ? 3 : this.difficulty === 'normal' ? 4 : 5;
+      if (self.hitsTakenInCombo >= threshold) {
+        this.breakerConsidered = true;
+        if (tower?.tryBreaker?.()) return;
+      }
+    }
 
     // Sparking Zero readable pacing per difficulty
     if (self.state === 'hitstun' || self.state === 'knockdown' || self.state === 'getup') {
@@ -172,6 +170,14 @@ export class FighterAI {
       self.attackM1(target, vfx, cb, this.currentRushRoute);
       return;
     }
+    const chase = target.state === 'hitstun' || target.state === 'knockdown';
+    const chaseUseful = target.position.y > 2.2 || dist > self.config.frameData.meleeRange + 0.6;
+    const stormReserve = this.difficulty === 'hard' ? 25 : 45;
+    if (this.difficulty !== 'easy' && self.attackConnected && self.canComboCancel('dash') && chase &&
+      chaseUseful && dist < 13 && target.invulnTimer <= 0 && self.stormGauge >= stormReserve) {
+      self.dash(dir, target, vfx, cb, 0, true, true);
+      return;
+    }
     if (this.updateComboSequence(dt, self, target, vfx, cb, dist, profile)) {
       return;
     }
@@ -200,6 +206,13 @@ export class FighterAI {
     if (this.decisionTimer <= 0) {
       this.decisionTimer = profile.reaction + Math.random() * 0.22;
       if (Math.random() < 0.35) this.strafeDir *= -1;
+      if (target.actionRecovery > 0 && target.invulnTimer <= 0 &&
+        dist <= self.config.frameData.meleeRange && Math.abs(target.position.y - self.position.y) <= 1.6 &&
+        Math.random() < (this.difficulty === 'hard' ? 0.92 : this.difficulty === 'normal' ? 0.72 : 0.28)) {
+        this.currentRushRoute = this.chooseRushRoute(target);
+        self.attackM1(target, vfx, cb, this.currentRushRoute);
+        if (self.state === 'attack') return;
+      }
       if (self.config.grab && this.observedGuardTime >= 0.25 && dist <= self.config.grab.attemptRange &&
         target.onGround && target.invulnTimer <= 0 && this.grabDecisionCooldown <= 0) {
         const attemptChance = this.difficulty === 'hard' ? 0.5 : this.difficulty === 'normal' ? 0.3 : 0.12;
@@ -379,11 +392,6 @@ export class FighterAI {
       return true;
     }
 
-    if (!self.attackConnected) {
-      this.traceDecision('recovery', 'aguardar confirmação', 'hit ainda não confirmado; whiff não continua', self, target, dist);
-      return true;
-    }
-
     if (this.attemptedFollowupStep === self.comboStep) return true;
 
     if (this.pendingFollowupStep !== self.comboStep) {
@@ -393,7 +401,9 @@ export class FighterAI {
     this.followupTimer = Math.max(0, this.followupTimer - dt);
     if (this.followupTimer > 0 || !self.canComboCancel('m1')) return true;
 
-    const targetVulnerable = target.state === 'hitstun' || target.state === 'knockdown';
+    const targetVulnerable = self.attackConnected
+      ? target.state === 'hitstun' || target.state === 'knockdown'
+      : target.actionRecovery > 0 && this.difficulty !== 'easy';
     const inFollowupRange =
       dist <= self.config.frameData.meleeRange + 0.6 &&
       Math.abs(target.position.y - self.position.y) <= 4.5;

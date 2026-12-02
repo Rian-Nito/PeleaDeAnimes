@@ -318,7 +318,6 @@
           </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
           <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
-          <div id="practice-indicator" class="practice-indicator hidden">Modo teste</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
           <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
         </div>
@@ -375,57 +374,158 @@
       <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
       <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
 
-      <section id="combat-debug" class="combat-debug hidden" aria-label="Diagnóstico de combate">
-        <pre id="combat-debug-data"></pre>
-        <div class="debug-controls hidden" id="debug-controls">
-          <button id="debug-practice" type="button" aria-pressed="false">Modo teste online</button>
-          <div class="debug-options hidden" id="debug-options">
-            <button type="button" data-practice="zeroCd" aria-pressed="false">CD Zero</button>
-            <button type="button" data-practice="fullStorm" aria-pressed="false">Storm 100%</button>
-            <button type="button" data-practice="autoHp" aria-pressed="false">Auto-vida</button>
-            <button type="button" id="debug-reset">Resetar luta</button>
-          </div>
-        </div>
+      <section id="combat-debug" class="combat-debug hidden" aria-labelledby="debug-title">
+        <header class="debug-header">
+          <strong id="debug-title">Combat Lab</strong>
+          <button id="debug-close" type="button" aria-label="Fechar menu de treino">Fechar <kbd>F2</kbd></button>
+        </header>
+        <details id="debug-frames" open>
+          <summary>Dados de frames</summary>
+          <pre id="combat-debug-data"></pre>
+        </details>
       </section>
 
       <!-- Training Mode Control Panel (visible only in Training Mode) -->
       <button type="button" id="training-toggle" class="training-toggle hidden" aria-controls="training-panel" aria-expanded="false">Treino <kbd>T</kbd></button>
       <div id="training-panel" class="training-panel hidden">
         <div class="tp-header">
-          <span>MODO TREINO</span>
+          <span>Combat Lab</span>
           <span class="tp-hint">[T] Ocultar</span>
         </div>
+        <div class="lab-scenario">
+          <label class="tp-distance">Preset <select id="lab-preset">
+            <option value="free">Treino livre</option><option value="combo">Combos</option>
+            <option value="defense">Defesa</option><option value="movement">Movimentação</option>
+            <option value="wakeup">Levantada</option><option value="punish">Punição</option>
+            <option value="resources">Economia de Storm</option><option value="assist">Assist e Breaker</option>
+          </select></label>
+          <button type="button" class="tp-btn" id="lab-apply-preset">Aplicar</button>
+        </div>
+        <div class="lab-tabs" role="tablist" aria-label="Combat Lab">
+          <button id="lab-tab-dummy-button" type="button" role="tab" aria-controls="lab-tab-dummy" aria-selected="true" tabindex="0">Dummy</button>
+          <button id="lab-tab-resources-button" type="button" role="tab" aria-controls="lab-tab-resources" aria-selected="false" tabindex="-1">Recursos</button>
+          <button id="lab-tab-positions-button" type="button" role="tab" aria-controls="lab-tab-positions" aria-selected="false" tabindex="-1">Posição</button>
+          <button id="lab-tab-data-button" type="button" role="tab" aria-controls="lab-tab-data" aria-selected="false" tabindex="-1">Dados</button>
+          <button id="lab-tab-recordings-button" type="button" role="tab" aria-controls="lab-tab-recordings" aria-selected="false" tabindex="-1">Gravações</button>
+          <button id="lab-tab-volumes-button" type="button" role="tab" aria-controls="lab-tab-volumes" aria-selected="false" tabindex="-1">Visor</button>
+        </div>
+        <section id="lab-tab-dummy" role="tabpanel" aria-labelledby="lab-tab-dummy-button">
         <div class="tp-section">
           <div class="tp-label">DUMMY (P2)</div>
           <div class="tp-grid">
             <button class="tp-btn active" data-dummy="stand">PARADO</button>
             <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
+            <button class="tp-btn" data-dummy="block_after_hit">GUARDA APÓS HIT</button>
             <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
             <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
             <button class="tp-btn" data-dummy="jump">PULAR</button>
             <button class="tp-btn" data-dummy="parry">PARRY</button>
             <button class="tp-btn" data-dummy="backdash">BACKDASH</button>
           </div>
+          <label class="tp-distance">Após bloquear <select id="lab-block-response">
+            <option value="off">Sem resposta</option><option value="on">Contra-atacar</option>
+          </select></label>
+          <label class="tp-distance">Contra-ataque <select id="lab-response">
+            <option value="m1">M1</option><option value="skill1">Skill 1</option><option value="skill2">Skill 2</option>
+            <option value="skill3">Skill 3</option><option value="skill4">Skill 4</option><option value="grab">Agarrão</option>
+          </select></label>
+          <label class="tp-distance">Ao cair <select id="lab-wakeup">
+            <option value="normal">Levantar</option><option value="left">Rolar à esquerda</option>
+            <option value="right">Rolar à direita</option><option value="back">Rolar para trás</option><option value="random">Rolagem aleatória</option>
+          </select></label>
         </div>
+        </section>
+        <section id="lab-tab-resources" role="tabpanel" aria-labelledby="lab-tab-resources-button" hidden>
         <div class="tp-section">
           <div class="tp-label">RECURSOS</div>
           <div class="tp-toggles">
-            <button class="tp-toggle active" id="tp-inf-storm">STORM 100%</button>
             <button class="tp-toggle" id="tp-zero-cd">CD ZERO</button>
-            <button class="tp-toggle active" id="tp-auto-hp">AUTO-HP</button>
           </div>
+          <label class="tp-distance">Storm P1 <select id="lab-storm">
+            <option value="normal">Normal</option><option value="0">Começa em 0%</option><option value="25">Começa em 25%</option>
+            <option value="50">Começa em 50%</option><option value="75">Começa em 75%</option><option value="100">Começa em 100%</option>
+            <option value="infinite" selected>Infinito</option>
+          </select></label>
+          <label class="tp-distance">Cargas Q por lado <select id="lab-charges">
+            <option value="0">0/2</option><option value="1">1/2</option><option value="2" selected>2/2</option><option value="infinite">Infinitas</option>
+          </select></label>
+          <button id="lab-reset-charges" type="button" class="tp-btn">Resetar cargas Q</button>
+          <label class="tp-distance">Vida do dummy <select id="lab-health">
+            <option value="normal">Normal</option><option value="regen" selected>Regenera</option><option value="infinite">Infinita</option>
+          </select></label>
+          <label class="tp-distance">Vida inicial P2 (%) <input id="lab-initial-health" type="number" min="1" max="100" value="100" /></label>
+          <label class="tp-distance">Guarda inicial P2 (%) <input id="lab-initial-guard" type="number" min="0" max="100" value="100" /></label>
+          <label class="tp-distance">Guarda infinita P2 <input id="lab-infinite-guard" type="checkbox" /></label>
         </div>
-        <div class="tp-telemetry">
-          <div class="tp-stat-row"><span>ÚLTIMO GOLPE</span><strong id="tp-last-hit">—</strong></div>
-          <div class="tp-stat-row"><span>FRAME DATA</span><strong id="tp-frame-data">—</strong></div>
-          <div class="tp-stat-row"><span>COMBO MÁX.</span><strong id="tp-max-combo">0 DMG</strong></div>
-          <div class="tp-stat-row"><span>DUMMY STATE</span><strong id="tp-dummy-state">IDLE</strong></div>
-        </div>
+        </section>
+        <section id="lab-tab-positions" role="tabpanel" aria-labelledby="lab-tab-positions-button" hidden>
+          <label class="tp-distance">Local <select id="lab-position"><option value="center">Centro</option><option value="wall">Parede</option></select></label>
+          <label class="tp-distance">Estado do P2 <select id="lab-position-state"><option value="ground">No chão</option><option value="air">No ar</option><option value="down">Caído</option></select></label>
+          <label class="lab-check"><input id="lab-swap-positions" type="checkbox" /> Trocar lados</label>
         <label class="tp-distance">Distância no reset
           <select id="tp-distance"><option value="4">Perto</option><option value="10">Média</option><option value="22.627" selected>Longe</option></select>
         </label>
-        <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
+          <div class="tp-grid">
+            <button type="button" class="tp-btn" id="lab-save-position">Salvar posição</button>
+            <button type="button" class="tp-btn" id="lab-restore-position" disabled>Restaurar</button>
+          </div>
+          <button class="tp-reset-btn" id="tp-reset-btn">RESETAR POSIÇÕES [BACKSPACE]</button>
+        </section>
+        <section id="lab-tab-data" role="tabpanel" aria-labelledby="lab-tab-data-button" hidden>
+          <div class="lab-scenario lab-record-actions">
+            <label class="tp-label" for="lab-speed">Velocidade</label>
+            <select id="lab-speed"><option value="1">100%</option><option value="0.5">50%</option><option value="0.25">25%</option></select>
+            <button type="button" id="lab-pause" class="tp-btn" aria-pressed="false">Pausar</button>
+            <button type="button" id="lab-step" class="tp-btn" disabled>+1 quadro (F7)</button>
+          </div>
+          <div class="lab-input-options">
+            <label class="lab-check"><input type="checkbox" id="lab-show-inputs" /> Mostrar histórico de inputs</label>
+            <label class="tp-label" for="lab-input-side">Origem</label>
+            <select id="lab-input-side"><option value="player">P1</option><option value="dummy">Dummy</option></select>
+            <label class="lab-check"><input type="checkbox" id="lab-rejected-inputs" /> Mostrar rejeitados com debug (F2)</label>
+          </div>
+          <label class="lab-check"><input type="checkbox" id="lab-show-data" /> Mostrar dados na tela</label>
+          <div class="lab-metrics">
+            <label class="lab-check"><input type="checkbox" data-lab-metric="contact" checked /> Último contato</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="combo" checked /> Dano e impactos</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="gap" /> Duração e gap</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="timing" /> Startup e ativo</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="recovery" /> Recuperação e stun</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="advantage" /> Vantagem e guarda</label>
+            <label class="lab-check"><input type="checkbox" data-lab-metric="resources" /> Storm e cargas</label>
+          </div>
+        </section>
+        <section id="lab-tab-recordings" role="tabpanel" aria-labelledby="lab-tab-recordings-button" hidden>
+          <div class="lab-scenario">
+            <label class="tp-label" for="lab-record-slot">Slot</label>
+            <select id="lab-record-slot"><option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option><option value="3">Slot 4</option><option value="4">Slot 5</option></select>
+          </div>
+          <div class="lab-scenario lab-record-actions">
+            <button type="button" class="tp-btn" id="lab-record-start">Gravar</button>
+            <button type="button" class="tp-btn" id="lab-record-play">Reproduzir</button>
+            <button type="button" class="tp-btn" id="lab-record-stop">Parar</button>
+            <button type="button" class="tp-btn" id="lab-record-clear">Limpar</button>
+          </div>
+          <label class="lab-check"><input type="checkbox" id="lab-record-loop" /> Repetir</label>
+          <label class="lab-check"><input type="checkbox" id="lab-record-random" /> Sortear entre slots preenchidos</label>
+          <label class="lab-check"><input type="checkbox" id="lab-record-reset" /> Reset antes de cada execução</label>
+          <div class="lab-scenario">
+            <label class="tp-label" for="lab-record-delay">Atraso (s)</label>
+            <input type="number" id="lab-record-delay" min="0" max="10" step="0.1" value="0" />
+          </div>
+          <small id="lab-record-status" role="status">Ao gravar, seus comandos controlam o dummy.</small>
+        </section>
+        <section id="lab-tab-volumes" role="tabpanel" aria-labelledby="lab-tab-volumes-button" hidden>
+          <label class="lab-check"><input type="checkbox" id="lab-view-hitboxes" /> Hitboxes</label>
+          <label class="lab-check"><input type="checkbox" id="lab-view-hurtboxes" /> Hurtboxes</label>
+          <label class="lab-check"><input type="checkbox" id="lab-view-sweeps" /> Varreduras de projéteis</label>
+        </section>
+
       </div>
+
+      <pre id="lab-input-history" class="lab-overlay hidden" aria-label="Histórico de inputs"></pre>
+      <div id="lab-record-indicator" class="lab-overlay hidden"></div>
+      <pre id="lab-combat-data" class="lab-overlay hidden" aria-label="Dados do Combat Lab"></pre>
 
       <!-- Local skill dock -->
       <div class="hotbar-container combat-skills" aria-label="Habilidades do jogador local">

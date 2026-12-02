@@ -85,17 +85,12 @@ export interface StateSyncPayload {
   p2Assist?: FighterSnapshot;
   p1AssistActive?: boolean;
   p2AssistActive?: boolean;
-  p1AssistCooldown?: number;
-  p2AssistCooldown?: number;
   assistCharges?: [number, number];
-  practiceOptions?: { zeroCd: boolean; fullStorm: boolean; autoHp: boolean };
-  p1AssistCooldownDuration?: number;
-  p2AssistCooldownDuration?: number;
+  assistRecharge?: [number, number];
   p2ComboCount?: number;
   p2ComboDamage?: number;
   projectiles?: ProjectileSnapshot[];
   towerOrbs?: VoidOrbSnapshot[];
-  lastContact?: string;
 }
 
 export type FxEventPayload = {

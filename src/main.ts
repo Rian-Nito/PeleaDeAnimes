@@ -72,7 +72,8 @@ function initFullGame() {
   let selectedP2Skin: FighterSkin = 'default';
   let selectedP1Assist: FighterId | null = null;
   let selectedP2Assist: FighterId | null = null;
-  let inspectedFighter: FighterId = 'gojo';
+  let inspectedSide: 'p1' | 'p2' = 'p1';
+  const inspectedFighter = () => inspectedSide === 'p1' ? selectedP1 : selectedP2;
   let awakenPreview = false;
   let selectedDiff: Difficulty = 'normal';
   let uiMode: 'ai' | 'training' | 'online' = 'ai';
@@ -207,12 +208,12 @@ function initFullGame() {
     }
   }
 
-  bindMoveGuide(() => inspectedFighter, () => keybinds);
+  bindMoveGuide(inspectedFighter, () => keybinds);
 
   function renderKitInspector() {
     const box = document.getElementById('kit-inspector');
     if (!box) return;
-    const f = FIGHTER_CONFIGS[inspectedFighter];
+    const f = FIGHTER_CONFIGS[inspectedFighter()];
     const skills = awakenPreview && f.awakenedSkills ? f.awakenedSkills : f.skills;
     const modeTag = awakenPreview ? 'KIT AWAKENING' : 'KIT BASE';
     box.innerHTML = `
@@ -237,10 +238,9 @@ function initFullGame() {
     `;
   }
 
-  function inspectFighter(fighterId: FighterId) {
-    inspectedFighter = fighterId;
+  function inspectFighter(side: 'p1' | 'p2') {
+    inspectedSide = side;
     document.getElementById('kit-inspector')?.classList.remove('hidden');
-    renderKitInspector();
   }
 
   function showMenu() {
@@ -666,7 +666,7 @@ function initFullGame() {
     if (open) {
       const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
       armoryFighter = currentSelected;
-      inspectedFighter = currentSelected;
+      inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
       game.setArmoryFocus(armoryFighter);
       syncShowcase();
       renderKitInspector();
@@ -703,7 +703,7 @@ function initFullGame() {
         btn.addEventListener('click', () => {
           sound.select();
           armoryFighter = f.id;
-          inspectedFighter = f.id;
+          inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
           previewOverrideLoadout = null;
           if (!(uiMode === 'online' && net.role === 'guest')) {
             selectedP1 = f.id;
@@ -1111,8 +1111,8 @@ function initFullGame() {
         if (locked) return;
         const options = FIGHTER_LIST.filter((fighter) => fighter.id !== currentId);
         const chosen = options[Math.floor(Math.random() * options.length)] ?? FIGHTER_LIST[0];
-        inspectedFighter = chosen.id;
         onPickFighter(chosen.id, 'default');
+        inspectFighter(side);
         syncShowcase();
         renderAllCards();
       });
@@ -1158,16 +1158,11 @@ function initFullGame() {
           });
         }
 
-        tile.addEventListener('mouseenter', () => {
-          inspectFighter(f.id);
-        });
-
         tile.addEventListener('click', () => {
-          inspectFighter(f.id);
           if (locked) return;
-
           sound.select();
           onPickFighter(f.id, 'default');
+          inspectFighter(side);
           syncShowcase();
           renderAllCards();
         });
@@ -1221,6 +1216,7 @@ function initFullGame() {
   function renderAllCards() {
     renderDualPortraitGrids();
     updateAssistSelectors();
+    renderKitInspector();
     renderStageStatus();
   }
 
@@ -1580,8 +1576,9 @@ function initFullGame() {
   });
 
   document.getElementById('btn-towers-close')?.addEventListener('click', () => {
-    sound.select();
     setFocusPanel(null);
+    document.getElementById('btn-towers-toggle')?.focus({ preventScroll: true });
+    sound.select();
   });
 
   fightBtn.addEventListener('click', () => {

@@ -17,9 +17,13 @@ after(() => vite.close());
 const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { FighterAI } = await vite.ssrLoadModule('/src/ai.ts');
+const { CombatLab } = await vite.ssrLoadModule('/src/combatLab.ts');
+const { LabInputHistory } = await vite.ssrLoadModule('/src/labInputHistory.ts');
+const { LabRecording } = await vite.ssrLoadModule('/src/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
+const { TIME_TOWERS } = await vite.ssrLoadModule('/src/towers/catalog.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/vfxShaders.ts');
 const { SKILL_SLOT_CATEGORY } = await vite.ssrLoadModule('/src/types.ts');
 
@@ -29,6 +33,144 @@ const strikes = [
   { id: 'kick', at: 0.6, weight: 1 },
 ];
 const noOp = () => {};
+
+test('protection from knockdown ends when control returns across the roster', () => {
+  for (const fighterId of Object.keys(FIGHTER_CONFIGS)) for (const hits of [0, 6]) {
+    const { attacker: defender, target: source, vfx, cb } = makeMatch(undefined, 'neutral', true, fighterId);
+    defender.hitsTakenInCombo = hits;
+    defender.receiveHit(source, 30, new Vector3(), true, vfx, cb);
+    assert.equal(defender.state, 'knockdown');
+    if (hits === 6) {
+      assert.equal(defender.receiveHit(source, 30, new Vector3(), false, vfx, cb), 'ignored');
+    }
+    for (let i = 0; i < 120 && defender.state === 'knockdown'; i++) defender.update(tick, vfx, cb, source);
+    assert.ok(defender.canAct());
+    assert.equal(defender.invulnTimer, 0);
+    assert.equal(defender.receiveHit(source, 30, new Vector3(), false, vfx, cb), 'hit');
+  }
+});
+
+test('AI spends the same breaker input at difficulty-specific combo thresholds', () => {
+  for (const [level, threshold] of [['easy', 5], ['normal', 4], ['hard', 3]]) {
+    const { attacker: source, target: defender, vfx, cb } = makeMatch();
+    const ai = new FighterAI(level);
+    defender.state = 'hitstun';
+    let requests = 0;
+    const context = { avoidance: null, tryBreaker: () => { requests++; return false; } };
+    for (let hits = 2; hits <= 6; hits++) {
+      defender.hitsTakenInCombo = hits;
+      ai.update(tick, defender, source, vfx, cb, context);
+      assert.equal(requests, Number(hits >= threshold));
+    }
+  }
+});
+
+test('tower difficulty is progressive and bosses use the highest AI profile', () => {
+  const ranks = { easy: 0, normal: 1, hard: 2 };
+  for (const tower of TIME_TOWERS) {
+    const stages = tower.stages.map(stage => ranks[stage.difficulty]);
+    assert.equal(stages.at(-1), ranks.hard);
+    assert.deepEqual(stages, [...stages].sort());
+  }
+});
+
+test('four M1 inputs may whiff, but special cancels, guard and free recovery skips stay unavailable', () => {
+  const { attacker, target, vfx, cb, contacts } = makeMatch(undefined, 'neutral', true);
+  target.position.z = 20;
+  attacker.stormGauge = 100;
+  attacker.attackM1(target, vfx, cb);
+  for (let step = 1; step <= 4; step++) {
+    assert.equal(attacker.comboStep, step);
+    assert.equal(attacker.attackConnected, false);
+    attacker.setBlocking(true);
+    assert.equal(attacker.isBlocking, false);
+    assert.equal(attacker.canComboCancel('dash'), false);
+    assert.equal(attacker.canComboCancel('skill'), false);
+    if (step === 4) break;
+    for (let i = 0; i < 60 && !attacker.canComboCancel('m1'); i++) attacker.update(tick, vfx, cb, target);
+    assert.ok(attacker.canComboCancel('m1'));
+    attacker.attackM1(target, vfx, cb);
+  }
+  assert.equal(attacker.canAct(), false);
+  assert.deepEqual(contacts, []);
+  assert.equal(attacker.receiveHit(target, 30, new Vector3(), false, vfx, cb), 'hit');
+  assert.equal(attacker.state, 'hitstun');
+});
+
+test('dummy recording keeps direction and command ordering and replays after a tick delay', () => {
+  const recording = new LabRecording();
+  const observed = [];
+  const apply = input => observed.push([input.action, input.down, recording.held.has('moveUp')]);
+  const advance = () => recording.tick(apply, reset => observed.push(['begin', reset]));
+  recording.record(2);
+  recording.queue('moveUp', true);
+  recording.queue('attack', true);
+  recording.queue('attack', true);
+  advance();
+  recording.releaseInputs();
+  advance();
+  recording.stop();
+  const live = observed.splice(0);
+  assert.deepEqual(live, [
+    ['moveUp', true, true], ['attack', true, true], ['moveUp', false, false], ['attack', false, false],
+  ]);
+  recording.play(2, false, false, 2, true);
+  advance();
+  advance();
+  assert.deepEqual(observed, []);
+  advance();
+  advance();
+  advance();
+  assert.equal(recording.isPlaying, false);
+  assert.deepEqual(observed, [['begin', true], ...live]);
+});
+
+test('dummy playback loops a populated random slot and releases held inputs between runs', () => {
+  const recording = new LabRecording();
+  const events = [];
+  const advance = () => recording.tick(input => events.push(input.action), () => events.push('begin'));
+  recording.record(4);
+  recording.queue('block', true);
+  advance();
+  recording.stop();
+  events.length = 0;
+  recording.play(0, true, true, 0, false);
+  advance();
+  assert.equal(recording.held.has('block'), true);
+  advance();
+  assert.equal(recording.held.has('block'), false);
+  advance();
+  assert.deepEqual(events, ['begin', 'block', 'begin', 'block']);
+  recording.clear(4);
+  recording.play(4, true, true, 0, false);
+  assert.equal(recording.isPlaying, false);
+  assert.equal(recording.held.size, 0);
+});
+
+test('Lab input history measures holds in simulation ticks and releases on focus loss', () => {
+  const history = new LabInputHistory();
+  history.press(0, 'KeyD', 'Right');
+  history.advance();
+  history.press(0, 'KeyD', 'Right');
+  history.advance();
+  assert.deepEqual(history.format(0, false), ['Right · 2t …']);
+  history.releaseAll(0);
+  history.advance();
+  assert.deepEqual(history.format(0, false), ['Right · 2t']);
+  assert.deepEqual(history.format(1, false), []);
+});
+
+test('Lab input history keeps recent commands per side and filters confirmed rejects', () => {
+  const history = new LabInputHistory();
+  for (let i = 0; i < 40; i++) history.pulse(0, 'M1 ' + i);
+  history.pulse(1, 'Skill 1', false);
+  assert.deepEqual(history.format(0, false), ['M1 39 · 1t', 'M1 38 · 1t', 'M1 37 · 1t', 'M1 36 · 1t']);
+  assert.deepEqual(history.format(1, false), []);
+  assert.deepEqual(history.format(1, true), ['× Skill 1 · 1t']);
+  history.clear();
+  assert.deepEqual(history.format(0, true), []);
+  assert.deepEqual(history.format(1, true), []);
+});
 
 function makeMatch(stepOverride, route = 'neutral', pilot = false, fighterId = 'itadori') {
   const scene = new Scene();
@@ -559,7 +701,7 @@ test('summoned support performs its signature move in a regular match and in the
     const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
     const game = Object.assign(Object.create(BattleGame.prototype), {
       p1: attacker, p2: target, vfx, combatCallbacks: cb, showToast: noOp,
-      assistFighters: [assist, null], assistCooldowns: [0, 0], assistCooldownDurations: [0, 0],
+      assistFighters: [assist, null], assistRecharge: [0, 0],
       assistActiveTimers: [0, 0], assistCharges: [2, 2], roundTransitionTimer: 0, academyDumbbells: [null, null],
       activeTowerRules: academy ? { towerId: ACADEMY_TOWER_ID } : undefined,
     });
@@ -1361,7 +1503,7 @@ test('assist breaker spends exactly two match charges and stops a combo with no 
   const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
   const game = Object.assign(Object.create(BattleGame.prototype), {
     p1: owner, p2: aggressor, vfx, combatCallbacks: cb, showToast: noOp,
-    assistFighters: [assist, null], assistCooldowns: [8, 0], assistCooldownDurations: [14, 14],
+    assistFighters: [assist, null], assistRecharge: [0, 0],
     assistCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0,
   });
   aggressor.state = 'attack';
@@ -1369,19 +1511,19 @@ test('assist breaker spends exactly two match charges and stops a combo with no 
   owner.hitsTakenInCombo = 1;
   assert.equal(game.summonAssist(0), false);
   assert.deepEqual(game.assistCharges, [2, 2]);
-  for (const remaining of [1, 0]) {
+  game.assistActiveTimers[0] = 1;
+  {
     owner.state = 'hitstun';
     owner.hitsTakenInCombo = 3;
     owner.invulnTimer = 0;
     aggressor.state = 'attack';
     aggressor.attackConnected = true;
     assert.equal(game.summonAssist(0), true);
-    assert.equal(game.assistCharges[0], remaining);
+    assert.equal(game.assistCharges[0], 0);
     assert.equal(owner.canAct(), true);
     assert.equal(aggressor.state, 'hitstun');
     assert.ok(aggressor.velocity.z > 0);
     assert.ok(owner.invulnTimer > 0);
-    assert.ok(game.assistCooldowns[0] >= 14);
     for (let i = 0; i < 35; i++) game.updateAssists(tick);
   }
   owner.state = 'hitstun';
@@ -1396,7 +1538,7 @@ test('assist breaker refuses an active ultimate and preserves the charge', () =>
   const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
   const game = Object.assign(Object.create(BattleGame.prototype), {
     p1: owner, p2: aggressor, vfx, combatCallbacks: cb,
-    assistFighters: [assist, null], assistCooldowns: [0, 0], assistCharges: [2, 2],
+    assistFighters: [assist, null], assistRecharge: [0, 0], assistCharges: [2, 2],
     assistActiveTimers: [0, 0], roundTransitionTimer: 0,
   });
   owner.state = 'hitstun';
@@ -1407,29 +1549,57 @@ test('assist breaker refuses an active ultimate and preserves the charge', () =>
   assert.equal(owner.state, 'hitstun');
 });
 
-test('assist attack and breaker spend the same charges and CD Zero bypasses both limits', () => {
+test('assist charge progress pauses between rounds and is included in the Host snapshot', () => {
+  const { attacker, target, vfx } = makeMatch();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, matchMode: 'online_host', netSeq: 0,
+    assistFighters: [null, null], assistActiveTimers: [0, 0], assistCharges: [0, 2],
+    assistRecharge: [5, 0], roundTransitionTimer: 1, towerHazards: { snapshots: () => [] },
+  });
+  game.rechargeAssists(tick);
+  game.roundTransitionTimer = 0;
+  game.cinematicTimer = 1;
+  game.rechargeAssists(tick);
+  assert.deepEqual(game.assistRecharge, [5, 0]);
+  game.cinematicTimer = 0;
+  game.rechargeAssists(tick);
+  const snapshot = game.createStateSyncPayload();
+  assert.deepEqual(snapshot.assistCharges, [0, 2]);
+  assert.deepEqual(snapshot.assistRecharge, [5 + tick, 0]);
+  assert.notEqual(snapshot.assistRecharge, game.assistRecharge);
+});
+
+test('assist attack and breaker share charges independently of CD Zero in the Lab', () => {
   const { attacker: owner, target, vfx, cb } = makeMatch();
   const assist = new Fighter(0, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
   const game = Object.assign(Object.create(BattleGame.prototype), {
     p1: owner, p2: target, vfx, combatCallbacks: cb, showToast: noOp,
-    assistFighters: [assist, null], assistCooldowns: [0, 0], assistCooldownDurations: [14, 14],
+    assistFighters: [assist, null], assistRecharge: [0, 0],
     assistCharges: [2, 2], assistActiveTimers: [0, 0], roundTransitionTimer: 0, matchMode: 'training',
   });
   assert.equal(game.summonAssist(0), true);
   assert.deepEqual(game.assistCharges, [1, 2]);
+  assert.equal(game.summonAssist(0), false);
   game.dismissAssists();
   owner.state = 'hitstun';
   owner.hitsTakenInCombo = 2;
+  assert.equal(game.summonAssist(0), false);
+  owner.state = 'idle';
   assert.equal(game.summonAssist(0), true);
   assert.deepEqual(game.assistCharges, [0, 2]);
   game.dismissAssists();
-  game.assistCooldowns[0] = 0;
-  assert.equal(game.summonAssist(0), false);
   game.trainingZeroCd = true;
-  owner.invulnTimer = 0;
+  assert.equal(game.summonAssist(0), false);
+  for (let i = 0; i < 1199; i++) game.rechargeAssists(tick);
+  assert.equal(game.assistCharges[0], 0);
+  game.rechargeAssists(tick);
+  assert.equal(game.assistCharges[0], 1);
+  assert.equal(game.summonAssist(0), true);
+  game.dismissAssists();
+  game.combatLab = new CombatLab();
+  game.combatLab.charges = 'infinite';
   assert.equal(game.summonAssist(0), true);
   assert.deepEqual(game.assistCharges, [0, 2]);
-  assert.equal(game.assistCooldowns[0], 0);
   game.dismissAssists();
   owner.state = 'hitstun';
   owner.hitsTakenInCombo = 2;
@@ -1437,23 +1607,114 @@ test('assist attack and breaker spend the same charges and CD Zero bypasses both
   assert.deepEqual(game.assistCharges, [0, 2]);
 });
 
-test('online practice options apply cooldown, health and Storm to both sides', () => {
+test('F2 and CD Zero are restricted to local training', () => {
   const { attacker, target } = makeMatch();
   const game = Object.assign(Object.create(BattleGame.prototype), {
-    p1: attacker, p2: target, matchMode: 'online_host',
-    practiceOptions: { zeroCd: true, fullStorm: true, autoHp: true },
+    trainingZeroCd: true, running: true, p1: attacker, p2: target, keybinds: {},
+    setCombatDebugVisible(visible) { this.debugVisible = visible; },
   });
-  for (const fighter of [attacker, target]) {
-    fighter.hp -= 100;
-    fighter.stormGauge = 12;
-    fighter.skillCooldowns.fill(8);
-    fighter.dashCooldown = 4;
+  for (const mode of ['online_host', 'online_guest', 'ai', 'training']) {
+    game.matchMode = mode;
+    game.debugVisible = false;
+    game.dispatchActionDown('F2');
+    assert.equal(game.debugVisible, mode === 'training');
+    assert.equal(game.zeroCooldowns, mode === 'training');
   }
-  game.applyPracticeOptions(0.1);
-  for (const fighter of [attacker, target]) {
-    assert.equal(fighter.hp, fighter.maxHp);
-    assert.equal(fighter.stormGauge, 100);
-    assert.deepEqual(fighter.skillCooldowns, [0, 0, 0, 0]);
-    assert.equal(fighter.dashCooldown, 0);
-  }
+});
+
+test('Combat Lab guard waits for a real gap and uses ordinary guard instead of parry', () => {
+  const { attacker, target: dummy, vfx, cb } = makeMatch();
+  const lab = new CombatLab();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: dummy, vfx, combatLab: lab, dummyMode: 'block_after_hit',
+  });
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.isBlocking, false);
+  dummy.state = 'hitstun';
+  lab.observeContact(false);
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.isBlocking, false);
+  dummy.state = 'idle';
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.isBlocking, true);
+  assert.equal(dummy.isParryWindowActive(), false);
+});
+
+test('Combat Lab counter waits out blockstun and wake-up uses real roll', () => {
+  const { attacker, target: dummy, vfx, cb } = makeMatch();
+  const lab = new CombatLab();
+  lab.counterAfterBlock = true;
+  const labInputs = new LabInputHistory();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: dummy, vfx, combatLab: lab, dummyMode: 'block', _v1: new Vector3(),
+    labInputs, labInputOptions: { enabled: true, side: 1, rejected: false },
+  });
+  dummy.setBlocking(true, false);
+  assert.equal(dummy.receiveHit(attacker, 30, new Vector3(), false, vfx, cb), 'blocked');
+  lab.observeContact(true);
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.state, 'block');
+  assert.equal(lab.pendingBlockResponse, true);
+  for (let i = 0; i < 11; i++) dummy.update(tick, vfx, cb, attacker);
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.state, 'attack');
+  lab.wakeup = 'back';
+  dummy.state = 'knockdown';
+  dummy.onGround = true;
+  game.updateTrainingMode(tick, cb);
+  assert.equal(dummy.state, 'roll');
+  assert.deepEqual(labInputs.format(1, false), ['Rolagem back · 1t', 'M1 · 1t']);
+  assert.ok(dummy.velocity.z > 0);
+});
+
+test('Lab observes the first available defensive tick as a one-frame gap', async () => {
+  const { LabAnalysis } = await vite.ssrLoadModule('/src/labAnalysis.ts');
+  const { attacker, target } = makeMatch();
+  const analysis = new LabAnalysis();
+  attacker.state = 'attack';
+  attacker.comboStep = 1;
+  attacker.attackElapsed = 10 * tick;
+  target.state = 'hitstun';
+  analysis.beginTick(25, 2);
+  analysis.record(attacker, target, { result: 'hit', damage: 30, scaling: 0.9, step: 1,
+    startup: 10, active: 1, actionElapsed: attacker.attackElapsed });
+  analysis.finishTick(27, 2);
+  analysis.beginTick(27, 2);
+  target.state = 'idle';
+  analysis.finishTick(27, 2);
+  analysis.beginTick(27, 2);
+  analysis.record(attacker, target, { result: 'block', damage: 3, guardDamage: 10 });
+  assert.match(analysis.summary, /gap observado 1f/);
+  assert.match(analysis.summary, /guarda 10/);
+});
+
+test('Lab collision observer receives the actual lateral tolerance and projectile sweep', async () => {
+  const { observeCollisionTests, hitboxIntersectsFighter, sweptHitboxIntersectsFighter } =
+    await vite.ssrLoadModule('/src/hitboxes.ts');
+  const volumes = [];
+  observeCollisionTests((volume) => volumes.push(volume), () => {
+    assert.equal(hitboxIntersectsFighter({ shape: 'capsule', radius: 0.75, range: 3, lateralScale: 1.42 },
+      new Vector3(), 0, 1, new Vector3(1.6, 0, 2), 1), true);
+    sweptHitboxIntersectsFighter(new Vector3(0, 1, 0), new Vector3(0, 1, 6), 0.5, new Vector3(0, 0, 4), 1);
+  });
+  assert.equal(volumes[0].radius, 0.75 + 0.58);
+  assert.equal(volumes[0].lateralScale, 1.42);
+  assert.equal(volumes[1].swept, true);
+  assert.equal(volumes[1].end.z, 6);
+});
+
+test('Combat Lab presets use finite resources and restore an airborne saved setup', async () => {
+  const { LAB_SCENARIOS } = await vite.ssrLoadModule('/src/combatLab.ts');
+  assert.equal(LAB_SCENARIOS.resources.storm, 25);
+  assert.equal(LAB_SCENARIOS.resources.charges, 1);
+  assert.equal(LAB_SCENARIOS.resources.zeroCd, false);
+  assert.equal(LAB_SCENARIOS.combo.dummy, 'block_after_hit');
+  assert.equal(LAB_SCENARIOS.wakeup.location, 'wall');
+  const { attacker: p1, target: p2 } = makeMatch();
+  const game = Object.assign(Object.create(BattleGame.prototype), { p1, p2, labSwapPositions: true });
+  game.applyLabPositions({ p1: new Vector3(2, 0, 2), p2: new Vector3(2, 2.6, 6), p2State: 'air' });
+  assert.deepEqual(p1.position.toArray(), [2, 0, 2]);
+  assert.deepEqual(p2.position.toArray(), [2, 2.6, 6]);
+  assert.equal(p2.onGround, false);
+  assert.equal(p2.state, 'jump');
 });

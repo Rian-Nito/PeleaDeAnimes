@@ -323,4 +323,4 @@ export type ActionState =
 
 export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
 
-export type TrainingDummyMode = 'stand' | 'block' | 'counter' | 'attack' | 'jump' | 'parry' | 'backdash';
+export type TrainingDummyMode = 'stand' | 'block' | 'block_after_hit' | 'counter' | 'attack' | 'jump' | 'parry' | 'backdash';

@@ -6,7 +6,7 @@ import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
 import { easeInOutCubic, easeOutBack } from './techArt';
-import { hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
+import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
 import { limitBodyApproach, targetHeading } from './combatMovement';
 import { AttackTimeline, impactPortion, sampleAttackMotion, type ScheduledHit } from './attackTimeline';
@@ -15,6 +15,7 @@ import { itadoriSkillChoreography, SKILL_BEATS, skillPoseTime } from './fighters
 import { createSimonDrillSpiral } from './fighters/simonDrillSpiral';
 import { executeReworkedSkill, reworkedPose } from './fighters/reworkedSkills';
 import { executeItadoriSkill } from './fighters/itadori/skills';
+import type { LabContact } from './labAnalysis';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
@@ -29,6 +30,7 @@ export interface CombatCallbacks {
     environmental?: boolean,
     throwRelease?: boolean
   ) => void;
+  onLabContact?: (attacker: Fighter, defender: Fighter, contact: LabContact) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate', duration?: number) => void;
   onMeleeFinisher: (attacker: Fighter) => void;
   onImpactFrame: (duration?: number) => void;
@@ -679,11 +681,21 @@ export class Fighter {
       !!targetAllowed &&
       elapsedAfterStartup >= window.afterStartup &&
       elapsedAfterStartup <= window.afterStartup + window.duration &&
-      (!window.requiresHit || this.attackConnected)
+      (target === 'm1'
+        ? this.attackConnected || this.attackTimeline?.finished === true
+        : this.attackConnected)
     );
   }
 
-  public setBlocking(active: boolean) {
+  public get blockstunRemaining(): number {
+    return this.blockstunTimer;
+  }
+
+  public get inBlockstun(): boolean {
+    return this.blockstunTimer > 0;
+  }
+
+  public setBlocking(active: boolean, allowParry = true) {
     if (!active) {
       this.wantBlock = false;
       if (this.isBlocking) {
@@ -700,7 +712,7 @@ export class Fighter {
 
     this.wantBlock = true;
     if (!this.isBlocking) {
-      if (this.parryCooldown <= 0) {
+      if (allowParry && this.parryCooldown <= 0) {
         this.blockStartTime = this.elapsed;
         this.parryCooldown = 0.65;
         this.guard = Math.max(0, this.guard - 8);
@@ -862,7 +874,7 @@ export class Fighter {
     this.rollElapsed = 0;
     this.state = 'roll';
     this.stateTimer = ROLL_DURATION;
-    this.invulnTimer = Math.max(this.invulnTimer, 0.1);
+    this.invulnTimer = 0.1;
     this.velocity.set(direction.x / length * ROLL_SPEED, 0, direction.z / length * ROLL_SPEED);
     this.yaw = Math.atan2(direction.x, direction.z);
     this.hitsTakenInCombo = 0;
@@ -902,7 +914,12 @@ export class Fighter {
     if (!this.canAct() && !isM1Cancel && !canExtendFromSkill && !canExtendFromDash) return;
     if (!isM1Cancel && !canExtendFromSkill && !canExtendFromDash && this.m1ChainTarget === opponent && !opponent.canAct()) return;
 
-    this.faceTarget(opponent);
+    if (isM1Cancel && !this.attackConnected) {
+      const turn = targetHeading(this.position, opponent.position, this.yaw) - this.yaw;
+      this.yaw += THREE.MathUtils.clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -0.28, 0.28);
+    } else {
+      this.faceTarget(opponent);
+    }
     this.wantBlock = false;
     const isGuardCounter = this.counterWindowTimer > 0;
     this.counterWindowTimer = 0;
@@ -961,7 +978,6 @@ export class Fighter {
     const fd = this.config.frameData;
     const finisherStep = this.comboStep === this.comboLength;
     const isFinisher = finisherStep && event.dominant;
-    if (!timeline.authored) this.faceTarget(opponent);
     const toOpp = opponent.position.clone().sub(this.position);
     const flatDist = Math.hypot(toOpp.x, toOpp.z);
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -1063,6 +1079,12 @@ export class Fighter {
             damage: damageBudget, share: event.share, heavy: finisherStep,
             chip: impactPortion(Math.round(damageBudget * 0.12), event),
             armor: impactPortion(Math.round(damageBudget * 0.65), event),
+          } : undefined,
+          labTiming: cb.onLabContact ? {
+            startup: Math.ceil(event.start * 60 - 1e-8),
+            active: Math.ceil(event.end * 60 - 1e-8) - Math.ceil(event.start * 60 - 1e-8) + 1,
+            step: this.comboStep,
+            actionElapsed: this.attackElapsed,
           } : undefined,
           feelScale: event.dominant ? 1 : 0.35,
           impactSparks: event.definition.impactSparks,
@@ -1969,10 +1991,20 @@ export class Fighter {
       impactSparks?: number;
       groundEnder?: boolean;
       throwRelease?: boolean;
+      labTiming?: Pick<LabContact, 'startup' | 'active' | 'step' | 'actionElapsed'>;
       ultimateHit?: boolean;
     }
   ): 'hit' | 'blocked' | 'parried' | 'ignored' {
-    if (this.invulnTimer > 0 && !unblockable) return 'ignored';
+    if (this.invulnTimer > 0 && !unblockable) {
+      if (cb.onLabContact && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('hitDebug')) {
+        console.debug('[Combat Lab] impacto rejeitado: invulnerabilidade', {
+          attacker: attacker.state, defender: this.state, attack: attacker.activeSkillId || 'M1-' + attacker.comboStep,
+          contact: 'geometria resolvida pelo chamador', hurtbox: createHurtbox(this.position, this.combatScale),
+          invulnerability: this.invulnTimer, recovery: this.stateTimer, blockstun: this.blockstunTimer,
+        });
+      }
+      return 'ignored';
+    }
     if (this.hp <= 0) return 'ignored';
     this.releaseGrabPair();
     this.cancelAcademyWeightLift();
@@ -2013,6 +2045,7 @@ export class Fighter {
       const guardDamage =
         hitProperties?.guardDamage ??
         (rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight);
+      const guardBefore = this.guard;
       this.guard -= guardDamage;
       const chip = budget?.chip ?? Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
@@ -2050,6 +2083,9 @@ export class Fighter {
         }
       }
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x38bdf8, 8);
+      if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
+        result: 'block', damage: chip, guardDamage: guardBefore - Math.max(0, this.guard), ...hitProperties?.labTiming,
+      });
       cb.onHit(attacker, this, chip, false, true, false, !!hitProperties?.environmental);
       return 'blocked';
     }
@@ -2184,6 +2220,9 @@ export class Fighter {
       cb.onHitstop(0.025 * (hitProperties?.feelScale ?? 1));
     }
     sound.punch(isHeavy || isHeavyBrawlerHit);
+    if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
+      result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
+    });
     cb.onHit(attacker, this, finalDamage, isHeavy, false, false, !!hitProperties?.environmental, hitProperties?.throwRelease);
     return 'hit';
   }
@@ -2747,9 +2786,7 @@ export class Fighter {
           this.activeSkillId = '';
           this.academyLiftCompleted = true;
         }
-        // Wakeup invulnerability after knockdown so you cannot be infinitely OTG-trapped!
         if (this.state === 'knockdown') {
-          this.invulnTimer = Math.max(this.invulnTimer, 0.65);
           this.hitsTakenInCombo = 0;
           if (this.pendingGetupAfterKnockdown) {
             this.pendingGetupAfterKnockdown = false;
@@ -2758,9 +2795,11 @@ export class Fighter {
             this.getupElapsed = 0;
             this.velocity.set(0, 0, 0);
           } else {
+            this.invulnTimer = 0;
             this.state = this.onGround ? 'idle' : 'jump';
           }
         } else if (this.state !== 'block') {
+          if (this.state === 'getup') this.invulnTimer = 0;
           this.state = this.onGround ? 'idle' : 'jump';
         }
       }
@@ -2967,7 +3006,7 @@ export class Fighter {
   }
 
   public get actionRecovery(): number {
-    if (this.state === 'attack' && this.comboStep > 0 && this.comboStep === this.comboLength && this.attackHitDone) {
+    if (this.state === 'attack' && this.comboStep > 0 && (this.comboStep === this.comboLength || (!this.attackConnected && this.attackTimeline?.finished)) && this.attackHitDone) {
       const lastHit = this.currentAttackStep?.hits?.at(-1)?.id;
       const contactEnd = (lastHit && this.attackTimeline?.eventEnd(lastHit)) || this.attackStartup;
       if (this.attackElapsed >= contactEnd + 0.075) return this.stateTimer;

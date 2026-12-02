@@ -108,7 +108,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
         stageNumber: 3,
         title: 'Fissura no Limite',
         opponentId: 'gojo',
-        difficulty: 'normal',
+        difficulty: 'hard',
         modifierId: 'guard_pressure',
         opponentHpMult: 1.1,
       },

@@ -8,13 +8,18 @@ import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/mod
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { VfxManager } from './vfx';
+import { LabRecording, type DummyInput } from './labRecording';
+import { LabInputHistory } from './labInputHistory';
+import { LabAnalysis, type LabMetric } from './labAnalysis';
+import { LabCollisionViewer } from './labCollisionViewer';
+import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from './combatLab';
 import { disposeObject3D } from './vfxShaders';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
 import { createAnimeComposer } from './techArt';
-import { formatBindLabel, KeybindMap, loadKeybinds } from './keybinds';
+import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
 import { getPortraitUrl } from './ui/portraits';
-import { sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from './hitboxes';
+import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from './hitboxes';
 import { TowerArenaHazards } from './towers/arenaHazards';
 import {
   ACADEMY_MAX_ASSIST_STACKS,
@@ -28,8 +33,8 @@ import { advanceCameraHeading, targetHeading } from './combatMovement';
 
 const HP_PER_BAR = 600;
 const SIMULATION_STEP = 1 / 60;
-const ASSIST_COOLDOWN = 14;
-const ASSIST_COMBO_COOLDOWN = 16;
+const ASSIST_RECHARGE_SECONDS = 20;
+const ASSIST_BREAKER_COST = 2;
 const ASSIST_ACTIVE_DURATION = 2.5;
 const ASSIST_MAX_DISTANCE = 14;
 const ASSIST_CHARGE_LIMIT = 2;
@@ -102,10 +107,29 @@ interface HudCache {
   skillNames: (HTMLElement | null)[];
   skillCds: (HTMLElement | null)[];
   tpLastHit: HTMLElement | null;
-  tpFrameData: HTMLElement | null;
   tpMaxCombo: HTMLElement | null;
   tpDummyState: HTMLElement | null;
 }
+
+const LAB_INPUT_LABELS = {
+  "moveUp": "↑",
+  "moveDown": "↓",
+  "moveLeft": "←",
+  "moveRight": "→",
+  "jump": "Pulo",
+  "dash": "Dash",
+  "attack": "M1",
+  "block": "Guarda",
+  "grab": "Agarrão",
+  "skill1": "Skill 1",
+  "skill2": "Skill 2",
+  "skill3": "Skill 3",
+  "skill4": "Skill 4",
+  "assist": "Assist",
+  "awaken": "Awakening",
+  "ultimate": "Ultimate",
+  "lockon": "Lock-on"
+} satisfies Record<keyof KeybindMap, string>;
 
 export class BattleGame {
   private canvas: HTMLCanvasElement;
@@ -141,7 +165,6 @@ export class BattleGame {
   private lastP1StormText = '';
   private lastP2StormText = '';
   private lastTpLastHit = '';
-  private lastTpFrameData = '';
   private lastTpMaxCombo = '';
   private lastTpDummyState = '';
 
@@ -151,8 +174,7 @@ export class BattleGame {
   private assistIds: [FighterId, FighterId] = ['whitebeard', 'gojo'];
   private assistActiveTimers: [number, number] = [0, 0];
   private assistCharges: [number, number] = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
-  private assistCooldowns: [number, number] = [0, 0];
-  private assistCooldownDurations: [number, number] = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
+  private assistRecharge: [number, number] = [0, 0];
   private academyAssistStacks: [number, number] = [0, 0];
   private academyDumbbells: [THREE.Group | null, THREE.Group | null] = [null, null];
   private guestAssist1TargetPos = new THREE.Vector3();
@@ -160,9 +182,13 @@ export class BattleGame {
   private guestAssist1TargetYaw = 0;
   private guestAssist2TargetYaw = 0;
   private debugVisible = false;
+  private debugFrames = new LabAnalysis();
+  private debugFrameSide = 0;
+  private labSpeed = 1;
+  private labPaused = false;
+  private labStep = false;
+  private labQueuedInputs: ({ code: string; held: Set<string> } | { releaseGuard: true })[] = [];
   private debugRefresh = 0;
-  private debugLastContact = '';
-  private practiceOptions: StateSyncPayload['practiceOptions'];
   private trainingStartDistance = Math.sqrt(512);
   private difficulty: MatchConfig['difficulty'] = 'normal';
   private aiAssistSeenHit = false;
@@ -193,16 +219,33 @@ export class BattleGame {
 
   // Training Mode state
   private dummyMode: TrainingDummyMode = 'stand';
-  private trainingInfStorm = true;
+  private combatLab = new CombatLab();
+  private readonly labRecording = new LabRecording();
+  private readonly labDummyDirection = new THREE.Vector3();
+  private labDummyLockedOn = true;
+  private refreshRecordingPanel?: () => void;
+  private readonly labInputs = new LabInputHistory();
+  private labInputOverlay: HTMLElement | null = null;
+  private labInputOptions: { enabled: boolean; side: 0 | 1; rejected: boolean } = { enabled: false, side: 0, rejected: false };
+  private labAnalysis = new LabAnalysis();
+  private labViewer?: LabCollisionViewer;
+  private labVolumes = { hitboxes: false, hurtboxes: false, sweeps: false };
+  private labDataElement: HTMLElement | null = null;
+  private labSelectedMetrics = new Set<LabMetric>(['contact', 'combo']);
+  private labShowData = false;
+  private labPosition: 'center' | 'wall' = 'center';
+  private labPositionState: 'ground' | 'air' | 'down' = 'ground';
+  private labSwapPositions = false;
+  private savedLabPosition?: {
+    p1: THREE.Vector3; p2: THREE.Vector3; p2State: 'ground' | 'air' | 'down';
+  };
   private trainingZeroCd = false;
-  private trainingAutoHp = true;
   private trainingPanelVisible = false;
   private guestSkillInputMask: number | undefined;
   private assistViews: Array<{ status: HTMLElement | null; image: HTMLImageElement | null; breaker: HTMLElement | null }> = [];
   private lastHudSkillStates = ['', '', '', ''];
   private trainingMaxComboDmg = 0;
   private trainingLastHitText = '—';
-  private trainingFrameDataText = '—';
   private dummyActionTimer = 0;
   private dummyWasInHitstun = false;
 
@@ -387,7 +430,6 @@ export class BattleGame {
       skillNames: [byId('skill-name-0'), byId('skill-name-1'), byId('skill-name-2'), byId('skill-name-3')],
       skillCds: [byId('skill-cd-0'), byId('skill-cd-1'), byId('skill-cd-2'), byId('skill-cd-3')],
       tpLastHit: byId('tp-last-hit'),
-      tpFrameData: byId('tp-frame-data'),
       tpMaxCombo: byId('tp-max-combo'),
       tpDummyState: byId('tp-dummy-state'),
     };
@@ -603,6 +645,104 @@ export class BattleGame {
       this.trainingPanelVisible = !this.trainingPanelVisible;
       this.syncTrainingPanel();
     }, { signal });
+
+    this.bindLabRecording(signal);
+    const speed = document.querySelector<HTMLSelectElement>('#lab-speed');
+    speed?.addEventListener('change', () => { this.labSpeed = Number(speed.value); }, { signal });
+    document.getElementById('lab-pause')?.addEventListener('click', () => {
+      if (!this.running || this.matchMode !== 'training') return;
+      this.labPaused = !this.labPaused;
+      this.labStep = false;
+      this.simulationAccumulator = 0;
+      this.syncLabClock();
+    }, { signal });
+    document.getElementById('lab-step')?.addEventListener('click', () => { this.labStep = this.labPaused; }, { signal });
+    this.labInputOverlay = document.getElementById('lab-input-history');
+    const inputToggle = document.querySelector<HTMLInputElement>('#lab-show-inputs');
+    const inputSide = document.querySelector<HTMLSelectElement>('#lab-input-side');
+    const inputRejected = document.querySelector<HTMLInputElement>('#lab-rejected-inputs');
+    for (const input of [inputToggle, inputSide, inputRejected]) {
+      input?.addEventListener('change', () => {
+        this.labInputOptions = {
+          enabled: !!inputToggle?.checked,
+          side: inputSide?.value === 'dummy' ? 1 : 0,
+          rejected: !!inputRejected?.checked,
+        };
+        if (!this.labInputOptions.enabled) this.labInputs.clear();
+        this.refreshLabInputHistory();
+      }, { signal });
+    }
+    this.labDataElement = document.getElementById('lab-combat-data');
+    const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lab-tabs [role="tab"]'));
+    const selectTab = (selected: HTMLButtonElement) => {
+      for (const tab of tabs) {
+        const active = tab === selected;
+        tab.tabIndex = active ? 0 : -1;
+        tab.setAttribute('aria-selected', String(active));
+        const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+        if (panel) panel.hidden = !active;
+      }
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectTab(tab), { signal });
+      tab.addEventListener('keydown', (event) => {
+        const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length :
+          event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length :
+          event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        selectTab(tabs[next]);
+        tabs[next].focus();
+      }, { signal });
+    });
+    document.querySelector<HTMLInputElement>('#lab-show-data')?.addEventListener('change', (event) => {
+      this.labShowData = (event.currentTarget as HTMLInputElement).checked;
+      this.refreshLabOverlay();
+    }, { signal });
+    document.querySelectorAll<HTMLInputElement>('[data-lab-metric]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const field = input.dataset.labMetric as LabMetric;
+        if (input.checked) this.labSelectedMetrics.add(field);
+        else this.labSelectedMetrics.delete(field);
+        this.refreshLabOverlay();
+      }, { signal });
+    });
+    document.getElementById('lab-apply-preset')?.addEventListener('click', () => {
+      const picker = document.querySelector<HTMLSelectElement>('#lab-preset');
+      const preset = LAB_SCENARIOS[picker?.value as keyof typeof LAB_SCENARIOS];
+      if (this.matchMode === 'training' && preset) this.applyLabScenario(preset);
+    }, { signal });
+    document.getElementById('lab-save-position')?.addEventListener('click', () => {
+      if (this.matchMode !== 'training' || !this.p1 || !this.p2) return;
+      this.savedLabPosition = {
+        p1: this.p1.position.clone(), p2: this.p2.position.clone(),
+        p2State: this.p2.state === 'knockdown' && this.p2.onGround ? 'down' : this.p2.onGround ? 'ground' : 'air',
+      };
+      const restore = document.querySelector<HTMLButtonElement>('#lab-restore-position');
+      if (restore) restore.disabled = false;
+      this.showToast('Posição salva', '#93d4f7');
+    }, { signal });
+    document.getElementById('lab-restore-position')?.addEventListener('click', () => {
+      if (this.matchMode !== 'training' || !this.savedLabPosition) return;
+      this.resetTrainingPositions(this.savedLabPosition);
+    }, { signal });
+    document.querySelector<HTMLSelectElement>('#lab-position')?.addEventListener('change', (event) => {
+      this.labPosition = (event.currentTarget as HTMLSelectElement).value === 'wall' ? 'wall' : 'center';
+      this.resetTrainingPositions();
+    }, { signal });
+    document.querySelector<HTMLSelectElement>('#lab-position-state')?.addEventListener('change', (event) => {
+      this.labPositionState = (event.currentTarget as HTMLSelectElement).value as typeof this.labPositionState;
+      this.resetTrainingPositions();
+    }, { signal });
+    document.querySelector<HTMLInputElement>('#lab-swap-positions')?.addEventListener('change', (event) => {
+      this.labSwapPositions = (event.currentTarget as HTMLInputElement).checked;
+      this.resetTrainingPositions();
+    }, { signal });
+    for (const kind of ['hitboxes', 'hurtboxes', 'sweeps'] as const) {
+      document.getElementById('lab-view-' + kind)?.addEventListener('change', (event) => {
+        this.labVolumes[kind] = (event.currentTarget as HTMLInputElement).checked;
+      }, { signal });
+    }
     const dummyBtns = document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn');
     dummyBtns.forEach((btn) => {
       btn.addEventListener(
@@ -611,10 +751,12 @@ export class BattleGame {
           const mode = btn.dataset.dummy as TrainingDummyMode;
           if (!mode) return;
           this.dummyMode = mode;
+          this.combatLab.resetReaction();
+          this.dummyWasInHitstun = false;
           this.dummyActionTimer = 0.35;
           dummyBtns.forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
-          if (this.p2) this.p2.setBlocking(mode === 'block');
+          if (this.p2) this.p2.setBlocking(mode === 'block', false);
           sound.select();
         },
         { signal }
@@ -634,34 +776,47 @@ export class BattleGame {
         { signal }
       );
     };
-    toggleBtn('tp-inf-storm', () => this.trainingInfStorm, (v) => (this.trainingInfStorm = v));
     toggleBtn('tp-zero-cd', () => this.trainingZeroCd, (v) => (this.trainingZeroCd = v));
-    toggleBtn('tp-auto-hp', () => this.trainingAutoHp, (v) => (this.trainingAutoHp = v));
+    const select = (id: string, update: (value: string) => void) => {
+      document.getElementById(id)?.addEventListener('change', (event) => {
+        update((event.currentTarget as HTMLInputElement | HTMLSelectElement).value);
+      }, { signal });
+    };
+    select('lab-response', (value) => { this.combatLab.response = value as LabCounter; });
+    select('lab-wakeup', (value) => { this.combatLab.wakeup = value as LabWakeup; });
+    select('lab-block-response', (value) => {
+      this.combatLab.counterAfterBlock = value === 'on';
+      this.combatLab.pendingBlockResponse = false;
+    });
+    select('lab-storm', (value) => {
+      this.combatLab.storm = value === 'normal' || value === 'infinite' ? value : Number(value) as LabStorm;
+      if (this.matchMode === 'training' && this.p1 && this.combatLab.storm !== 'normal') {
+        this.p1.stormGauge = this.combatLab.storm === 'infinite' ? 100 : this.combatLab.storm;
+      }
+    });
+    select('lab-charges', (value) => {
+      this.combatLab.charges = value === 'infinite' ? value : Number(value) as LabCharges;
+      if (this.matchMode === 'training') this.resetLabCharges();
+    });
+    document.getElementById('lab-reset-charges')?.addEventListener('click', () => {
+      if (this.matchMode === 'training') this.resetLabCharges();
+    }, { signal });
+    select('lab-health', (value) => { this.combatLab.health = value as LabHealth; });
+    select('lab-initial-health', (value) => {
+      this.combatLab.initialHealth = THREE.MathUtils.clamp(Number(value), 1, 100);
+    });
+    select('lab-initial-guard', (value) => {
+      this.combatLab.initialGuard = THREE.MathUtils.clamp(Number(value), 0, 100);
+    });
+    document.querySelector<HTMLInputElement>('#lab-infinite-guard')?.addEventListener('change', (event) => {
+      this.combatLab.infiniteGuard = (event.currentTarget as HTMLInputElement).checked;
+    }, { signal });
 
     document.querySelector<HTMLSelectElement>('#tp-distance')?.addEventListener('change', (event) => {
       this.trainingStartDistance = Number((event.currentTarget as HTMLSelectElement).value);
       this.resetTrainingPositions();
     }, { signal });
-    const isHost = () => this.running && !this.matchEnded && this.matchMode === 'online_host';
-    document.getElementById('debug-practice')?.addEventListener('click', () => {
-      if (!isHost()) return;
-      this.practiceOptions = this.practiceOptions ? undefined : { zeroCd: false, fullStorm: false, autoHp: false };
-      this.resetPracticePositions(10);
-      this.debugRefresh = 0;
-      this.combatCallbacks.onToast(this.practiceOptions ? 'MODO TESTE ATIVO' : 'MODO TESTE ENCERRADO', '#9ddcff');
-    }, { signal });
-    document.querySelectorAll<HTMLButtonElement>('#debug-options [data-practice]').forEach((button) => {
-      button.addEventListener('click', () => {
-        if (!isHost() || !this.practiceOptions) return;
-        const option = button.dataset.practice as keyof NonNullable<StateSyncPayload['practiceOptions']>;
-        this.practiceOptions[option] = !this.practiceOptions[option];
-        this.debugRefresh = 0;
-      }, { signal });
-    });
-    document.getElementById('debug-reset')?.addEventListener('click', () => {
-      if (isHost() && this.practiceOptions) this.resetPracticePositions(10);
-    }, { signal });
-
+    document.getElementById('debug-close')?.addEventListener('click', () => this.setCombatDebugVisible(false), { signal });
     document.getElementById('tp-reset-btn')?.addEventListener(
       'click',
       () => {
@@ -671,11 +826,262 @@ export class BattleGame {
     );
   }
 
-  private resetTrainingPositions() {
+  private applyLabScenario(preset: LabScenario) {
+    this.dummyMode = preset.dummy;
+    this.dummyActionTimer = 0.35;
+    this.trainingStartDistance = preset.distance;
+    this.labPosition = preset.location;
+    this.labPositionState = preset.targetState;
+    this.labSwapPositions = false;
+    this.trainingZeroCd = preset.zeroCd;
+    Object.assign(this.combatLab, {
+      wakeup: preset.wakeup, response: preset.response, counterAfterBlock: preset.counterAfterBlock,
+      charges: preset.charges, storm: preset.storm, health: preset.health,
+      initialHealth: 100, initialGuard: 100, infiniteGuard: false,
+    });
+    const values = {
+      'tp-distance': preset.distance, 'lab-position': preset.location, 'lab-position-state': preset.targetState,
+      'lab-wakeup': preset.wakeup, 'lab-response': preset.response, 'lab-block-response': preset.counterAfterBlock ? 'on' : 'off',
+      'lab-charges': preset.charges, 'lab-storm': preset.storm, 'lab-health': preset.health,
+      'lab-initial-health': 100, 'lab-initial-guard': 100,
+    };
+    for (const [id, value] of Object.entries(values)) {
+      const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+      if (control) control.value = String(value);
+    }
+    for (const id of ['lab-swap-positions', 'lab-infinite-guard']) {
+      const control = document.querySelector<HTMLInputElement>('#' + id);
+      if (control) control.checked = false;
+    }
+    document.getElementById('tp-zero-cd')?.classList.toggle('active', preset.zeroCd);
+    document.querySelectorAll<HTMLElement>('#training-panel [data-dummy]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.dummy === preset.dummy);
+    });
+    this.resetTrainingPositions();
+  }
+
+
+  private syncLabClock() {
+    const pause = document.getElementById('lab-pause');
+    if (pause) {
+      pause.textContent = this.labPaused ? 'Retomar' : 'Pausar';
+      pause.setAttribute('aria-pressed', String(this.labPaused));
+    }
+    const step = document.querySelector<HTMLButtonElement>('#lab-step');
+    if (step) step.disabled = !this.labPaused;
+  }
+
+  private bindLabRecording(signal: AbortSignal) {
+    const slot = document.querySelector<HTMLSelectElement>('#lab-record-slot');
+    const status = document.getElementById('lab-record-status');
+    const indicator = document.getElementById('lab-record-indicator');
+    const record = document.querySelector<HTMLButtonElement>('#lab-record-start');
+    const play = document.querySelector<HTMLButtonElement>('#lab-record-play');
+    const stop = document.querySelector<HTMLButtonElement>('#lab-record-stop');
+    const clear = document.querySelector<HTMLButtonElement>('#lab-record-clear');
+    const loop = document.querySelector<HTMLInputElement>('#lab-record-loop');
+    const random = document.querySelector<HTMLInputElement>('#lab-record-random');
+    const reset = document.querySelector<HTMLInputElement>('#lab-record-reset');
+    const delay = document.querySelector<HTMLInputElement>('#lab-record-delay');
+    if (!slot || !status || !record || !play || !stop || !clear || !loop || !random || !reset || !delay) return;
+
+    const recorder = this.labRecording;
+    const selectedSlot = () => Number(slot.value);
+    const refresh = () => {
+      const active = recorder.isRecording || recorder.isPlaying;
+      slot.disabled = record.disabled = active;
+      clear.disabled = active || !recorder.length(selectedSlot());
+      play.disabled = active || !(random.checked
+        ? Array.from(slot.options).some(option => recorder.length(Number(option.value)))
+        : recorder.length(selectedSlot()));
+      stop.disabled = !active;
+      for (const option of slot.options) {
+        const length = recorder.length(Number(option.value));
+        const label = 'Slot ' + (Number(option.value) + 1) + ' · ' + (length ? (length / 60).toFixed(1) + ' s' : 'vazio');
+        if (option.textContent !== label) option.textContent = label;
+      }
+      const message = recorder.isRecording ? 'Gravando · ' + Math.floor((recorder.elapsed ?? 0) / 60) + ' / 30 s · F8 para parar'
+        : recorder.isPlaying ? 'Reproduzindo · F8 para parar'
+          : 'Ao gravar, seus comandos controlam o dummy.';
+      if (status.textContent !== message) status.textContent = message;
+      if (indicator) {
+        indicator.classList.toggle('hidden', !active);
+        if (active && indicator.textContent !== message) indicator.textContent = message;
+      }
+    };
+    this.refreshRecordingPanel = refresh;
+    slot.addEventListener('change', refresh, { signal });
+    random.addEventListener('change', refresh, { signal });
+    record.addEventListener('click', () => {
+      if (this.matchMode !== 'training' || !this.running) return;
+      this.keys.clear();
+      this.p1?.setBlocking(false);
+      this.p2?.setBlocking(false);
+      this.labDummyLockedOn = true;
+      recorder.record(selectedSlot());
+      this.trainingPanelVisible = false;
+      this.syncTrainingPanel();
+      record.blur();
+      refresh();
+    }, { signal });
+    play.addEventListener('click', () => {
+      if (this.matchMode !== 'training' || !this.running) return;
+      const seconds = Math.max(0, Math.min(10, Number(delay.value) || 0));
+      recorder.play(selectedSlot(), random.checked, loop.checked, Math.round(seconds * 60), reset.checked);
+      this.p2?.setBlocking(false);
+      this.trainingPanelVisible = false;
+      this.syncTrainingPanel();
+      play.blur();
+      refresh();
+    }, { signal });
+    stop.addEventListener('click', () => this.stopLabRecording(), { signal });
+    clear.addEventListener('click', () => {
+      recorder.clear(selectedSlot());
+      refresh();
+    }, { signal });
+    refresh();
+  }
+
+  private stopLabRecording() {
+    if (!this.labRecording.isRecording && !this.labRecording.isPlaying) return;
+    if (this.labRecording.isRecording) this.keys.clear();
+    this.labRecording.stop();
+    this.p2?.setBlocking(false);
+    this.labInputs.releaseAll(1);
+    this.refreshRecordingPanel?.();
+  }
+
+  private getLabDummyVector(dummy: Fighter, opponent: Fighter) {
+    const held = this.labRecording.held;
+    const forward = Number(held.has('moveUp')) - Number(held.has('moveDown'));
+    const lateral = Number(held.has('moveRight')) - Number(held.has('moveLeft'));
+    const heading = this.labDummyLockedOn ? targetHeading(dummy.position, opponent.position, dummy.yaw) : dummy.yaw;
+    const x = Math.sin(heading);
+    const z = Math.cos(heading);
+    return this.labDummyDirection.set(x * forward - z * lateral, 0, z * forward + x * lateral);
+  }
+
+  private dispatchLabDummyInput({ action, down }: DummyInput, dummy: Fighter, opponent: Fighter, cb: CombatCallbacks) {
+    const held = this.labRecording.held;
+    if (action === 'block') {
+      dummy.setBlocking(down);
+      return;
+    }
+    if (action === 'moveUp' || action === 'moveDown' || action === 'moveLeft' || action === 'moveRight') {
+      if (this.labInputOptions.enabled) {
+        if (down) this.labInputs.press(1, action, LAB_INPUT_LABELS[action]);
+        else this.labInputs.release(1, action);
+      }
+      return;
+    }
+    if (!down) return;
+    let result: boolean | void = undefined;
+    let label = LAB_INPUT_LABELS[action];
+    switch (action) {
+      case 'jump': dummy.jump(); break;
+      case 'dash': {
+        const lateral = Number(held.has('moveRight')) - Number(held.has('moveLeft'));
+        const forward = held.has('moveUp') && !held.has('moveDown');
+        dummy.dash(this.getLabDummyVector(dummy, opponent), opponent, this.vfx, cb, forward ? 0 : lateral, this.labDummyLockedOn, forward);
+        break;
+      }
+      case 'attack': {
+        const route = held.has('moveUp') ? 'up' : held.has('moveDown') ? 'down' : 'neutral';
+        dummy.attackM1(opponent, this.vfx, cb, route);
+        break;
+      }
+      case 'grab': result = dummy.startGrab(opponent); break;
+      case 'skill1': case 'skill2': case 'skill3': case 'skill4':
+        result = dummy.useSkill(Number(action.at(-1)) - 1, opponent, this.vfx, cb);
+        break;
+      case 'assist':
+        if (dummy.state === 'hitstun') label = 'Breaker';
+        result = this.summonAssist(1);
+        break;
+      case 'awaken': result = dummy.activateAwakening(this.vfx, cb); break;
+      case 'ultimate': result = dummy.activateUltimate(opponent, this.vfx, cb); break;
+      case 'lockon': this.labDummyLockedOn = !this.labDummyLockedOn; break;
+    }
+    this.logLabDummy(label, result);
+  }
+
+  private updateLabRecording(dt: number, dummy: Fighter, opponent: Fighter, cb: CombatCallbacks) {
+    const recorder = this.labRecording;
+    const wasRecording = recorder.isRecording;
+    recorder.tick(input => this.dispatchLabDummyInput(input, dummy, opponent, cb), reset => {
+      this.labDummyLockedOn = true;
+      if (reset) this.resetTrainingPositions(undefined, true);
+    });
+    if (wasRecording && !recorder.isRecording) this.keys.clear();
+    if (!recorder.held.has('block') && dummy.wantBlock) dummy.setBlocking(false);
+    for (const action of ['moveUp', 'moveDown', 'moveLeft', 'moveRight'] as const) {
+      if (this.labInputOptions.enabled && !recorder.held.has(action)) this.labInputs.release(1, action);
+    }
+    dummy.move(this.getLabDummyVector(dummy, opponent), dt, opponent, this.labDummyLockedOn);
+  }
+
+  private resetTrainingPositions(saved?: BattleGame['savedLabPosition'], keepPlayback = false) {
     if (this.matchMode !== 'training') return;
+    if (!keepPlayback) this.stopLabRecording();
     this.resetPracticePositions(this.trainingStartDistance);
-    if (this.p1 && this.trainingInfStorm) this.p1.stormGauge = 100;
-    this.p2?.setBlocking(this.dummyMode === 'block');
+    this.labAnalysis = new LabAnalysis();
+    this.labQueuedInputs.length = 0;
+    this.labInputs.clear();
+    this.applyLabPositions(saved);
+    this.applyLabStartingResources();
+    this.p2?.setBlocking(!keepPlayback && this.dummyMode === 'block', false);
+  }
+
+  private applyLabPositions(saved?: BattleGame['savedLabPosition']) {
+    if (!this.p1 || !this.p2) return;
+    const { p1, p2 } = this;
+    if (saved) {
+      p1.position.copy(saved.p1);
+      p2.position.copy(saved.p2);
+      p1.clampToArena();
+      p2.clampToArena();
+      p1.onGround = p1.position.y <= 0;
+      if (!p1.onGround) p1.state = 'jump';
+    } else if (this.labPosition === 'wall') {
+      const rim = Math.min(p1.arenaRadius, p2.arenaRadius) - 1.65;
+      const distance = Math.min(this.trainingStartDistance, rim * 2);
+      p1.position.set(rim - distance, 0, 0);
+      p2.position.set(rim, 0, 0);
+    }
+    if (!saved && this.labSwapPositions) {
+      const original = p1.position.clone();
+      p1.position.copy(p2.position);
+      p2.position.copy(original);
+    }
+    p1.faceTarget(p2);
+    p2.faceTarget(p1);
+    const targetState = saved?.p2State ?? this.labPositionState;
+    if (targetState === 'air') {
+      p2.position.y = saved ? Math.max(0.1, saved.p2.y) : 3.2;
+      p2.onGround = false;
+      p2.state = 'jump';
+    } else if (targetState === 'down') {
+      p2.state = 'knockdown';
+      p2.stateTimer = 0.65;
+    }
+  }
+
+  private resetLabCharges() {
+    const count = this.combatLab.charges === 'infinite' ? ASSIST_CHARGE_LIMIT : this.combatLab.charges;
+    this.assistCharges = [count, count];
+    this.assistRecharge = [0, 0];
+  }
+
+  private applyLabStartingResources() {
+    const { storm, initialHealth, initialGuard } = this.combatLab;
+    if (this.p1 && storm !== 'normal') this.p1.stormGauge = storm === 'infinite' ? 100 : storm;
+    if (this.p2) {
+      this.p2.hp = Math.max(1, Math.round(this.p2.maxHp * initialHealth / 100));
+      this.p2.guard = this.p2.maxGuard * initialGuard / 100;
+    }
+    this.resetLabCharges();
+    this.combatLab.resetReaction();
+    this.dummyWasInHitstun = false;
   }
 
   private resetPracticePositions(distance: number) {
@@ -685,10 +1091,11 @@ export class BattleGame {
     this.vfx.clear();
     this.clearTowerEntities();
     this.dismissAssists();
+    this.debugFrames = new LabAnalysis();
     this.p1.resetForTraining(new THREE.Vector3(-half, 0, half), this.p2);
     this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
-    this.assistCooldowns = [0, 0];
+    this.assistRecharge = [0, 0];
     this.p2ComboCount = 0;
     this.p2ComboDamage = 0;
     this.p2ComboTimer = 0;
@@ -780,17 +1187,15 @@ export class BattleGame {
   private updateAssistPortrait(
     element: HTMLElement | null,
     fighterId: FighterId,
-    cooldown: number,
-    cooldownDuration: number,
     side: 0 | 1
   ) {
     if (!element) return;
-    const progress = Math.round(((cooldownDuration - cooldown) / cooldownDuration) * 100);
+    const progress = Math.round(this.assistRecharge[side] / ASSIST_RECHARGE_SECONDS * 100);
     element.style.setProperty('--assist-charge', `${THREE.MathUtils.clamp(progress, 0, 100)}%`);
-    element.classList.toggle('on-cooldown', cooldown > 0);
     const assistActive = this.matchMode === 'online_guest'
       ? this.assistFighters[side]?.rig.root.visible === true : this.assistActiveTimers[side] > 0;
-    element.classList.toggle('ready', cooldown <= 0 && !assistActive);
+    element.classList.toggle('on-cooldown', !this.unlimitedAssistCharges && this.assistCharges[side] === 0);
+    element.classList.toggle('ready', !assistActive && (this.unlimitedAssistCharges || this.assistCharges[side] > 0));
     element.classList.toggle('assist-active', assistActive);
     const view = this.assistViews[side] ??= {
       status: element.querySelector('.hud-assist-status'),
@@ -798,22 +1203,22 @@ export class BattleGame {
       breaker: document.getElementById(side === 0 ? 'p1-breaker' : 'p2-breaker'),
     };
     const { status, image: img, breaker } = view;
-    const statusText = assistActive ? 'Em campo' : this.assistCharges[side] <= 0 && !this.zeroCooldowns
-      ? 'Sem carga' : cooldown > 0 ? cooldown.toFixed(1) + ' s' : 'Pronto';
+    const statusText = assistActive ? 'Em campo' : this.assistCharges[side] <= 0 && !this.unlimitedAssistCharges
+      ? 'Recarga ' + progress + '%' : 'Pronto';
     if (status && status.textContent !== statusText) status.textContent = statusText;
     const count = this.assistCharges[side];
-    const chargeText = this.zeroCooldowns ? 'Assistência e breaker com uso ilimitado' : count + ' de 2 cargas de assistência';
-    const visibleCharges = this.zeroCooldowns ? '2' : String(count);
+    const chargeText = this.unlimitedAssistCharges ? 'Assistência e breaker com uso ilimitado' : count + ' de 2 cargas de assistência';
+    const visibleCharges = this.unlimitedAssistCharges ? '2' : String(count);
     if (breaker?.dataset.charges !== visibleCharges || breaker?.getAttribute('aria-label') !== chargeText) {
       if (breaker) {
         breaker.dataset.charges = visibleCharges;
-        breaker.classList.toggle('unlimited', this.zeroCooldowns);
+        breaker.classList.toggle('unlimited', this.unlimitedAssistCharges);
         breaker.setAttribute('aria-label', chargeText);
       }
     }
     const fighter = side === 0 ? this.p1 : this.p2;
     const opponent = side === 0 ? this.p2 : this.p1;
-    breaker?.classList.toggle('breaker-ready', (count > 0 || this.zeroCooldowns) && !assistActive &&
+    breaker?.classList.toggle('breaker-ready', (count >= ASSIST_BREAKER_COST || this.unlimitedAssistCharges) &&
       fighter?.canUseAssistBreaker === true && opponent?.state !== 'ultimate');
     const fighterConfig = FIGHTER_CONFIGS[fighterId];
     if (img && img.dataset.fighterId !== fighterId) {
@@ -825,7 +1230,7 @@ export class BattleGame {
         img.alt = fighterConfig.name.slice(0, 2);
       };
     }
-    element.title = `Assistência: ${fighterConfig.name}${cooldown > 0 ? ` • ${cooldown.toFixed(1)}s` : ' • pronta'}`;
+    element.title = fighterConfig.name + ' · ' + statusText;
   }
 
   private updateAcademyAssistStacks(side: 0 | 1, stacks: number) {
@@ -837,14 +1242,18 @@ export class BattleGame {
   }
 
   private get zeroCooldowns(): boolean {
-    return this.matchMode === 'training' ? this.trainingZeroCd : this.practiceOptions?.zeroCd === true;
+    return this.matchMode === 'training' && this.trainingZeroCd;
+  }
+
+  private get unlimitedAssistCharges(): boolean {
+    return this.matchMode === 'training' && this.combatLab?.charges === 'infinite';
   }
 
   private tryAssistBreaker(side: 0 | 1, owner: Fighter, attacker: Fighter, assist: Fighter): boolean {
-    if ((!this.zeroCooldowns && this.assistCharges[side] <= 0) || this.assistActiveTimers[side] > 0 ||
+    if ((!this.unlimitedAssistCharges && this.assistCharges[side] < ASSIST_BREAKER_COST) ||
       !owner.canUseAssistBreaker || attacker.state === 'ultimate') return false;
 
-    if (!this.zeroCooldowns) this.assistCharges[side]--;
+    if (!this.unlimitedAssistCharges) this.assistCharges[side] -= ASSIST_BREAKER_COST;
     owner.escapeWithAssist();
     const dx = attacker.position.x - owner.position.x;
     const dz = attacker.position.z - owner.position.z;
@@ -852,9 +1261,6 @@ export class BattleGame {
       (attacker.state === 'attack' || attacker.state === 'skill' || attacker.state === 'dash')) {
       attacker.receiveAssistBreaker(owner);
     }
-    const cooldown = this.zeroCooldowns ? 0 : Math.max(this.assistCooldowns[side], ASSIST_COOLDOWN);
-    this.assistCooldowns[side] = cooldown;
-    this.assistCooldownDurations[side] = Math.max(this.assistCooldownDurations[side], cooldown);
     assist.clearAssistAction();
     assist.state = 'jump';
     assist.stateTimer = 0;
@@ -894,8 +1300,8 @@ export class BattleGame {
     const assist = this.assistFighters[side];
     if (!owner || !target || !assist || this.roundTransitionTimer > 0) return false;
     if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
-    if (this.assistActiveTimers[side] > 0 || (!this.zeroCooldowns &&
-      (this.assistCooldowns[side] > 0 || this.assistCharges[side] <= 0))) return false;
+    if (this.assistActiveTimers[side] > 0 ||
+      (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0)) return false;
     if (
       owner.state === 'knockdown' ||
       owner.state === 'getup' ||
@@ -908,7 +1314,6 @@ export class BattleGame {
       return false;
     }
 
-    const isComboExtender = target.state === 'hitstun' || target.state === 'knockdown';
     const toTarget = target.position.clone().sub(owner.position).setY(0);
     const distance = toTarget.length();
     if (distance < 0.01 || distance > ASSIST_MAX_DISTANCE) return false;
@@ -933,10 +1338,7 @@ export class BattleGame {
     assist.rig.root.rotation.y = assist.yaw;
     assist.rig.root.visible = true;
     this.assistActiveTimers[side] = ASSIST_ACTIVE_DURATION;
-    if (!this.zeroCooldowns) this.assistCharges[side]--;
-    const cooldown = isComboExtender ? ASSIST_COMBO_COOLDOWN : ASSIST_COOLDOWN;
-    this.assistCooldowns[side] = this.zeroCooldowns ? 0 : cooldown;
-    this.assistCooldownDurations[side] = cooldown;
+    if (!this.unlimitedAssistCharges) this.assistCharges[side]--;
     this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
     this.vfx.spawnShockwave(assist.position, assist.config.accentHex, 3.4, 0.34);
 
@@ -949,9 +1351,20 @@ export class BattleGame {
     return true;
   }
 
+  private rechargeAssists(dt: number) {
+    if (this.roundTransitionTimer > 0 || this.cinematicTimer > 0 || this.unlimitedAssistCharges) return;
+    for (const side of [0, 1] as const) {
+      if (this.assistCharges[side] >= ASSIST_CHARGE_LIMIT) continue;
+      this.assistRecharge[side] += dt;
+      if (this.assistRecharge[side] + 1e-8 < ASSIST_RECHARGE_SECONDS) continue;
+      this.assistCharges[side]++;
+      this.assistRecharge[side] = this.assistCharges[side] === ASSIST_CHARGE_LIMIT ? 0 :
+        Math.max(0, this.assistRecharge[side] - ASSIST_RECHARGE_SECONDS);
+    }
+  }
+
   private updateAssists(dt: number) {
     for (const side of [0, 1] as const) {
-      this.assistCooldowns[side] = this.zeroCooldowns ? 0 : Math.max(0, this.assistCooldowns[side] - dt);
       const assist = this.assistFighters[side];
       const target = side === 0 ? this.p2 : this.p1;
       if (!assist || !target || this.assistActiveTimers[side] <= 0) continue;
@@ -1074,7 +1487,6 @@ export class BattleGame {
         this.updateRoundHud();
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
-        this.debugLastContact = msg.lastContact ?? '';
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist && msg.p1Assist) {
@@ -1085,12 +1497,8 @@ export class BattleGame {
           this.applySnapshot(p2Assist, msg.p2Assist, false, true);
           p2Assist.rig.root.visible = msg.p2AssistActive ?? false;
         }
-        if (msg.p1AssistCooldown !== undefined) this.assistCooldowns[0] = msg.p1AssistCooldown;
         if (msg.assistCharges) this.assistCharges = [...msg.assistCharges];
-        this.practiceOptions = msg.practiceOptions;
-        if (msg.p2AssistCooldown !== undefined) this.assistCooldowns[1] = msg.p2AssistCooldown;
-        if (msg.p1AssistCooldownDuration !== undefined) this.assistCooldownDurations[0] = msg.p1AssistCooldownDuration;
-        if (msg.p2AssistCooldownDuration !== undefined) this.assistCooldownDurations[1] = msg.p2AssistCooldownDuration;
+        if (msg.assistRecharge) this.assistRecharge = [...msg.assistRecharge];
         if (msg.p2ComboCount !== undefined && msg.p2ComboCount >= 2) {
           this.comboCount = msg.p2ComboCount;
           this.comboDamage = msg.p2ComboDamage ?? 0;
@@ -1242,12 +1650,8 @@ export class BattleGame {
       p2Assist: this.assistFighters[1] ? this.captureSnapshot(this.assistFighters[1]) : undefined,
       p1AssistActive: this.assistActiveTimers[0] > 0,
       p2AssistActive: this.assistActiveTimers[1] > 0,
-      p1AssistCooldown: this.assistCooldowns[0],
-      p2AssistCooldown: this.assistCooldowns[1],
       assistCharges: [...this.assistCharges],
-      practiceOptions: this.practiceOptions,
-      p1AssistCooldownDuration: this.assistCooldownDurations[0],
-      p2AssistCooldownDuration: this.assistCooldownDurations[1],
+      assistRecharge: [...this.assistRecharge],
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
       projectiles: this.vfx.projectiles.map((p) => ({
@@ -1262,7 +1666,6 @@ export class BattleGame {
         visual: p.kind === 'cursed_slash' ? 'slash' : p.kind === 'arrow' ? 'arrow' : undefined,
       })),
       towerOrbs: this.towerHazards.snapshots(),
-      lastContact: this.debugLastContact || undefined,
     };
   }
 
@@ -1421,9 +1824,23 @@ export class BattleGame {
           this.keys.clear();
           return;
         }
-        this.keys.add(code);
         if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
-        if (code === 'F2' && e.repeat) return;
+        if (this.matchMode === 'training' && code === 'F8' && (this.labRecording.isRecording || this.labRecording.isPlaying)) {
+          e.preventDefault();
+          if (!e.repeat) this.stopLabRecording();
+          return;
+        }
+        if (code === 'F7' && this.matchMode === 'training' && this.labPaused) {
+          e.preventDefault();
+          if (!e.repeat) this.labStep = true;
+          return;
+        }
+        const usingPanel = e.target instanceof Element &&
+          !!e.target.closest('#training-panel, #training-toggle, #combat-debug');
+        if (usingPanel && code !== 'Escape' && code !== 'F2' &&
+          (code !== 'KeyT' || Object.values(this.keybinds).includes(code))) return;
+        if (!usingPanel) this.keys.add(code);
+        if ((code === 'F2' || (code === 'KeyT' && !Object.values(this.keybinds).includes(code))) && e.repeat) return;
 
         if (code === 'Escape') {
           this.stopMatch();
@@ -1446,6 +1863,20 @@ export class BattleGame {
       { signal }
     );
 
+    const releaseInputs = () => {
+      this.keys.clear();
+      this.labInputs.releaseAll(0);
+      this.labRecording.releaseInputs();
+      if (this.running) this.handleActionUp(this.keybinds.block);
+    };
+    window.addEventListener('blur', releaseInputs, { signal });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) releaseInputs();
+    }, { signal });
+    document.addEventListener('focusin', (event) => {
+      if (event.target instanceof Element &&
+        event.target.closest('#training-panel, #training-toggle, #combat-debug')) releaseInputs();
+    }, { signal });
     window.addEventListener(
       'keyup',
       (e) => {
@@ -1457,7 +1888,7 @@ export class BattleGame {
     this.canvas.addEventListener(
       'mousedown',
       (e) => {
-        if (e.target instanceof Element && e.target.closest('#training-panel, #training-toggle, #debug-controls')) return;
+        if (e.target instanceof Element && e.target.closest('#training-panel, #training-toggle, #combat-debug')) return;
         if (!this.running && this.armoryFocusId && e.button === 0) {
           this.armoryDragging = true;
           this.armoryLastMouseX = e.clientX;
@@ -1493,14 +1924,42 @@ export class BattleGame {
   }
 
   private handleActionDown(code: string) {
+    if (this.labRecording.isRecording && code !== 'F2') {
+      const action = this.labActionForCode(code);
+      if (action) this.labRecording.queue(action, true);
+      return;
+    }
+    if (this.running && this.matchMode === 'training' && this.labPaused && code !== 'F2' && code !== this.keybinds.lockon) {
+      const action = this.labActionForCode(code);
+      if (action && !action.startsWith('move') && this.labQueuedInputs.length < 63) {
+        this.keys.add(code);
+        this.labQueuedInputs.push({ code, held: new Set(this.keys) });
+        return;
+      }
+      if (action && !action.startsWith('move')) return;
+    }
+    this.processActionDown(code);
+  }
+
+  private processActionDown(code: string) {
+    const capture = this.labInputOptions.enabled && this.matchMode === 'training' && this.running && !this.matchEnded;
+    const breaker = capture && code === this.keybinds.assist && this.p1?.state === 'hitstun';
+    const result = this.dispatchActionDown(code);
+    if (!capture) return;
+    const action = this.labActionForCode(code);
+    if (action) this.labInputs.press(0, code, breaker ? 'Breaker' : LAB_INPUT_LABELS[action], result);
+  }
+
+  private labActionForCode(code: string) {
+    return (Object.keys(LAB_INPUT_LABELS) as GameAction[]).find(action => this.keybinds[action] === code);
+  }
+
+  private dispatchActionDown(code: string) {
     if (!this.running || this.matchEnded || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
     const kb = this.keybinds;
 
     if (code === 'F2') {
-      this.debugVisible = !this.debugVisible;
-      this.debugRefresh = 0;
-      const panel = document.getElementById('combat-debug');
-      panel?.classList.toggle('hidden', !this.debugVisible);
+      if (this.matchMode === 'training') this.setCombatDebugVisible(!this.debugVisible);
       return;
     }
     if (code === kb.lockon) {
@@ -1526,40 +1985,48 @@ export class BattleGame {
       else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
     } else if (code === kb.grab) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'grab' });
-      else this.p1.startGrab(this.p2);
+      else return this.p1.startGrab(this.p2);
     } else if (code === kb.block) {
       this.keys.add(kb.block);
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
       else this.p1.setBlocking(true);
     } else if (code === kb.skill1) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
-      else this.p1.useSkill(0, this.p2, this.vfx, this.combatCallbacks);
+      else return this.p1.useSkill(0, this.p2, this.vfx, this.combatCallbacks);
     } else if (code === kb.skill2) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 1 });
-      else this.p1.useSkill(1, this.p2, this.vfx, this.combatCallbacks);
+      else return this.p1.useSkill(1, this.p2, this.vfx, this.combatCallbacks);
     } else if (code === kb.skill3) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 2 });
-      else this.p1.useSkill(2, this.p2, this.vfx, this.combatCallbacks);
+      else return this.p1.useSkill(2, this.p2, this.vfx, this.combatCallbacks);
     } else if (code === kb.skill4) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 3 });
-      else this.p1.useSkill(3, this.p2, this.vfx, this.combatCallbacks);
+      else return this.p1.useSkill(3, this.p2, this.vfx, this.combatCallbacks);
     } else if (code === kb.awaken) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
-      else this.p1.activateAwakening(this.vfx, this.combatCallbacks);
+      else return this.p1.activateAwakening(this.vfx, this.combatCallbacks);
     } else if (code === kb.ultimate) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
-      else this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
+      else return this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
     } else if (code === kb.assist) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
-      else this.summonAssist(0);
+      else return this.summonAssist(0);
     }
   }
 
   private handleActionUp(code: string) {
     this.keys.delete(code);
+    if (this.labRecording.isRecording) {
+      const action = this.labActionForCode(code);
+      if (action) this.labRecording.queue(action, false);
+    }
+    if (this.labInputOptions.enabled) this.labInputs.release(0, code);
     if (code === this.keybinds.block && this.p1) {
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
-      else this.p1.setBlocking(false);
+      else if (this.running && this.matchMode === 'training' && this.labPaused && !this.labRecording.isRecording) {
+        const last = this.labQueuedInputs.at(-1);
+        if (!last || !('releaseGuard' in last)) this.labQueuedInputs.push({ releaseGuard: true });
+      } else this.p1.setBlocking(false);
     }
   }
 
@@ -1571,15 +2038,6 @@ export class BattleGame {
     };
     return {
       onHit: (attacker, defender, damage, isHeavy, blocked, parried, environmental = false, throwRelease = false) => {
-        if (this.debugVisible || this.matchMode === 'online_host') {
-          const move = this.assistFighters.includes(attacker) ? attacker.config.skills[3].name :
-            throwRelease ? 'Agarrão' : environmental ? 'Arena' : attacker.state === 'ultimate'
-              ? attacker.activeUltimate.shortName : attacker.state === 'skill'
-                ? attacker.activeSkills.find((skill) => skill.id === attacker.activeSkillId)?.name ?? attacker.activeSkillId
-                : attacker.state === 'attack' ? 'M1 ' + attacker.comboStep : 'Impacto';
-          this.debugLastContact = 'P' + (attacker.slotIndex + 1) + ' ' + move + ' · ' +
-            (parried ? 'Parry' : blocked ? damage + ' chip' : damage + ' dano');
-        }
         if (this.activeTowerRules && !parried && !blocked && damage > 0 && !throwRelease) {
   if (isHeavy && this.activeTowerRules.heavyDamageMult && this.activeTowerRules.heavyDamageMult > 1) {
     const bonus = Math.round(damage * (this.activeTowerRules.heavyDamageMult - 1));
@@ -1599,15 +2057,13 @@ export class BattleGame {
           this.p2ComboTimer = 2.6;
         }
         if (!environmental && this.matchMode === 'training' && attacker.slotIndex === 0) {
+          if (!parried && defender === this.p2 && (blocked || damage > 0)) this.combatLab.observeContact(blocked);
+          if (defender === this.p2 && this.combatLab.health === 'infinite') defender.hp = defender.maxHp;
           const tag = parried ? 'PARRY' : blocked ? 'BLOCK' : isHeavy ? 'HEAVY' : 'HIT';
           this.trainingLastHitText = `${damage} DMG (${tag})`;
-          const fd = attacker.config.frameData;
-          const stF = Math.round((isHeavy ? fd.heavyStartup : fd.lightStartup) * 60);
-          const totF = Math.round((isHeavy ? fd.heavyTotal : fd.lightTotal) * 60);
-          this.trainingFrameDataText = `${stF}f / ${totF}f`;
         }
         if (defender.hp <= 0 && !this.matchEnded && this.roundTransitionTimer <= 0) {
-          if (this.matchMode === 'training' || this.practiceOptions) {
+          if (this.matchMode === 'training') {
             defender.hp = defender.maxHp;
           } else {
             const winningFighter = attacker.slotIndex === 0 ? this.p1 : this.p2;
@@ -1691,6 +2147,11 @@ export class BattleGame {
   }
 
   public startMatch(config: MatchConfig) {
+    this.setCombatDebugVisible(false);
+    this.labPaused = this.labStep = false;
+    this.labQueuedInputs.length = 0;
+    this.syncLabClock();
+    this.debugFrames = new LabAnalysis();
     this.simulationAccumulator = 0;
     this.localRenderReady = false;
     this.showcaseGroup.visible = false;
@@ -1731,12 +2192,9 @@ export class BattleGame {
     this.assistFighters[0]!.rig.root.visible = false;
     this.assistFighters[1]!.rig.root.visible = false;
     this.assistActiveTimers = [0, 0];
-    this.assistCooldowns = [0, 0];
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
-    this.assistCooldownDurations = [ASSIST_COOLDOWN, ASSIST_COOLDOWN];
+    this.assistRecharge = [0, 0];
     this.difficulty = config.difficulty;
-    this.debugLastContact = '';
-    this.practiceOptions = undefined;
     this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
@@ -1748,6 +2206,16 @@ export class BattleGame {
     this.guestProjStates.forEach((s) => (s.active = false));
 
     this.matchMode = config.mode ?? 'ai';
+    this.labAnalysis = new LabAnalysis();
+    this.labInputs.clear();
+    this.combatCallbacks.onLabContact = this.matchMode === 'training' ? (attacker, defender, contact) => {
+      if (attacker === this.p1 && defender === this.p2) this.labAnalysis.record(attacker, defender, contact);
+      if (this.debugVisible && (attacker === this.p1 || attacker === this.p2)) {
+        this.debugFrameSide = attacker.slotIndex + 1;
+        this.debugFrames.record(attacker, defender, contact);
+      }
+    } : undefined;
+    if (this.matchMode === 'training') this.applyLabStartingResources();
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
     this.onlineDisconnectPaused = false;
     this.reconnectOverlay?.classList.add('hidden');
@@ -1776,7 +2244,6 @@ export class BattleGame {
     this.p2ComboTimer = 0;
     this.trainingMaxComboDmg = 0;
     this.trainingLastHitText = '—';
-    this.trainingFrameDataText = '—';
     this.dummyActionTimer = 0.5;
     this.dummyWasInHitstun = false;
     this.p1HpTrail = c1.maxHp;
@@ -1802,7 +2269,6 @@ export class BattleGame {
     this.lastP1StormText = '';
     this.lastP2StormText = '';
     this.lastTpLastHit = '';
-    this.lastTpFrameData = '';
     this.lastTpMaxCombo = '';
     this.lastTpDummyState = '';
     this.activeTowerRules = config.towerRules ?? null;
@@ -1851,6 +2317,10 @@ export class BattleGame {
   }
 
   public stopMatch() {
+    this.stopLabRecording();
+    this.labViewer?.hide();
+    this.labDataElement?.classList.add('hidden');
+    this.labInputOverlay?.classList.add('hidden');
     document.getElementById('combat-debug')?.classList.add('hidden');
     this.running = false;
     this.onlineDisconnectPaused = false;
@@ -1887,7 +2357,6 @@ export class BattleGame {
     }
     this.assistFighters = [null, null];
     this.assistActiveTimers = [0, 0];
-    this.assistCooldowns = [0, 0];
   }
 
   private activeTowerRules: ActiveTowerStageRules | null = null;
@@ -2043,8 +2512,8 @@ export class BattleGame {
 
     applyPortrait(this.hud.p1Portrait, c1, p1Skin);
     applyPortrait(this.hud.p2Portrait, c2, p2Skin);
-    this.updateAssistPortrait(this.hud.p1AssistPortrait, p1AssistId, this.assistCooldowns[0], this.assistCooldownDurations[0], 0);
-    this.updateAssistPortrait(this.hud.p2AssistPortrait, p2AssistId, this.assistCooldowns[1], this.assistCooldownDurations[1], 1);
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, p1AssistId, 0);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, p2AssistId, 1);
 
     c1.skills.forEach((s, i) => {
       const el = this.hud.skillNames[i];
@@ -2705,8 +3174,21 @@ export class BattleGame {
     return remainingBars;
   }
 
+  private setCombatDebugVisible(visible: boolean) {
+    const panel = document.getElementById('combat-debug');
+    this.debugVisible = visible;
+    this.debugRefresh = 0;
+    panel?.classList.toggle('hidden', !visible);
+    if (visible && this.p1 && this.p2) {
+      this.updateCombatDebug(0, this.p1, this.p2);
+      document.getElementById('debug-close')?.focus({ preventScroll: true });
+    } else if (document.activeElement instanceof HTMLElement && panel?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+
   private updateCombatDebug(dt: number, p1: Fighter, p2: Fighter) {
-    if (!this.debugVisible) return;
+    if (this.matchMode !== 'training' || !this.debugVisible) return;
     this.debugRefresh -= dt;
     if (this.debugRefresh > 0) return;
     this.debugRefresh = 0.1;
@@ -2714,41 +3196,33 @@ export class BattleGame {
     const data = document.getElementById('combat-debug-data');
     if (!panel || !data) return;
     panel.classList.remove('hidden');
-    const host = this.matchMode === 'online_host';
-    document.getElementById('debug-controls')?.classList.toggle('hidden', !host);
-    document.getElementById('debug-options')?.classList.toggle('hidden', !host || !this.practiceOptions);
-    document.getElementById('debug-practice')?.setAttribute('aria-pressed', String(Boolean(this.practiceOptions)));
-    if (host && this.practiceOptions) {
-      document.querySelectorAll<HTMLButtonElement>('#debug-options [data-practice]').forEach((button) => {
-        const option = button.dataset.practice as keyof NonNullable<StateSyncPayload['practiceOptions']>;
-        button.setAttribute('aria-pressed', String(this.practiceOptions?.[option] === true));
-      });
-    }
-    const seconds = (time: number) => Math.max(0, time).toFixed(2);
-    const summarise = (fighter: Fighter) => {
-      const label = fighter.state === 'skill' || fighter.state === 'ultimate' ? ' ' + fighter.activeSkillId :
-        fighter.state === 'attack' ? ' M1-' + fighter.comboStep : '';
-      return 'P' + (fighter.slotIndex + 1) + ' ' + fighter.config.name + ' | ' + fighter.state + label +
-        ' [' + seconds(fighter.stateTimer) + 's]\nHP ' + Math.ceil(fighter.hp) + ' · Storm ' +
-        Math.floor(fighter.stormGauge) + '% · inv ' + seconds(fighter.invulnTimer) + 's\nCD 1–4 ' +
-        fighter.skillCooldowns.map(seconds).join(' / ') + ' · assist ' + seconds(this.assistCooldowns[fighter.slotIndex]) +
-        ' · Q ' + (this.zeroCooldowns ? '∞' : this.assistCharges[fighter.slotIndex] + '/2');
-    };
-    const gap = Math.hypot(p1.position.x - p2.position.x, p1.position.z - p2.position.z);
-    const mode = this.matchMode === 'online_host' ? 'HOST' : this.matchMode === 'online_guest' ? 'GUEST' : 'LOCAL';
-    const options = this.practiceOptions;
-    const practiceLabel = options ? '\nTESTE ONLINE · ' +
-      ([options.zeroCd && 'CD Zero', options.fullStorm && 'Storm 100%', options.autoHp && 'Auto-vida'].filter(Boolean).join(' · ') || 'regras padrão') : '';
-    data.textContent = mode + practiceLabel + ' · F2 fechar' + (this.net?.rttMs ? ' · RTT ' + this.net.rttMs + ' ms' : '') +
-      '\nDistância ' + gap.toFixed(2) + ' · Altura Δ ' + Math.abs(p1.position.y - p2.position.y).toFixed(2) +
-      '\n\n' + summarise(p1) + '\n\n' + summarise(p2) +
-      '\n\nÚltimo contato · ' + (this.debugLastContact || '—');
+    data.textContent = this.getDebugFrameLines(p1, p2).join('\n');
+  }
+
+  private getDebugFrameLines(p1: Fighter, p2: Fighter) {
+    const frames = (seconds: number) => Math.max(0, Math.ceil(seconds * 60 - 1e-6)) + 'f';
+    const live = [p1, p2].map(fighter => {
+      const id = 'P' + (fighter.slotIndex + 1) + ' ' + fighter.config.name;
+      const elapsed = fighter.state === 'attack' ? fighter.attackElapsed : fighter.skillElapsed;
+      const startup = fighter.state === 'attack' ? fighter.attackStartup : fighter.skillStartup;
+      if (fighter.state === 'attack' || fighter.state === 'skill' || fighter.state === 'ultimate') {
+        const move = fighter.state === 'attack' ? 'M1-' + fighter.comboStep : fighter.activeSkillId || fighter.state;
+        const phase = elapsed < startup ? 'startup restante ' + frames(startup - elapsed) : 'estado restante ' + frames(fighter.stateTimer);
+        return id + ' · ' + move + ' · ' + phase;
+      }
+      if (fighter.inBlockstun) return id + ' · blockstun ' + frames(fighter.blockstunRemaining);
+      if (fighter.canAct()) return id + ' · livre';
+      return id + ' · ' + fighter.state + ' · ' + frames(fighter.stateTimer);
+    });
+    const metrics = this.debugFrames.metrics;
+    if (!metrics.contact) return [...live, '', 'Aguardando contato'];
+    const details = [metrics.timing, metrics.recovery, metrics.advantage].filter((line): line is string => !!line);
+    return [...live, '', 'P' + this.debugFrameSide + ' · ' + metrics.contact, ...details];
   }
 
   private updateHud(dt: number) {
     if (!this.p1 || !this.p2) return;
     this.updateCombatDebug(dt, this.p1, this.p2);
-    document.getElementById('practice-indicator')?.classList.toggle('hidden', !this.practiceOptions);
 
     this.p1HpTrail = THREE.MathUtils.lerp(this.p1HpTrail, this.p1.hp, Math.min(1, dt * 4.5));
     this.p2HpTrail = THREE.MathUtils.lerp(this.p2HpTrail, this.p2.hp, Math.min(1, dt * 4.5));
@@ -2795,8 +3269,8 @@ export class BattleGame {
     // Skill cooldowns & dynamic Awakening skill names (shows P2's skills when Online Guest!)
     const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
     this.hud.hotbarContainer?.classList.toggle('awakened-active', localFighter.awakened);
-    this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], this.assistCooldowns[0], this.assistCooldownDurations[0], 0);
-    this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], this.assistCooldowns[1], this.assistCooldownDurations[1], 1);
+    this.updateAssistPortrait(this.hud.p1AssistPortrait, this.assistIds[0], 0);
+    this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], 1);
     for (let i = 0; i < 4; i++) {
       const skill = localFighter.activeSkills[i];
       const skillName = skill.name;
@@ -2884,14 +3358,14 @@ export class BattleGame {
 
     // Training Mode Live Telemetry
     if (this.matchMode === 'training') {
+      this.refreshRecordingPanel?.();
+      this.refreshLabOverlay();
+      this.refreshLabInputHistory();
       if (this.trainingLastHitText !== this.lastTpLastHit) {
         this.lastTpLastHit = this.trainingLastHitText;
         if (this.hud.tpLastHit) this.hud.tpLastHit.textContent = this.trainingLastHitText;
       }
-      if (this.trainingFrameDataText !== this.lastTpFrameData) {
-        this.lastTpFrameData = this.trainingFrameDataText;
-        if (this.hud.tpFrameData) this.hud.tpFrameData.textContent = this.trainingFrameDataText;
-      }
+
       const maxComboTxt = `${this.trainingMaxComboDmg} DMG`;
       if (maxComboTxt !== this.lastTpMaxCombo) {
         this.lastTpMaxCombo = maxComboTxt;
@@ -2905,28 +3379,60 @@ export class BattleGame {
     }
   }
 
-  private applyPracticeOptions(dt: number) {
-    if (!this.p1 || !this.p2 || (!this.zeroCooldowns && !this.practiceOptions)) return;
-    for (const fighter of [this.p1, this.p2]) {
-      if (this.zeroCooldowns) fighter.clearPracticeCooldowns();
-      if (this.practiceOptions?.fullStorm && !fighter.awakened) fighter.stormGauge = 100;
-      if (this.practiceOptions?.autoHp && fighter.canAct()) fighter.hp = Math.min(fighter.maxHp, fighter.hp + dt * 1100);
+  private logLabDummy(label: string, result?: boolean | void) {
+    if (this.labInputOptions.enabled) this.labInputs.pulse(1, label, result);
+  }
+
+  private performLabResponse(dummy: Fighter, opponent: Fighter, cb: CombatCallbacks) {
+    const response = this.combatLab.response;
+    if (response === 'm1') {
+      dummy.attackM1(opponent, this.vfx, cb, 'neutral');
+      this.logLabDummy('M1');
+    } else if (response === 'grab') {
+      this.logLabDummy('Agarrão', dummy.startGrab(opponent));
+    } else {
+      const slot = Number(response.at(-1));
+      this.logLabDummy('Skill ' + slot, dummy.useSkill(slot - 1, opponent, this.vfx, cb));
     }
   }
 
   private updateTrainingMode(dt: number, cb: CombatCallbacks) {
     if (!this.p1 || !this.p2) return;
-    if (this.trainingInfStorm && !this.p1.awakened) {
+    const lab = this.combatLab;
+    if (lab.storm === 'infinite' && !this.p1.awakened) {
       this.p1.stormGauge = 100;
     }
-    if (this.trainingAutoHp && this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && (this.p2.state === 'idle' || this.p2.state === 'block')) {
+    if (lab.infiniteGuard) this.p2.guard = this.p2.maxGuard;
+    if (lab.health === 'infinite') this.p2.hp = this.p2.maxHp;
+    if (lab.health === 'regen' && this.comboTimer <= 0 && this.p2.hp < this.p2.maxHp && (this.p2.state === 'idle' || this.p2.state === 'block')) {
       this.p2.hp = Math.min(this.p2.maxHp, this.p2.hp + dt * 1100);
+    }
+
+    if (this.labRecording && (this.labRecording.isRecording || this.labRecording.isPlaying)) {
+      this.updateLabRecording(dt, this.p2, this.p1, cb);
+      return;
     }
 
     // Configurable Dummy Behavior
     const p2InStun = this.p2.state === 'hitstun' || this.p2.state === 'knockdown';
-    if (this.dummyMode === 'block') {
-      this.p2.setBlocking(true);
+    lab.advance(dt, !this.p1.canAct() || p2InStun || this.p2.inBlockstun);
+    if (lab.wakeup !== 'normal' && this.p2.state === 'knockdown' && this.p2.onGround) {
+      const wakeup = lab.wakeup === 'random' ? (['left', 'right', 'back'] as const)[Math.floor(Math.random() * 3)] : lab.wakeup;
+      const away = this._v1.copy(this.p2.position).sub(this.p1.position).setY(0);
+      if (away.lengthSq() < 0.01) away.set(-Math.sin(this.p2.yaw), 0, -Math.cos(this.p2.yaw));
+      if (wakeup !== 'back') away.set(away.z, 0, -away.x).multiplyScalar(wakeup === 'left' ? 1 : -1);
+      this.p2.dash(away.normalize(), this.p1, this.vfx, cb);
+      if (this.p2.state !== 'knockdown') this.logLabDummy('Rolagem ' + wakeup);
+      return;
+    }
+    if (lab.pendingBlockResponse && !this.p2.inBlockstun && this.p2.canAct()) {
+      lab.pendingBlockResponse = false;
+      this.p2.setBlocking(false);
+      this.performLabResponse(this.p2, this.p1, cb);
+      return;
+    }
+    if (this.dummyMode === 'block' || this.dummyMode === 'block_after_hit') {
+      this.p2.setBlocking(this.dummyMode === 'block' || lab.guardWindow > 0, false);
       this.p2.faceTarget(this.p1);
     } else if (this.dummyMode === 'parry') {
       this.p2.faceTarget(this.p1);
@@ -2938,6 +3444,7 @@ export class BattleGame {
       this.dummyActionTimer -= dt;
       if (this.dummyActionTimer <= 0 && this.p2.canAct() && this.p2.onGround) {
         this.dummyActionTimer = 0.85;
+        this.logLabDummy(this.dummyMode === 'jump' ? 'Pulo' : 'Backdash');
         if (this.dummyMode === 'jump') this.p2.jump();
         else this.p2.dash(this._v1.copy(this.p2.position).sub(this.p1.position).setY(0).normalize(), this.p1, this.vfx, cb);
       }
@@ -2948,7 +3455,7 @@ export class BattleGame {
       } else if (this.dummyWasInHitstun && this.p2.canAct()) {
         // Instantly retaliate on first actionable frame to test true-combo gaps!
         this.dummyWasInHitstun = false;
-        this.p2.attackM1(this.p1, this.vfx, cb, 'neutral');
+        this.performLabResponse(this.p2, this.p1, cb);
       }
     } else if (this.dummyMode === 'attack') {
       this.p2.setBlocking(false);
@@ -2960,11 +3467,84 @@ export class BattleGame {
       } else if (this.dummyActionTimer <= 0 && this.p2.canAct()) {
         this.dummyActionTimer = 1.25;
         this.p2.attackM1(this.p1, this.vfx, cb, 'neutral');
+        this.logLabDummy('M1');
       }
     } else {
       this.p2.setBlocking(false);
       this.p2.faceTarget(this.p1);
     }
+  }
+
+  private refreshLabInputHistory() {
+    const element = this.labInputOverlay;
+    if (!element) return;
+    const { enabled, side, rejected } = this.labInputOptions;
+    const visible = enabled && this.running && this.matchMode === 'training';
+    element.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const lines = this.labInputs.format(side, rejected && this.debugVisible);
+    const heading = side === 0 ? 'Inputs · P1' : 'Ações · Dummy';
+    const content = [heading, ...(lines.length ? lines : ['Aguardando comando'])].join('\n');
+    if (element.textContent !== content) element.textContent = content;
+  }
+
+  private refreshLabOverlay() {
+    const element = this.labDataElement;
+    if (!element) return;
+    const visible = this.matchMode === 'training' && this.running && this.labShowData && this.labSelectedMetrics.size > 0;
+    element.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const lines = Object.entries(this.labAnalysis.metrics)
+      .filter(([metric]) => this.labSelectedMetrics.has(metric as LabMetric)).map(([, value]) => value);
+    const summary = lines.join('\n') || 'Aguardando contato';
+    if (element.textContent !== summary) element.textContent = summary;
+  }
+
+  private runSimulationTick(dt: number) {
+    if (this.matchMode !== 'training' || !this.p1 || !this.p2) {
+      this.updateSimulation(dt);
+      return;
+    }
+    const trackFrames = this.debugVisible;
+    if (trackFrames) this.debugFrames.beginTick(0, 0);
+    const p1 = this.p1;
+    const p2 = this.p2;
+    this.labAnalysis.beginTick(p1.stormGauge, this.assistCharges[0]);
+    if (this.labQueuedInputs.length) {
+      const held = this.keys;
+      for (const input of this.labQueuedInputs.splice(0)) {
+        if ('releaseGuard' in input) {
+          p1.setBlocking(false);
+          this.labInputs.release(0, this.keybinds.block);
+          continue;
+        }
+        this.keys = input.held;
+        this.processActionDown(input.code);
+        if (!held.has(input.code)) this.labInputs.release(0, input.code);
+      }
+      this.keys = held;
+    }
+    const { hitboxes, hurtboxes, sweeps } = this.labVolumes;
+    if (hitboxes || hurtboxes || sweeps) {
+      const viewer = this.labViewer ??= new LabCollisionViewer(this.scene);
+      viewer.beginTick();
+      observeCollisionTests((volume) => {
+        if (volume.swept ? sweeps : hitboxes) viewer.sample(volume);
+      }, () => this.updateSimulation(dt));
+      viewer.finishTick([p1, p2], hurtboxes);
+    } else {
+      this.labViewer?.hide();
+      this.updateSimulation(dt);
+    }
+    if (this.labInputOptions.enabled) {
+      this.labInputs.advance();
+      if (p2.wantBlock) this.labInputs.press(1, 'guard', 'Guarda');
+      else this.labInputs.release(1, 'guard');
+      if (this.dummyMode === 'attack' && p2.state === 'move') this.labInputs.press(1, 'forward', '↑');
+      else this.labInputs.release(1, 'forward');
+    }
+    this.labAnalysis.finishTick(p1.stormGauge, this.assistCharges[0]);
+    if (trackFrames) this.debugFrames.finishTick(0, 0);
   }
 
   private updateSimulation(dt: number) {
@@ -3008,7 +3588,7 @@ export class BattleGame {
       this.updateRoundTransition(dt);
     } else if (this.matchMode === 'training') {
       this.updateTrainingMode(dt, cb);
-    } else if (!this.practiceOptions) {
+    } else {
       this.matchTime = Math.max(0, this.matchTime - dt);
       if (this.matchTime <= 0) {
         const p1Pct = this.p1.hp / this.p1.maxHp;
@@ -3019,8 +3599,12 @@ export class BattleGame {
       }
     }
 
-    this.applyPracticeOptions(dt);
-    this.p1.move(this.getMoveVector(), dt, this.p2, this.lockedOn);
+    if (this.zeroCooldowns) {
+      this.p1.clearPracticeCooldowns();
+      this.p2.clearPracticeCooldowns();
+    }
+    const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
+    this.p1.move(playerMove, dt, this.p2, this.lockedOn);
     if (this.matchMode === 'ai') {
       if (this.roundTransitionTimer > 0) {
         // IA apenas se reposiciona / circula durante a contagem regressiva
@@ -3033,11 +3617,12 @@ export class BattleGame {
         this.p2.move(strafe, dt, this.p1, true);
       } else {
         const tower = this.activeTowerRules;
-        this.ai?.update(dt, this.p2, this.p1, this.vfx, cb, tower ? {
-          avoidance: this.towerHazards.avoidanceDirection(this.p2.position, this.p2.arenaRadius),
-          tryAcademyAssist: tower.towerId === ACADEMY_TOWER_ID && this.assistCooldowns[1] <= 0 &&
+        this.ai?.update(dt, this.p2, this.p1, this.vfx, cb, {
+          avoidance: tower ? this.towerHazards.avoidanceDirection(this.p2.position, this.p2.arenaRadius) : null,
+          tryBreaker: () => this.summonAssist(1),
+          tryAcademyAssist: tower?.towerId === ACADEMY_TOWER_ID && this.assistCharges[1] > 0 &&
             this.academyAssistStacks[1] < ACADEMY_MAX_ASSIST_STACKS ? () => this.summonAssist(1) : undefined,
-        } : undefined);
+        });
       }
     } else if (this.matchMode === 'online_host') {
       this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
@@ -3071,10 +3656,13 @@ export class BattleGame {
         this.aiAssistSeenHit = false;
       } else if (!this.aiAssistSeenHit) {
         this.aiAssistSeenHit = true;
-        const assistChance = this.difficulty === 'hard' ? 0.65 : this.difficulty === 'normal' ? 0.35 : 0.12;
-        if (Math.random() < assistChance) this.summonAssist(1);
+        const assistChance = this.difficulty === 'hard' ? 0.65 : this.difficulty === 'normal' ? 0.48 : 0.12;
+        const reserveBreaker = this.difficulty === 'hard' && this.p2.hp < this.p2.maxHp * 0.35 &&
+          this.assistCharges[1] === ASSIST_BREAKER_COST;
+        if (!reserveBreaker && Math.random() < assistChance) this.summonAssist(1);
       }
     }
+    this.rechargeAssists(dt);
     this.updateAssists(dt);
     this.vfx.updateProjectiles(dt);
     this.resolveProjectiles(dt);
@@ -3117,7 +3705,12 @@ export class BattleGame {
     this.rafId = requestAnimationFrame(this.loop);
     const now = performance.now();
     const frameDt = Math.min(0.05, (now - this.lastTime) / 1000);
-    let dt = frameDt;
+    const labClock = this.running && this.matchMode === 'training';
+    const paused = labClock && this.labPaused;
+    const step = paused && this.labStep;
+    this.labStep = false;
+    const clockDt = paused ? (step ? SIMULATION_STEP : 0) : frameDt * (labClock ? this.labSpeed : 1);
+    let dt = clockDt;
     this.lastTime = now;
 
     if (this.onlineDisconnectPaused) {
@@ -3141,16 +3734,17 @@ export class BattleGame {
       if (this.cinematicTimer <= 0) {
         this.hud.cinematicBanner?.classList.add('hidden');
       }
-      dt *= 0.25;
+      if (!step) dt *= 0.25;
     }
 
-    if (this.hitstopTimer > 0) {
-      const paused = Math.min(this.hitstopTimer, dt);
-      this.hitstopTimer -= paused;
+    if (this.hitstopTimer > 0 && dt > 0) {
+      const paused = step ? dt : Math.min(this.hitstopTimer, dt);
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - paused);
       dt -= paused;
       if (dt <= 0) {
         this.renderLocalFighterPositions(1);
-        this.vfx.updateEffects(frameDt);
+        this.vfx.updateEffects(clockDt);
+        if (labClock) this.updateHud(frameDt);
         this.updateCamera(frameDt);
         this.postFx.composer.render();
         return;
@@ -3202,21 +3796,21 @@ export class BattleGame {
           this.previousRenderYaws[1] = this.p2.yaw;
           this.localRenderReady = true;
           this.simulationAccumulator = Math.max(0, this.simulationAccumulator - SIMULATION_STEP);
-          this.updateSimulation(SIMULATION_STEP);
+          this.runSimulationTick(SIMULATION_STEP);
           if (this.hitstopTimer > 0) {
             const paused = Math.min(this.hitstopTimer, this.simulationAccumulator);
             this.hitstopTimer -= paused;
             this.simulationAccumulator -= paused;
           }
         }
-        this.renderLocalFighterPositions(this.hitstopTimer > 0 || this.matchEnded ? 1 :
+        this.renderLocalFighterPositions(paused || this.hitstopTimer > 0 || this.matchEnded ? 1 :
           Math.min(1, this.simulationAccumulator / SIMULATION_STEP));
-        this.updateHud(dt);
+        this.updateHud(frameDt);
       }
     }
 
     this.updateShowcase(dt);
-    this.vfx.updateEffects(this.cinematicTimer > 0 ? frameDt * 0.25 : frameDt);
+    this.vfx.updateEffects(this.cinematicTimer > 0 && !step ? clockDt * 0.25 : clockDt);
     this.updateCamera(frameDt);
     this.postFx.composer.render();
   };
@@ -3225,6 +3819,7 @@ export class BattleGame {
     cancelAnimationFrame(this.rafId);
     this.abortController.abort();
     this.clearFighters();
+    this.labViewer?.dispose();
     this.vfx.dispose();
 
     if (this.showcaseP1Rig) {
