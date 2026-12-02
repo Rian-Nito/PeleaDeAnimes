@@ -88,6 +88,7 @@ interface HudCache {
   p1HpUnder: HTMLElement | null;
   p1HpTrail: HTMLElement | null;
   p1HpText: HTMLElement | null;
+  p1GyroStock: HTMLElement | null;
   p1HpPips: HTMLElement | null;
   p1GuardFill: HTMLElement | null;
   p1StormFill: HTMLElement | null;
@@ -100,6 +101,7 @@ interface HudCache {
   p2HpUnder: HTMLElement | null;
   p2HpTrail: HTMLElement | null;
   p2HpText: HTMLElement | null;
+  p2GyroStock: HTMLElement | null;
   p2HpPips: HTMLElement | null;
   p2GuardFill: HTMLElement | null;
   p2StormFill: HTMLElement | null;
@@ -419,6 +421,7 @@ export class BattleGame {
       p1HpUnder: byId('p1-hp-under'),
       p1HpTrail: byId('p1-hp-trail'),
       p1HpText: byId('p1-hp-text'),
+      p1GyroStock: byId('p1-gyro-stock'),
       p1HpPips: byId('p1-hp-pips'),
       p1GuardFill: byId('p1-guard-fill'),
       p1StormFill: byId('p1-storm-fill'),
@@ -431,6 +434,7 @@ export class BattleGame {
       p2HpUnder: byId('p2-hp-under'),
       p2HpTrail: byId('p2-hp-trail'),
       p2HpText: byId('p2-hp-text'),
+      p2GyroStock: byId('p2-gyro-stock'),
       p2HpPips: byId('p2-hp-pips'),
       p2GuardFill: byId('p2-guard-fill'),
       p2StormFill: byId('p2-storm-fill'),
@@ -1621,6 +1625,7 @@ export class BattleGame {
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
         if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, 0.4);
         else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
+        else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
         else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
         else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
         else if (msg.fx === 'shrine') this.vfx.spawnMalevolentShrine(pos, msg.yaw ?? 0, msg.scale ?? 0.9);
@@ -2061,12 +2066,19 @@ export class BattleGame {
     } else if (code === kb.dash) {
       const lateral = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
       const forwardHeld = this.keys.has(kb.moveUp) && !this.keys.has(kb.moveDown);
-      const mv = this.getMoveVector(this.matchMode !== 'online_guest');
+      const applyMirror = this.matchMode !== 'online_guest';
+      const mv = this.getMoveVector(applyMirror, !this.lockedOn);
+      const neutral = mv.lengthSq() < 0.01;
+      if (!this.lockedOn && neutral) {
+        mv.copy(this._camForward);
+        if (applyMirror && this.mirrorMovementInverted) mv.negate();
+      }
+      const forwardDash = forwardHeld || (!this.lockedOn && neutral);
       if (this.matchMode === 'online_guest') {
-        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardHeld ? 0 : lateral, forward: forwardHeld });
+        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash });
       } else {
-        this.p1.dash(mv, this.p2, this.vfx, this.combatCallbacks, forwardHeld ? 0 : lateral, this.lockedOn,
-          forwardHeld && !this.mirrorMovementInverted);
+        this.p1.dash(mv, this.p2, this.vfx, this.combatCallbacks, forwardDash ? 0 : lateral, this.lockedOn,
+          forwardDash && !this.mirrorMovementInverted);
       }
     } else if (this.roundTransitionTimer > 0) {
       return;
@@ -3257,9 +3269,16 @@ export class BattleGame {
       trailEl.style.width = `${Math.max(fillPct, trailPct)}%`;
     }
     if (textEl) {
-      const balls = (isP1 ? this.p1 : this.p2)?.gyro;
-      const stock = balls ? '  •  ' + '●'.repeat(balls.stock) + '○'.repeat(2 - balls.stock) : '';
-      textEl.textContent = `${Math.ceil(hp)} / ${maxHp}  •  x${remainingBars}${stock}`;
+      textEl.textContent = `${Math.ceil(hp)} / ${maxHp}  •  x${remainingBars}`;
+    }
+    const stockEl = isP1 ? this.hud.p1GyroStock : this.hud.p2GyroStock;
+    if (stockEl) {
+      const gyro = (isP1 ? this.p1 : this.p2)?.gyro;
+      stockEl.hidden = !gyro;
+      if (gyro && stockEl.dataset.stock !== String(gyro.stock)) {
+        stockEl.dataset.stock = String(gyro.stock);
+        stockEl.setAttribute('aria-label', `${gyro.stock} de 2 Steel Balls disponíveis`);
+      }
     }
 
     // Only rebuild stock pips DOM when bar count changes

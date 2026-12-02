@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSpinRibbon } from './fighters/gyro/spinRibbon';
 import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fighters/itadori/effectModels';
 import type { Fighter } from './fighter';
 import type { FxEventPayload } from './net';
@@ -221,6 +222,30 @@ export class VfxManager {
         else burst.dispose();
       },
     });
+  }
+
+  public spawnGyroSpinStrike(pos: THREE.Vector3, yaw: number, color: number, scale: number) {
+    this.emitFx({ fx: 'gyro_spin', x: pos.x, y: pos.y, z: pos.z, yaw, color, scale });
+    const mesh = new THREE.Group();
+    mesh.position.copy(pos);
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.set(Math.PI / 2, yaw, 0);
+    const geometry = createSpinRibbon(0.67, 0.18, 1.28, 0.09);
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.88,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    for (const offset of [0, Math.PI]) {
+      const ribbon = new THREE.Mesh(geometry, material);
+      ribbon.rotation.y = offset;
+      mesh.add(ribbon);
+    }
+    const startScale = scale * 0.58;
+    mesh.scale.setScalar(startScale);
+    this.scene.add(mesh);
+    this.items.push({ mesh, age: 0, maxAge: 0.22, update: (dt, progress) => {
+      mesh.rotateY(dt * 16);
+      mesh.scale.setScalar(startScale * (1 + progress * 0.48));
+      material.opacity = 0.88 * (1 - progress);
+    }, release: () => { geometry.dispose(); material.dispose(); } });
   }
 
   public spawnSlashArc(pos: THREE.Vector3, yaw: number, color: number, scale = 2.4) {

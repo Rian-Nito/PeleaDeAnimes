@@ -428,3 +428,41 @@
 #hud #debug-close { cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--hud-line); border-radius: 4px; padding: 3px 5px; }
 #hud #debug-frames { margin-top: 8px; }
 #hud #debug-frames summary { cursor: pointer; margin-bottom: 4px; }
+
+#hud .gyro-stock {
+  display: flex;
+  align-items: center;
+  gap: .48rem;
+  width: fit-content;
+  margin-top: .3rem;
+  color: #b8f7df;
+  font: 700 clamp(.52rem, 1vw, .7rem)/1 var(--hud-font);
+  letter-spacing: .08em;
+}
+
+#hud .gyro-stock[hidden] { display: none; }
+
+#hud:not(.guest-view) .p2-hud .gyro-stock,
+#hud.guest-view .p1-hud .gyro-stock {
+  margin-left: auto;
+  flex-direction: row-reverse;
+}
+
+#hud .gyro-stock-pips {
+  display: flex;
+  gap: .28rem;
+}
+
+#hud .gyro-stock-pips i {
+  width: .8rem;
+  height: .8rem;
+  border: 1px solid #629784;
+  border-radius: 50%;
+  background: #0d2422;
+}
+
+#hud .gyro-stock[data-stock="2"] i,
+#hud .gyro-stock[data-stock="1"] i:first-child {
+  background: radial-gradient(circle at 33% 28%, #e2ffea, #6cddac 43%, #247857 78%);
+  box-shadow: 0 0 6px #56d69a88;
+}

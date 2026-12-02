@@ -3,10 +3,11 @@ import { sound } from '../../audio';
 import type { CombatCallbacks, Fighter } from '../../fighter';
 import type { ComboRoute, SkillDef } from '../../types';
 import type { VfxManager } from '../../vfx';
-import { sweptHitboxIntersectsFighter } from '../../hitboxes';
+import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../hitboxes';
 import { gyroTuning as t } from './config';
+import { createSpinRibbon } from './spinRibbon';
 
-type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'barrage' | 'lesson' | 'breaker';
+type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'lesson' | 'breaker';
 interface Ball {
   id: number;
   phase: Phase;
@@ -18,28 +19,40 @@ interface Ball {
   damage: number;
   hit: boolean;
   startsCooldown: boolean;
+  hooking?: boolean;
+  goldenSetup?: boolean;
 }
 export interface GyroSnapshot {
   stock: number;
   mounted: boolean;
-  balls: { id: number; phase: Phase; position: [number, number, number]; velocity: [number, number, number]; warning: boolean }[];
+  balls: { id: number; phase: Phase; position: [number, number, number]; velocity: [number, number, number]; warning: boolean; goldenSetup?: boolean }[];
 }
 
 const radius = 0.33;
+const isGroundSpin = (phase: Phase) => phase === 'setup' || phase === 'rolling';
 const isGoldenSpin = (phase: Phase) => phase === 'golden' || phase === 'breaker';
-const isTransient = (phase: Phase) => isGoldenSpin(phase) || phase === 'barrage' || phase === 'lesson';
+const isTransient = (phase: Phase) => isGoldenSpin(phase) || phase === 'lesson';
 const normal = 0x56d69a;
 const golden = 0xffc04e;
+const recallColor = 0x9cf1ff;
+const recallRadius = t.groundSpinRadius * t.recallRadiusMultiplier;
+const recallRise = t.groundSpinRise * t.recallRiseMultiplier;
 
 export class SteelBalls {
   private readonly group = new THREE.Group();
   private readonly sphere = new THREE.IcosahedronGeometry(radius, 1);
   private readonly breakerBody = new THREE.ConeGeometry(0.44, 0.85, 7);
+  private readonly spinRibbon = createSpinRibbon(t.groundSpinRadius, t.groundSpinRise, 1.6, 0.10);
+  private readonly recallRibbon = createSpinRibbon(recallRadius, recallRise, 1.9, 0.16);
+  private readonly spinMaterials = [normal, golden, recallColor].map(color => new THREE.MeshBasicMaterial({
+    color, side: THREE.DoubleSide, transparent: true, opacity: color === recallColor ? 0.78 : 0.55, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }));
   private readonly ring = new THREE.TorusGeometry(radius * 1.05, 0.047, 6, 18);
   private readonly material = new THREE.MeshStandardMaterial({ color: 0x556563, metalness: 0.55, roughness: 0.4 });
   private readonly glow = new THREE.MeshBasicMaterial({ color: normal });
   private readonly gold = new THREE.MeshBasicMaterial({ color: golden });
-  private readonly recallGlow = new THREE.MeshBasicMaterial({ color: 0x9cf1ff });
+  private readonly recallGlow = new THREE.MeshBasicMaterial({ color: recallColor });
   private readonly neutralGlow = new THREE.MeshBasicMaterial({ color: 0xaab6ad });
   private readonly balls: Ball[] = [];
   private sequence = 0;
@@ -80,7 +93,7 @@ export class SteelBalls {
   dispose() {
     this.reset();
     this.group.removeFromParent();
-    for (const resource of [this.sphere, this.breakerBody, this.ring, this.material, this.glow, this.gold, this.recallGlow, this.neutralGlow]) resource.dispose();
+    for (const resource of [this.sphere, this.breakerBody, this.ring, this.spinRibbon, this.recallRibbon, ...this.spinMaterials, this.material, this.glow, this.gold, this.recallGlow, this.neutralGlow]) resource.dispose();
   }
 
   private setMounted(mounted: boolean) {
@@ -136,7 +149,14 @@ export class SteelBalls {
     }
     const mesh = new THREE.Group();
     const spinCore = phase === 'breaker' ? new THREE.Mesh(this.breakerBody, this.gold) : new THREE.Mesh(this.sphere, this.material);
-    mesh.add(spinCore, new THREE.Mesh(this.ring, this.glow));
+    const wind = new THREE.Group();
+    wind.visible = false;
+    for (let strand = 0; strand < 3; strand++) {
+      const ribbon = new THREE.Mesh(this.spinRibbon, this.spinMaterials[0]);
+      ribbon.rotation.y = strand * Math.PI * 2 / 3;
+      wind.add(ribbon);
+    }
+    mesh.add(spinCore, new THREE.Mesh(this.ring, this.glow), wind);
     mesh.position.copy(position);
     this.group.add(mesh);
     const ball: Ball = { id, phase, mesh, velocity, remaining: t.lifespan,
@@ -168,8 +188,7 @@ export class SteelBalls {
     this.inventory--;
     const velocity = this.forward().multiplyScalar(route === 'neutral' ? 14 : 9);
     velocity.y = route === 'up' ? 13 : route === 'down' ? -16 : 2;
-    const ball = this.spawn('falling', this.muzzle(), velocity);
-    ball.contact = t.repeat;
+    this.spawn('falling', this.muzzle(), velocity);
   }
 
   execute(skill: SkillDef, damage: number, awakened: boolean, vfx: VfxManager) {
@@ -189,7 +208,9 @@ export class SteelBalls {
         for (const ball of this.balls) {
           if (ball.phase !== 'setup') continue;
           this.transition(ball, 'recall');
+          ball.contact = 0;
           ball.damage = damage;
+          vfx.spawnShockwave(ball.mesh.position, recallColor, recallRadius, 0.24);
         }
         break;
       }
@@ -232,27 +253,35 @@ export class SteelBalls {
     this.spawn('lesson', this.muzzle(), direction.multiplyScalar(t.lessonSpeed), damage);
   }
 
-  barrage(i: number, awakened: boolean, damage: number) {
+  barrage(i: number, damage: number, target?: THREE.Vector3, vfx?: VfxManager) {
     const origin = this.muzzle();
-    const offset = (i - (t.barrageBalls - 1) / 2) * 0.14;
-    const angle = this.owner.yaw + offset;
-    const speed = awakened ? 17 : 10 + i;
-    const velocity = new THREE.Vector3(Math.sin(angle) * speed, awakened ? 0 : 3 + i % 3, Math.cos(angle) * speed);
-    this.spawn(awakened ? 'barrage' : 'falling', origin, velocity, damage);
-  }
-
-  private endBarrage(ball: Ball) {
-    if (!t.goldenBarragePersists) { this.remove(ball); return; }
-    const persistent = this.balls.filter(other => !isTransient(other.phase));
-    if (persistent.length >= t.fieldLimit) this.remove(persistent[0]);
-    this.transition(ball, 'falling');
-    ball.damage = 0;
-    ball.velocity.multiplyScalar(0.35);
+    const spread = i - (t.barrageBalls - 1) / 2;
+    const offset = spread * (target ? 0.10 : 0.14);
+    const delta = target?.clone().sub(origin);
+    const angle = (delta ? Math.atan2(delta.x, delta.z) : this.owner.yaw) + offset;
+    const speed = target ? t.goldenBarrageSpeed : 10 + i;
+    const flight = delta ? THREE.MathUtils.clamp(Math.hypot(delta.x, delta.z) / speed + spread * 0.035, 0.42, 1.05) : 0;
+    const lift = delta ? t.gravity * flight / 2 - (origin.y - radius) / flight : 3 + i % 3;
+    const velocity = new THREE.Vector3(Math.sin(angle) * speed, lift, Math.cos(angle) * speed);
+    const ball = this.spawn('falling', origin, velocity, damage);
+    if (target) {
+      ball.goldenSetup = true;
+      vfx?.spawnHitSparks(origin, golden, 8);
+    }
   }
 
   private steer(ball: Ball, direction: THREE.Vector3, speed: number, response: number, dt: number) {
     if (direction.lengthSq() < 0.001) return;
     ball.velocity.lerp(direction.normalize().multiplyScalar(speed), 1 - Math.exp(-response * dt));
+  }
+
+  private guideHook(ball: Ball, target: THREE.Vector3, speed: number, dt: number) {
+    const direction = target.clone().sub(ball.mesh.position);
+    if (direction.lengthSq() < 0.001 || ball.velocity.lengthSq() < 0.001) return;
+    const heading = ball.velocity.clone().normalize();
+    const turn = new THREE.Quaternion().setFromUnitVectors(heading, direction.normalize());
+    const step = new THREE.Quaternion().rotateTowards(turn, t.guideHookTurn * dt);
+    ball.velocity.copy(heading.applyQuaternion(step)).multiplyScalar(t.guideHookSpeed * speed);
   }
 
   update(dt: number, enemy: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
@@ -272,6 +301,8 @@ export class SteelBalls {
         if (!this.held || ball.phaseAge >= t.guideDuration || !['idle', 'move', 'jump', 'skill'].includes(this.owner.state)) {
           this.transition(ball, 'falling');
           ball.velocity.multiplyScalar(0.55);
+        } else if (ball.hooking) {
+          this.guideHook(ball, enemy.position.clone().add(new THREE.Vector3(0, 1.15 * enemy.hurtboxScale, 0)), speed, dt);
         } else {
           this.steer(ball, this.aim.clone(), t.guideSpeed * speed, t.guideTurn, dt);
         }
@@ -290,11 +321,9 @@ export class SteelBalls {
         ball.velocity.copy(toOwner.normalize()).multiplyScalar(t.recallSpeed * speed);
         p.y = radius;
       }
-      if (ball.phase === 'ricochet' || ball.phase === 'barrage') {
-        const seeking = ball.phase === 'ricochet';
-        if (seeking && (ball.phaseAge >= t.ricochetDuration || enemy.hp <= 0)) this.settle(ball);
-        else if (!seeking && ball.phaseAge >= t.barrageHomingDuration) { this.endBarrage(ball); continue; }
-        else this.steer(ball, enemy.position.clone().sub(p).setY(seeking ? 0 : enemy.position.y + 1.15 - p.y),
+      if (ball.phase === 'ricochet') {
+        if (ball.phaseAge >= t.ricochetDuration || enemy.hp <= 0) this.settle(ball);
+        else this.steer(ball, enemy.position.clone().sub(p).setY(0),
           t.ricochetSpeed * speed, t.ricochetTurn, dt);
       }
       if ((isGoldenSpin(ball.phase) && ball.phaseAge >= t.goldenRange / t.goldenSpeed) ||
@@ -327,33 +356,56 @@ export class SteelBalls {
           this.transition(ball, 'rolling');
         }
       }
+      if (ball.phase === 'guided' && !ball.hooking) {
+        const travel = p.clone().sub(before);
+        const toTarget = enemy.position.clone().add(new THREE.Vector3(0, 1.15 * enemy.hurtboxScale, 0)).sub(before);
+        const along = toTarget.dot(travel);
+        const travelSq = travel.lengthSq();
+        if (along >= 0 && along < travelSq &&
+            p.distanceToSquared(toTarget.add(before)) <= t.guidePassRadius ** 2) {
+          ball.hooking = true;
+          vfx.spawnHitSparks(p, this.owner.awakened ? golden : normal, 6);
+        }
+      }
       if (ball.phase === 'setup' && p.distanceToSquared(this.owner.position) < t.pickup ** 2) {
         if (this.stock < t.inventory) { this.inventory++; this.remove(ball); continue; }
       }
       if (isGoldenSpin(ball.phase)) {
         const setups = this.assistOwner ? this.assistOwner.gyro?.balls ?? [] : this.balls;
         for (const setup of setups) {
-          if (setup.phase !== 'setup') continue;
-          const delta = p.clone().sub(before);
-          const fraction = THREE.MathUtils.clamp(setup.mesh.position.clone().sub(before).dot(delta) / Math.max(0.001, delta.lengthSq()), 0, 1);
-          if (before.clone().addScaledVector(delta, fraction).distanceToSquared(setup.mesh.position) > 1.85 ** 2) continue;
+          if (!isGroundSpin(setup.phase)) continue;
+          const center = setup.mesh.position;
+          const near = sweptSphereContact(before.clone().sub(center).setY(0), p.clone().sub(center).setY(0),
+            t.ricochetTriggerRadius);
+          if (near === null || THREE.MathUtils.lerp(before.y, p.y, near) - center.y > t.ricochetTriggerHeight) continue;
+
+          if (setup.startsCooldown) (this.assistOwner?.gyro ?? this).startGuidedCooldown(setup);
           this.transition(setup, 'ricochet');
           setup.damage = t.ricochetDamage;
-          setup.velocity.copy(ball.velocity).setY(0).clampLength(0, t.ricochetSpeed);
+          setup.contact = 0;
+          setup.velocity.copy(enemy.position).sub(center).setY(0).normalize().multiplyScalar(t.ricochetSpeed);
           if (t.refreshRicochet) setup.remaining = t.lifespan;
           vfx.spawnHitSparks(setup.mesh.position, golden, 5);
         }
       }
-      const passive = ball.phase === 'setup';
+      const passive = isGroundSpin(ball.phase);
       const canHit = passive || ball.phase === 'guided' || ball.phase === 'recall' ||
-        ball.phase === 'ricochet' || isGoldenSpin(ball.phase) || ball.phase === 'barrage' ||
+        ball.phase === 'ricochet' || isGoldenSpin(ball.phase) ||
         (ball.phase === 'falling' && ball.damage > 0 && !ball.startsCooldown);
       const lesson = ball.phase === 'lesson';
       const special = isGoldenSpin(ball.phase) || lesson;
-      const hitRadius = t.radius * (ball.phase === 'recall' ? t.recallRadius : 1) * (awakened ? t.awakenedRadius : 1);
-      if ((canHit || lesson) && !ball.hit && ball.contact <= 0 && (special || this.contactLock <= 0) &&
-          sweptHitboxIntersectsFighter(before, p, hitRadius, enemy.position, enemy.hurtboxScale)) {
-        const damage = passive ? t.contactDamage * this.owner.damageMult : ball.damage;
+      const power = ball.goldenSetup ? t.goldenSetupScale : awakened ? t.awakenedRadius : 1;
+      const recalling = ball.phase === 'recall';
+      const spinTop = passive || recalling ? p.clone().add(new THREE.Vector3(0, (recalling ? recallRise : t.groundSpinRise) * power, 0)) : null;
+      const spinRadius = (recalling ? recallRadius : t.groundSpinRadius) * power;
+      const intersects = (target: Fighter) => {
+        if (!spinTop) return sweptHitboxIntersectsFighter(before, p, t.radius * power, target.position, target.hurtboxScale);
+        if (segmentHitboxIntersectsFighter(p, spinTop, spinRadius, target.position, target.hurtboxScale)) return true;
+        return recalling && sweptHitboxIntersectsFighter(before, p, spinRadius, target.position, target.hurtboxScale);
+      };
+      const contactReady = !ball.hit && ball.contact <= 0 && (special || this.contactLock <= 0);
+      if ((canHit || lesson) && contactReady && intersects(enemy)) {
+        const damage = passive ? (ball.goldenSetup ? t.goldenSetupDamage : t.contactDamage) * this.owner.damageMult : ball.damage;
         const impulse = enemy.position.clone().sub(p).setY(0).normalize().multiplyScalar(special ? 20 : passive ? 2 : 4);
         const result = enemy.receiveHit(this.owner, Math.round(damage), impulse, special, vfx, cb, false,
           { hitstun: lesson ? this.owner.config.ultimateSequence.baseHitstun : passive ? 0.14 : ball.phase === 'recall' ? 0.43 : 0.31,
@@ -361,9 +413,9 @@ export class SteelBalls {
             feelScale: passive ? 0.4 : 1, detached: passive || ball.phase === 'recall' || ball.phase === 'ricochet' });
         if (result !== 'ignored') {
           ball.hit = !passive;
-          ball.contact = t.repeat;
+          ball.contact = passive ? t.groundContactRepeat : t.repeat;
           this.contactLock = t.contactInterval;
-          if (result === 'hit' && (awakened || ball.phase === 'barrage' || ball.phase === 'breaker')) {
+          if (result === 'hit' && (awakened || ball.phase === 'breaker')) {
             enemy.applyGyroAging();
             vfx.spawnHitSparks(enemy.position.clone().add(new THREE.Vector3(0, 1.2, 0)), golden, 5);
           }
@@ -373,13 +425,12 @@ export class SteelBalls {
             continue;
           }
           if (ball.phase === 'ricochet') this.settle(ball);
-          if (ball.phase === 'barrage') { this.endBarrage(ball); continue; }
         }
-      } else if (canHit && !ball.hit && enemyAssist?.canInterruptAssist &&
-          sweptHitboxIntersectsFighter(before, p, hitRadius, enemyAssist.position, enemyAssist.hurtboxScale) &&
+      } else if (canHit && contactReady && enemyAssist?.canInterruptAssist && intersects(enemyAssist) &&
           enemyAssist.interruptAssist(vfx, cb)) {
         ball.hit = !passive;
-        ball.contact = t.repeat;
+        ball.contact = passive ? t.groundContactRepeat : t.repeat;
+        this.contactLock = t.contactInterval;
       }
       this.renderBall(ball, dt, ball.remaining <= t.warning);
     }
@@ -390,17 +441,31 @@ export class SteelBalls {
       ball.mesh.children[0].rotation.z += dt * 9;
       ball.mesh.children[0].rotation.x += dt * 12;
     }
+    const wind = ball.mesh.children[2];
+    const recalling = ball.phase === 'recall';
+    wind.visible = isGroundSpin(ball.phase) || recalling;
+    if (wind.visible) {
+      wind.rotation.y += dt * (recalling ? 16 : 9);
+      wind.scale.setScalar(ball.goldenSetup ? t.goldenSetupScale : this.owner.awakened ? t.awakenedRadius : 1);
+      for (const strand of wind.children as THREE.Mesh[]) {
+        strand.geometry = recalling ? this.recallRibbon : this.spinRibbon;
+        strand.material = this.spinMaterials[ball.goldenSetup || this.owner.awakened ? 1 : recalling ? 2 : 0];
+      }
+      ball.mesh.children[0].rotation.y -= dt * 16;
+    }
+    if (ball.goldenSetup && ball.phase === 'falling') ball.mesh.children[0].rotation.x += dt * 22;
     const ring = ball.mesh.children[1] as THREE.Mesh;
     ring.rotation.x += dt * 7;
     ring.rotation.y += dt * 11;
     ring.scale.setScalar(ball.phase === 'recall' ? 2 : warning ? 1 + 0.22 * Math.sin(ball.phaseAge * 21) : 1);
     ring.material = ball.phase === 'return' ? this.neutralGlow : ball.phase === 'recall' ? this.recallGlow :
-      this.owner.awakened || isTransient(ball.phase) || ball.phase === 'ricochet' ? this.gold : this.glow;
+      ball.goldenSetup || this.owner.awakened || isTransient(ball.phase) || ball.phase === 'ricochet' ? this.gold : this.glow;
   }
 
   snapshot(): GyroSnapshot {
     return { stock: this.stock, mounted: this.mounted, balls: this.balls.map(ball => ({
       id: ball.id, phase: ball.phase, position: ball.mesh.position.toArray(), velocity: ball.velocity.toArray(), warning: ball.remaining <= t.warning,
+      ...(ball.goldenSetup ? { goldenSetup: true } : {}),
     })) };
   }
 
@@ -413,6 +478,7 @@ export class SteelBalls {
       const ball = this.balls.find(local => local.id === remote.id) ??
         this.spawn(remote.phase, position, new THREE.Vector3(), 0, remote.id);
       ball.phase = remote.phase;
+      ball.goldenSetup = remote.goldenSetup;
       this.sequence = Math.max(this.sequence, remote.id);
       ball.velocity.fromArray(remote.velocity);
       ball.phaseAge += 1 / 30;

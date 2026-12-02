@@ -103,6 +103,7 @@ export type FxEventPayload = {
   | 'shockwave'
   | 'sparks'
   | 'slash'
+  | 'gyro_spin'
   | 'quake'
   | 'afterimage'
   | 'rocks'

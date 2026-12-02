@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SteelBalls } from './fighters/gyro/steelBalls';
-import { gyroTuning } from './fighters/gyro/config';
+import { gyroGoldenBarrage, gyroTuning } from './fighters/gyro/config';
 import { ActionState, AssistConfig, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef } from './types';
 import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
@@ -70,7 +70,7 @@ export class Fighter {
   public gyroAging = 0;
   public gyroCinematicConfirmed = false;
   public gyroUltimateName = '';
-  private gyroBarrage: { launched: number; golden: boolean; next: number } | null = null;
+  private gyroBarrage: { launched: number; next: number; goldenTarget?: Fighter } | null = null;
 
   private updateGyroPose() {
     if (!this.gyro || !this.rig.mountLimbs) return;
@@ -88,6 +88,22 @@ export class Fighter {
         rightForearm.rotation.x = -0.4;
         this.rig.rightLeg.rotation.x = 0.1;
       }
+    }
+    if (this.state === 'attack' && !this.gyro.mounted) {
+      const windup = this.attackElapsed < this.attackStartup;
+      const phase = windup ? this.attackElapsed / this.attackStartup :
+        1 - Math.min(1, (this.attackElapsed - this.attackStartup) / Math.max(0.01, this.attackDuration - this.attackStartup));
+      const leftSwing = this.comboStep === 2;
+      const arm = leftSwing ? leftArm : rightArm;
+      const forearm = leftSwing ? leftForearm : rightForearm;
+      const side = leftSwing ? -1 : 1;
+      body.rotation.y = side * phase * (windup ? -0.95 : 1.05);
+      arm.rotation.z = side * phase * (windup ? -0.86 : 0.68);
+      const releaseAngle = this.comboStep === this.comboLength
+        ? this.comboRoute === 'up' ? -2.45 : this.comboRoute === 'down' ? -0.48 : -1.53
+        : this.comboStep === 3 ? -2.02 : -1.38;
+      arm.rotation.x = THREE.MathUtils.lerp(-0.42, windup ? -0.64 : releaseAngle, phase);
+      forearm.rotation.x = THREE.MathUtils.lerp(-0.8, windup ? -1.72 : -0.26, phase);
     }
     if (throwing) {
       const wind = Math.min(1, this.skillElapsed / Math.max(0.01, this.skillStartup));
@@ -534,14 +550,15 @@ export class Fighter {
 
   public get activeUltimate() {
     if (this.gyro) {
-      const golden = this.awakened || this.stormGauge >= 100;
+      const golden = this.awakened;
       const base = golden ? this.config.awakenedUltimate ?? this.config.ultimate : this.config.ultimate;
       const name = this.state === 'ultimate' && this.gyroUltimateName ? this.gyroUltimateName :
-        this.gyro.mounted ? (golden ? 'Infinite Rotation' : 'Lesson 5') : base.name;
+        this.gyro.mounted ? (this.awakened ? 'Infinite Rotation' : 'Lesson 5') :
+          this.awakened ? gyroGoldenBarrage.name : base.name;
       const variant = this.state === 'ultimate' && this.gyroUltimateName
-        ? ['Golden Barrage', 'Infinite Rotation'].includes(name) ? this.config.awakenedUltimate ?? base : this.config.ultimate
+        ? [gyroGoldenBarrage.name, 'Infinite Rotation'].includes(name) ? this.config.awakenedUltimate ?? base : this.config.ultimate
         : base;
-      return { ...variant, name, shortName: name };
+      return name === gyroGoldenBarrage.name ? { ...variant, ...gyroGoldenBarrage } : { ...variant, name, shortName: name };
     }
     const useTrue = this.awakened || (this.state === 'ultimate' && this.pendingUltIsTrue);
     return useTrue && this.config.awakenedUltimate
@@ -858,7 +875,9 @@ export class Fighter {
     const horizontalGap = Math.hypot(toOpp.x, toOpp.z);
     const inputMagnitude = Math.hypot(dir.x, dir.z);
     const forwardInput = (dir.x * toOpp.x + dir.z * toOpp.z) > inputMagnitude * horizontalGap * 0.8;
-    const wantsApproach = Math.abs(lateralInput) <= 0.5 && (inputMagnitude < 0.1 || forwardInput || forwardHeld);
+    const wantsApproach = lockedOn && Math.abs(lateralInput) <= 0.5 &&
+      (inputMagnitude < 0.1 || forwardInput || forwardHeld);
+    const freeForward = !lockedOn && Math.abs(lateralInput) <= 0.5 && (inputMagnitude < 0.1 || forwardHeld);
     const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
     if (isCancel && this.stormGauge < 10) return;
     if (isCancel) {
@@ -879,7 +898,7 @@ export class Fighter {
     this.dashTracksTarget = isCancel || wantsApproach;
     this.dashChasesAir = this.dashTracksTarget && distToOpp < 24 &&
       (opponentLaunched || (!this.onGround && !opponent.onGround && opponent.position.y > 0.35));
-    this.dashContactPending = this.dashTracksTarget && this.onGround && !this.dashChasesAir && !isCancel;
+    this.dashContactPending = (this.dashTracksTarget || freeForward) && this.onGround && !this.dashChasesAir && !isCancel;
     if (!this.dashContactPending) this.invulnTimer = 0.14;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
@@ -906,7 +925,8 @@ export class Fighter {
         this.comboResetTimer = 1.2;
       }
     } else {
-      const dashDir = dir.clone().setY(0).normalize();
+      const dashDir = inputMagnitude >= 0.1 ? dir.clone().setY(0).normalize() :
+        new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
       this.yaw = lockedOn
         ? targetHeading(this.position, opponent.position, this.yaw)
         : Math.atan2(dashDir.x, dashDir.z);
@@ -1096,7 +1116,10 @@ export class Fighter {
     } else if (firstSample && event.definition.swingScale !== 0) {
       const arcScale = event.definition.swingScale ??
         (this.config.id === 'whitebeard' ? 1.35 : 1.0) * (isFinisher ? 3.5 : 2.1);
-      vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
+      if (this.gyro) {
+        const direction = this.comboStep === 2 ? -0.64 : this.comboStep === 3 ? 0.46 : 0;
+        vfx.spawnGyroSpinStrike(swingPos, this.yaw + direction, this.awakened ? this.config.awakening.colorHex : this.config.accentHex, arcScale);
+      } else vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
       // Tactile air whoosh (+ metallic Murakumogiri steel ring on Whitebeard Bisento swings!)
       sound.swing(isFinisher || this.config.id === 'whitebeard', this.config.id === 'whitebeard');
     }
@@ -1780,7 +1803,7 @@ export class Fighter {
     if (!this.canAct() && !this.canComboCancel('ultimate')) return false;
 
     if (this.gyro?.guiding || this.hp <= 0) return false;
-    const isTrueUlt = this.awakened || (!!this.gyro && this.stormGauge >= 100);
+    const isTrueUlt = this.awakened;
     const gyroBarraging = this.gyro && !this.gyro.mounted;
     if (this.gyro) this.gyroUltimateName = this.activeUltimate.name;
     if (!isTrueUlt && this.stormGauge < 50) return false;
@@ -1816,7 +1839,7 @@ export class Fighter {
     this.velocity.set(0, 0, 0);
 
     if (gyroBarraging) {
-      this.gyroBarrage = { launched: 0, golden: isTrueUlt, next: this.pendingUltTimer };
+      this.gyroBarrage = { launched: 0, next: this.pendingUltTimer, goldenTarget: isTrueUlt ? opponent : undefined };
       this.stateTimer = this.pendingUltTimer + gyroTuning.barrageBalls * gyroTuning.barrageInterval + 0.42;
       this.pendingUltTimer = 0;
       this.pendingUltTarget = null;
@@ -2778,8 +2801,8 @@ export class Fighter {
       else {
         barrage.next -= dt;
         if (barrage.next <= 0) {
-          const ult = barrage.golden ? this.config.awakenedUltimate ?? this.config.ultimate : this.config.ultimate;
-          this.gyro.barrage(barrage.launched++, barrage.golden, Math.round(ult.damage / gyroTuning.barrageBalls));
+          this.gyro.barrage(barrage.launched++, Math.round(this.activeUltimate.damage / gyroTuning.barrageBalls),
+            barrage.goldenTarget?.position, vfx);
           barrage.next += gyroTuning.barrageInterval;
           if (barrage.launched >= gyroTuning.barrageBalls) this.gyroBarrage = null;
         }

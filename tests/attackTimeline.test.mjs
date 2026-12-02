@@ -623,7 +623,7 @@ test('forward dash adjusts its course in the air and stops short of a moving opp
   attacker.state = 'jump';
   target.state = 'hitstun';
   target.stateTimer = 0.8;
-  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 0, false, true);
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 0, true, true);
   run(match, 3);
   target.position.x = 1.3;
   run(match, 10);
@@ -1810,7 +1810,7 @@ test('Valkyrie starts its cooldown on dismount and reset clears Gyro state', () 
   assert.equal(attacker.speedMult, 1.35);
   assert.equal(attacker.activeUltimate.name, 'Lesson 5');
   attacker.stormGauge = 100;
-  assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
+  assert.equal(attacker.activeUltimate.name, 'Lesson 5');
   assert.equal(attacker.useSkill(2, target, vfx, cb), true);
   run(match, 27);
   assert.equal(attacker.gyro.mounted, false);
@@ -1861,7 +1861,7 @@ test('return deadline, field cap and full inventory are deterministic', () => {
   const match = makeMatch(undefined, 'neutral', true, 'gyro');
   const { attacker, target } = match;
   target.position.set(-21, 0, 0);
-  for (let i = 0; i < 12; i++) attacker.gyro.barrage(i % 6, false, 38);
+  for (let i = 0; i < 12; i++) attacker.gyro.barrage(i % 6, 38);
   assert.deepEqual(attacker.gyro.snapshot().balls.map(ball => ball.id), [5, 6, 7, 8, 9, 10, 11, 12]);
   run(match, 1700);
   assert.ok(attacker.gyro.snapshot().balls.some(ball => ball.warning));
@@ -1896,7 +1896,8 @@ test('Infinite Rotation confirms before cut-in and a miss incurs recovery', () =
     cb.onCinematic = (_fighter, mode) => cinematics.push(mode);
     attacker.gyro.applySnapshot({ stock: 2, mounted: true, balls: [] });
     target.position.set(0, 0, confirm ? 6 : 30);
-    attacker.stormGauge = 100;
+    attacker.awakened = true;
+    attacker.awakeningTimer = 12;
     assert.equal(attacker.activateUltimate(target, vfx, cb), true);
     assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
     assert.deepEqual(cinematics, []);
@@ -1926,16 +1927,17 @@ test('an interrupted Guided Spin startup spends neither a ball nor its cooldown'
   assert.equal(attacker.skillCooldowns[0], 0);
 });
 
-test('Lesson 5 throws a separate projectile and Golden Barrage spends 100 Storm on foot', () => {
+test('at 100 Storm without Awakening, both Gyro stances spend only 50', () => {
   const mounted = makeMatch(undefined, 'neutral', true, 'gyro');
   mounted.attacker.gyro.applySnapshot({ stock: 2, mounted: true, balls: [] });
   mounted.target.position.set(0, 0, 14);
-  mounted.attacker.stormGauge = 50;
+  mounted.attacker.stormGauge = 100;
   const cine = [];
   mounted.cb.onCinematic = () => cine.push(true);
   assert.equal(mounted.attacker.activateUltimate(mounted.target, mounted.vfx, mounted.cb), true);
   run(mounted, 21);
   assert.equal(mounted.attacker.activeUltimate.name, 'Lesson 5');
+  assert.equal(mounted.attacker.stormGauge, 50);
   assert.ok(mounted.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'lesson'));
   run(mounted, 37);
   assert.ok(mounted.target.hp < mounted.target.maxHp);
@@ -1946,13 +1948,13 @@ test('Lesson 5 throws a separate projectile and Golden Barrage spends 100 Storm 
   foot.attacker.stormGauge = 100;
   foot.cb.onCinematic = mounted.cb.onCinematic;
   assert.equal(foot.attacker.activateUltimate(foot.target, foot.vfx, foot.cb), true);
-  assert.equal(foot.attacker.activeUltimate.name, 'Golden Barrage');
+  assert.equal(foot.attacker.activeUltimate.name, 'Spin Barrage');
   run(foot, 29);
-  assert.ok(foot.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'barrage'));
-  assert.equal(foot.attacker.stormGauge, 0);
+  assert.ok(foot.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'falling'));
+  assert.equal(foot.attacker.stormGauge, 50);
   run(foot, 205);
   assert.deepEqual(cine, []);
-  assert.equal(foot.attacker.gyro.snapshot().balls.length, 0);
+  assert.equal(foot.attacker.gyro.snapshot().balls.length, 6);
 });
 
 test('Gyro M1 spends only at the directional finisher event and can fight at zero stock', () => {
@@ -1975,4 +1977,126 @@ test('Gyro M1 spends only at the directional finisher event and can fight at zer
     assert.equal(attacker.gyro.stock, Math.max(0, stock - 1));
     assert.equal(attacker.gyro.snapshot().balls.length, Number(stock > 0));
   }
+});
+
+test('o vento da Steel Ball acerta durante a rolagem e repete no chão com intervalo', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, contacts } = match;
+  attacker.gyro.applySnapshot({ stock: 2, mounted: false, balls: [{
+    id: 1, phase: 'rolling', position: [0, 0.33, 4], velocity: [0.8, 0, 0], warning: false,
+  }] });
+  target.position.set(1.58, 1.5, 4);
+  match.step();
+  assert.equal(contacts[0].damage, 18);
+  for (let i = 0; i < 52; i++) {
+    target.position.set(1.58, 0, 4);
+    match.step();
+  }
+  assert.equal(contacts.length, 1);
+  run(match, 3);
+  assert.equal(contacts.length, 2);
+});
+
+test('passar acima do vento evita o dano e guarda continua funcionando', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, contacts } = match;
+  attacker.gyro.applySnapshot({ stock: 2, mounted: false, balls: [{
+    id: 1, phase: 'setup', position: [0, 0.33, 4], velocity: [0, 0, 0], warning: false,
+  }] });
+  target.position.set(0, 3.6, 4);
+  match.step();
+  assert.equal(contacts.length, 0);
+  target.position.set(0, 0, 4);
+  target.setBlocking(true, false);
+  match.step();
+  assert.equal(contacts.length, 1);
+  assert.equal(contacts[0].blocked, true);
+});
+
+test('Resonant Recall alcança além do vento passivo e acerta uma vez por bola', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.gyro.applySnapshot({ stock: 2, mounted: false, balls: [{
+    id: 1, phase: 'setup', position: [0, 0.33, 12], velocity: [0, 0, 0], warning: false,
+  }] });
+  target.position.set(2.45, 0, 9);
+  match.step();
+  assert.equal(contacts.length, 0);
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  run(match, 26);
+  assert.equal(contacts.length, 1);
+  assert.equal(contacts[0].damage, 26);
+  run(match, 55);
+  assert.equal(contacts.length, 1);
+  assert.equal(attacker.gyro.snapshot().balls.length, 0);
+});
+
+test('Golden Spin montado ativa bolas próximas no chão e deixa passar as distantes', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  target.position.set(0, 0, 24);
+  attacker.gyro.applySnapshot({ stock: 2, mounted: true, balls: [2, 4].map((x, index) => ({
+    id: index + 1, phase: index === 0 ? 'rolling' : 'setup', position: [x, 0.33, 7],
+    velocity: index === 0 ? [0, 0, 5] : [0, 0, 0], warning: false,
+  })) });
+  assert.equal(attacker.useSkill(3, target, vfx, cb), true);
+  run(match, 42);
+  const balls = attacker.gyro.snapshot().balls;
+  assert.equal(balls.find(ball => ball.id === 1).phase, 'ricochet');
+  assert.ok(balls.find(ball => ball.id === 1).velocity[0] < 0);
+  assert.equal(balls.find(ball => ball.id === 2).phase, 'setup');
+});
+
+test('Ultimate desperta a pé lança seis bolas douradas que assentam na arena', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  attacker.awakened = true;
+  attacker.awakeningTimer = 12;
+  target.position.set(0, 0, 16);
+  assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+  assert.equal(attacker.activeUltimate.name, 'Golden Barrage');
+  run(match, 30);
+  const [first] = attacker.gyro.snapshot().balls;
+  assert.equal(first.goldenSetup, true);
+  assert.equal(first.phase, 'falling');
+  assert.ok(first.velocity[2] > 0);
+  target.position.set(-20, 0, 16);
+  run(match, 165);
+  const setups = attacker.gyro.snapshot().balls;
+  assert.equal(attacker.awakened, false);
+  assert.equal(setups.length, 6);
+  assert.ok(setups.every(ball => ball.phase === 'setup' && ball.goldenSetup && ball.position[1] === 0.33));
+});
+
+test('Guided Spin só faz a curva de retorno depois de passar perto do alvo', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target } = match;
+  attacker.gyro.held = true;
+  attacker.gyro.aim.set(0, 0, 1);
+  attacker.gyro.applySnapshot({ stock: 1, mounted: false, balls: [{
+    id: 1, phase: 'guided', position: [1.9, 1.15, 3], velocity: [0, 0, 17], warning: false,
+  }] });
+  target.position.set(0, 0, 6);
+  run(match, 8);
+  assert.ok(attacker.gyro.snapshot().balls[0].position[2] < 6);
+  assert.equal(attacker.gyro.snapshot().balls[0].velocity[0], 0);
+  run(match, 30);
+  const turning = attacker.gyro.snapshot().balls[0];
+  assert.ok(turning.velocity[2] < 0);
+  assert.ok(turning.position[0] < 1.9);
+  attacker.gyro.held = false;
+  match.step();
+  assert.equal(attacker.gyro.snapshot().balls[0].phase, 'falling');
+});
+
+test('dash em câmera livre segue o comando mesmo se o adversário estiver de lado', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.position.set(0, 0, 6);
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 0, false, true);
+  run(match, 8);
+  assert.ok(attacker.position.x > 2);
+  assert.ok(Math.abs(attacker.position.z) < 0.0001);
+  assert.ok(Math.abs(attacker.yaw - Math.PI / 2) < 0.0001);
+  assert.equal(contacts.length, 0);
 });
