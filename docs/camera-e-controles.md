@@ -22,7 +22,7 @@
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
 | `Esc` | Voltar ao Menu de Seleção |
 
-Itadori e Gojo escolhem a direção no quarto clique. Itadori usa Punho Divergente no neutro, uppercut com frente e Kokusen descendente com trás. Gojo usa repulsão de palmas, chute ascendente e varrida descendente. Simon e Barba Branca escolhem a direção no primeiro clique.
+No chão, os lutadores escolhem a direção no quarto clique. Frente lança, trás derruba e o comando sem direção usa o finalizador neutro. Itadori usa Punho Divergente, uppercut e Kokusen descendente. Gojo usa repulsão de palmas, chute ascendente e varrida descendente. Barba Branca usa corte sísmico, ruptura ascendente e impacto tectônico.
 
 Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do mouse. As configurações são persistidas no `localStorage` e os rótulos da hotbar são atualizados em tempo real. A assistência seleciona automaticamente outro lutador do roster para cada lutador principal, então não depende de personagens adicionais.
 
@@ -33,6 +33,7 @@ Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do
 - **Base de movimento:** com Lock-On, frente e trás seguem o eixo entre lutadores e esquerda e direita usam a tangente. Em câmera livre, os comandos seguem a orientação base da câmera. O dash em câmera livre segue a projeção horizontal da câmera renderizada. Shift sem direção usa a frente da câmera e Shift com movimento usa a direção pressionada. O Dash Cancel confirmado ainda persegue o alvo. O Blue guiado também usa a direção da câmera renderizada. No P2P, o Guest envia o estado do próprio Lock-On para a simulação do Host.
 - **Cruzamentos próximos:** abaixo de `0,65` unidade de separação horizontal, a câmera conserva a última orientação. Quando o alvo reaparece do outro lado, a órbita gira no máximo `5,5 rad/s`. A posição da câmera também respeita o limite da arena após o shake.
 - **Suavidade entre ticks:** a câmera acompanha as posições interpoladas de renderização. Colisão, alcance e direção dos controles continuam usando os estados da simulação a 60 Hz. O shake é aplicado à posição final da câmera sem alterar a posição base do próximo quadro.
+- **Entrada online e indicador de combo:** o Host aplica a mudança de guarda enviada pelo Guest antes de processar o ataque ou cancelamento do mesmo comando. O Guest usa as posições, ações e contagem do Host, inclusive quando a contagem volta a zero. Snapshots antigos são descartados.
 - **Lock-On Over-the-Shoulder Suavizado:** posiciona-se atrás e levemente deslocada à direita do jogador (`right * 2.35`), amortecendo suavemente a elevação aérea (`camSmoothedAirY`), afastando o zoom automaticamente quando há grande diferença de altura (`verticalGap`) e suavizando o `camLookTarget` para whip-pans limpos em teleportes.
 - **Anti-Clip de Parede e Pilares:** trava o raio horizontal da câmera dentro de `ARENA_RADIUS - 1.4` (`y >= 1.65`), elevando sutilmente a altura e abrindo levemente o FOV quando o jogador encosta na borda para nunca atravessar os pilares externos. Em andares da Torre do Grau Especial, o limite efetivo temporário é raio `21` e a câmera acompanha esse limite.
 - **Sequência de Kokusen:** após confirmar a abertura da Ultimate base do Itadori, o Lock-On usa a órbita lateral dos combos e mantém os dois lutadores em quadro.
@@ -48,7 +49,7 @@ Na HUD de partida, as skills do jogador local ficam no centro inferior, com íco
 
 No Combat Lab local, o estoque de cargas compartilhadas e seu reset ficam em Recursos. CD Zero atua nas habilidades e permanece independente das cargas. O dummy também pode guardar após o primeiro hit, responder ao bloqueio e rolar ao cair. A distância escolhida é usada ao resetar as posições.
 
-No Combat Lab, abra Dados da simulação para acompanhar os contatos ou Volumes de colisão para ligar hitboxes, hurtboxes e varreduras de projétil. Ao focar o painel, os comandos mantidos são liberados. Clique na arena para retomar o teclado.
+No Combat Lab, abra Dados da simulação para acompanhar os contatos ou Volumes de colisão para ligar hitboxes, hurtboxes e varreduras de projétil. A opção Startup e ativo também exibe o estado do P1, etapa de M1, distância, intenção no buffer, cancelamentos disponíveis e hitstop restante. Ao focar o painel, os comandos mantidos são liberados. Clique na arena para retomar o teclado.
 
 O painel do Lab está dividido em Dummy, Recursos, Posição, Dados e Visor. Na aba Dados, ative Mostrar dados na tela e selecione os campos que devem aparecer no canto inferior esquerdo. O overlay continua visível com o painel recolhido. A aba Posição também permite começar perto da parede, trocar os lados e configurar P2 no ar ou caído.
 

@@ -43,6 +43,7 @@ export function createWhitebeardAwakening(
       depthWrite: false,
     })
   );
+  auraShell.name = 'awakening-aura-shell';
   auraShell.position.y = 1.55;
   auraGroup.add(auraShell);
   auraGroup.visible = false;

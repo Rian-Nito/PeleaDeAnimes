@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { paletteOriginalMaterial } from './fighters/paletteMaterials';
 
 const SHARED_TAG = '__sharedAsset';
 
@@ -27,6 +28,8 @@ export function disposeObject3D(root: THREE.Object3D) {
           materials.add(m);
         }
       }
+      const original = paletteOriginalMaterial(mesh);
+      if (original && !original.userData?.[SHARED_TAG]) materials.add(original);
     }
   });
   for (const material of materials) {

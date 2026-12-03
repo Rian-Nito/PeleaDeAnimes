@@ -1,9 +1,12 @@
 import { Difficulty, FighterId } from '../types';
 import {
+  expandLegacyRewards,
   getLevelInfo,
+  grantCosmeticRewards,
   PlayerProgression,
   saveProgression,
 } from '../progression';
+import type { BoxId } from '../multiverseLoot';
 import { getTowerById, TOWER_MODIFIERS } from './catalog';
 import {
   TowerDefinition,
@@ -20,7 +23,17 @@ export interface StageClearRewardSummary {
   leveledUp: boolean;
   newLevel: number;
   towerCompleted: boolean;
+  box: BoxId;
 }
+
+const TOWER_BOXES: Readonly<Record<string, BoxId>> = {
+  tower_gojo_cyber: 'gold',
+  tower_simon_gold: 'silver',
+  tower_itadori_grade: 'epic',
+  tower_magal_iron: 'legendary',
+};
+
+export const getTowerCompletionBox = (towerId: string): BoxId => TOWER_BOXES[towerId] ?? 'bronze';
 
 export class TowerManager {
   private activeRun: TowerRunState | null = null;
@@ -135,7 +148,8 @@ export class TowerManager {
     const newlyUnlockedGearIds: string[] = [];
     const alreadyUnlockedGearIds: string[] = [];
 
-    for (const gearId of tower.rewardGearIds) {
+    const originalOwned = new Set(progression.unlockedGearIds);
+    for (const gearId of expandLegacyRewards(tower.rewardGearIds)) {
       if (!progression.unlockedGearIds.includes(gearId)) {
         progression.unlockedGearIds.push(gearId);
         newlyUnlockedGearIds.push(gearId);
@@ -150,10 +164,12 @@ export class TowerManager {
     if (newlyUnlockedSkin) progression.unlockedSkins.push(newlyUnlockedSkin);
 
     // XP bônus da torre + compensação por peças já possuídas
-    const duplicateBonusXp = alreadyUnlockedGearIds.length * 45;
+    const duplicateBonusXp = tower.rewardGearIds.filter(id => originalOwned.has(id)).length * 45;
     const bonusXpEarned =
       Math.round(tower.bonusXpOnClear * this.activeRun.rotationXpMultiplier) + duplicateBonusXp;
     progression.xp += bonusXpEarned;
+    const box = getTowerCompletionBox(tower.id);
+    grantCosmeticRewards(progression, { box });
     saveProgression(progression);
 
     const newLevel = getLevelInfo(progression.xp).level;
@@ -171,6 +187,7 @@ export class TowerManager {
         leveledUp: newLevel > prevLevel,
         newLevel,
         towerCompleted: true,
+        box,
       },
     };
   }

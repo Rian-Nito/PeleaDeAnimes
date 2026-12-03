@@ -108,6 +108,7 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy): GojoRigAssem
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.138, 0.21, 10), skinMat);
     neck.position.set(0, 2.48, -0.025);
     neck.scale.z = 0.91;
+    tagPart(neck, 'head', { isSkin: true });
     body.add(neck);
     const hips = new THREE.Mesh(new THREE.LatheGeometry([
       new THREE.Vector2(0, 1.177), new THREE.Vector2(0.20, 1.19),
@@ -128,13 +129,14 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy): GojoRigAssem
   const blindfold = new THREE.Mesh(blindGeo, blindMat);
   blindfold.position.set(0, 0.02, 0.005);
   if (arcadeV2) blindfold.scale.set(0.86, 0.86, 0.86);
-  tagPart(blindfold, 'head', { isSecondary: true, isDefaultMesh: true });
+  tagPart(blindfold, 'head', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'blindfold.fabric' });
   head.add(blindfold);
 
   const hairPivot = new THREE.Group();
   const hairMesh = new THREE.Mesh(arcadeV2 ? arcadeV2Hair() : study ? studyHair(arcade) : originalHair(), hairMat);
+  hairMesh.name = 'gojo-base-hair';
   hairMesh.castShadow = true;
-  tagPart(hairMesh, 'head', { isDefaultMesh: true });
+  tagPart(hairMesh, 'head', { isDefaultMesh: true, paletteChannel: 'hair.primary' });
   hairPivot.add(arcadeV2 ? hairMesh : addNormalOutline(hairMesh, study ? 0.008 : 0.018));
   head.add(hairPivot);
   springs.push(

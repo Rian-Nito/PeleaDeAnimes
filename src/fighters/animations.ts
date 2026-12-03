@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { ActionState } from '../types';
+import { ActionState, type ComboPoseKey } from '../types';
 import { FighterRig } from './models';
 import { easeInOutCubic, easeOutBack } from '../techArt';
 import type { GroundGait } from '../locomotion';
+import { animateComboPose } from './comboPose';
 
 export interface FighterAnimContext {
   state: ActionState;
@@ -14,6 +15,7 @@ export interface FighterAnimContext {
   attackElapsed: number;
   attackStartup: number;
   attackDuration: number;
+  attackPoses?: readonly ComboPoseKey[];
   activeSkillId: string;
   skillElapsed: number;
   skillStartup: number;
@@ -161,6 +163,11 @@ export function animateWhitebeardRig(rig: FighterRig, ctx: FighterAnimContext, d
     dampRot(leftShin, 0.8, 0, 0, 20, dt);
     dampRot(rightLeg, 0.36, 0, 0.18, 20, dt);
     dampRot(rightShin, 0.62, 0, 0, 20, dt);
+  } else if (ctx.state === 'attack' && ctx.attackPoses?.length) {
+    animateComboPose(rig, ctx.attackPoses, ctx.attackElapsed, ctx.attackStartup, ctx.attackDuration, dt, 48);
+    dampRot(head, -body.rotation.x * 0.45, -body.rotation.y * 0.64, 0, 24, dt);
+    showLeftQuake ||= ctx.comboStep >= 3;
+    showRightQuake ||= ctx.comboStep === 4;
   } else if (ctx.state === 'attack') {
     const inStartup = ctx.attackElapsed < ctx.attackStartup;
     const rawW = Math.min(1, ctx.attackElapsed / Math.max(0.05, ctx.attackStartup));

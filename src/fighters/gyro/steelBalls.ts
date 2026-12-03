@@ -6,12 +6,20 @@ import type { VfxManager } from '../../vfx';
 import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../hitboxes';
 import { gyroTuning as t } from './config';
 import { createSpinRibbon } from './spinRibbon';
+import { createBallAwakening, createBallSurface, getSteelBallStyle } from './steelBallVisual';
+import { readTint } from '../paletteChannels';
+import { getRigPower } from '../models';
+import { createPowerMotif } from '../powerVisual';
+import { disposeObject3D } from '../../vfxShaders';
 
 type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'lesson' | 'breaker';
 interface Ball {
   id: number;
   phase: Phase;
   mesh: THREE.Group;
+  awakenedOrnament?: THREE.Mesh;
+  powerMotif?: THREE.Group;
+  powerKey?: string;
   velocity: THREE.Vector3;
   remaining: number;
   phaseAge: number;
@@ -40,7 +48,13 @@ const recallRise = t.groundSpinRise * t.recallRiseMultiplier;
 
 export class SteelBalls {
   private readonly group = new THREE.Group();
-  private readonly sphere = new THREE.IcosahedronGeometry(radius, 1);
+  private readonly sphere: THREE.BufferGeometry;
+  private readonly cosmeticAwakening?: THREE.BufferGeometry;
+  private readonly cosmeticColor: number;
+  private readonly cosmeticAccent: number;
+  private readonly armillaryLight = new THREE.MeshStandardMaterial({
+    color: 0xe1ba67, emissive: 0xe1ba67, emissiveIntensity: .62, metalness: .35, roughness: .44,
+  });
   private readonly breakerBody = new THREE.ConeGeometry(0.44, 0.85, 7);
   private readonly spinRibbon = createSpinRibbon(t.groundSpinRadius, t.groundSpinRise, 1.6, 0.10);
   private readonly recallRibbon = createSpinRibbon(recallRadius, recallRise, 1.9, 0.16);
@@ -52,6 +66,8 @@ export class SteelBalls {
   private readonly material = new THREE.MeshStandardMaterial({ color: 0x556563, metalness: 0.55, roughness: 0.4 });
   private readonly glow = new THREE.MeshBasicMaterial({ color: normal });
   private readonly gold = new THREE.MeshBasicMaterial({ color: golden });
+  private groundedSpinHits = 0;
+  private groundedSpinTime = 0;
   private readonly recallGlow = new THREE.MeshBasicMaterial({ color: recallColor });
   private readonly neutralGlow = new THREE.MeshBasicMaterial({ color: 0xaab6ad });
   private readonly balls: Ball[] = [];
@@ -65,6 +81,13 @@ export class SteelBalls {
   readonly aim = new THREE.Vector3();
 
   constructor(private readonly owner: Fighter, scene: THREE.Scene, private readonly assistOwner?: Fighter) {
+    const ballStyle = getSteelBallStyle(owner.rig.mountedMeshIds?.steelBall);
+    this.sphere = ballStyle ? createBallSurface(ballStyle.pattern, radius) : new THREE.IcosahedronGeometry(radius, 1);
+    if (ballStyle) this.cosmeticAwakening = createBallAwakening(ballStyle.pattern, radius);
+    this.cosmeticColor = ballStyle?.color ?? 0x556563;
+    this.cosmeticAccent = ballStyle?.details ?? 0xe1ba67;
+    const coreColor = readTint(owner.rig.paletteChannels ?? {}, 'equipment.primary')?.color;
+    this.material.color.setHex(coreColor ?? this.cosmeticColor);
     this.inventory = assistOwner ? 0 : t.inventory;
     scene.add(this.group);
   }
@@ -77,6 +100,7 @@ export class SteelBalls {
     if (index < 0) return;
     if (ball.startsCooldown) this.startGuidedCooldown(ball);
     this.group.remove(ball.mesh);
+    if (ball.powerMotif) disposeObject3D(ball.powerMotif);
     this.balls.splice(index, 1);
   }
 
@@ -84,6 +108,8 @@ export class SteelBalls {
     for (const ball of [...this.balls]) this.remove(ball);
     this.inventory = this.assistOwner ? 0 : t.inventory;
     this.contactLock = 0;
+    this.groundedSpinHits = 0;
+    this.groundedSpinTime = 0;
     this.botGuideTime = 0;
     this.held = false;
     this.aim.set(0, 0, 0);
@@ -94,6 +120,8 @@ export class SteelBalls {
     this.reset();
     this.group.removeFromParent();
     for (const resource of [this.sphere, this.breakerBody, this.ring, this.spinRibbon, this.recallRibbon, ...this.spinMaterials, this.material, this.glow, this.gold, this.recallGlow, this.neutralGlow]) resource.dispose();
+    this.cosmeticAwakening?.dispose();
+    this.armillaryLight.dispose();
   }
 
   private setMounted(mounted: boolean) {
@@ -157,9 +185,14 @@ export class SteelBalls {
       wind.add(ribbon);
     }
     mesh.add(spinCore, new THREE.Mesh(this.ring, this.glow), wind);
+    const awakenedOrnament = this.cosmeticAwakening && new THREE.Mesh(this.cosmeticAwakening, this.armillaryLight);
+    if (awakenedOrnament) {
+      awakenedOrnament.visible = false;
+      spinCore.add(awakenedOrnament);
+    }
     mesh.position.copy(position);
     this.group.add(mesh);
-    const ball: Ball = { id, phase, mesh, velocity, remaining: t.lifespan,
+    const ball: Ball = { id, phase, mesh, awakenedOrnament, velocity, remaining: t.lifespan,
       phaseAge: 0, contact: 0, damage, hit: false, startsCooldown: false };
     this.balls.push(ball);
     return ball;
@@ -191,7 +224,7 @@ export class SteelBalls {
     this.spawn('falling', this.muzzle(), velocity);
   }
 
-  execute(skill: SkillDef, damage: number, awakened: boolean, vfx: VfxManager) {
+  execute(skill: SkillDef, damage: number, awakened: boolean, vfx: VfxManager, mountHeading?: number) {
     switch (skill.id) {
       case 'guided_spin': {
         if (!this.canCast(0)) { this.owner.skillCooldowns[0] = 0; return true; }
@@ -218,8 +251,11 @@ export class SteelBalls {
         if (this.mounted) this.dismount();
         else {
           this.setMounted(true);
-          this.owner.velocity.addScaledVector(this.forward(), 9);
+          this.owner.yaw = mountHeading ?? this.owner.yaw;
+          this.owner.invulnTimer = Math.max(this.owner.invulnTimer, t.mountInvulnerability);
           this.owner.skillCooldowns[2] = 0;
+          vfx.spawnAfterimage(this.owner.position, this.owner.yaw, normal);
+          sound.dash();
         }
         break;
       case 'golden_spin':
@@ -233,17 +269,29 @@ export class SteelBalls {
     return true;
   }
 
-  private manifest(vfx: VfxManager) {
-    const at = this.muzzle();
-    vfx.spawnShockwave(at, golden, 4.2, 0.35);
-    vfx.spawnAfterimage(this.owner.position, this.owner.yaw, golden);
+  advanceMountRush(elapsed: number) {
+    if (!this.mounted || elapsed < 0 || elapsed >= t.mountRushDuration) return;
+    const speed = THREE.MathUtils.lerp(t.mountRushSpeed, t.mountRushEndSpeed, elapsed / t.mountRushDuration);
+    this.owner.velocity.x = Math.sin(this.owner.yaw) * speed;
+    this.owner.velocity.z = Math.cos(this.owner.yaw) * speed;
   }
 
-  launchGolden(damage: number, awakened = false) {
+  private manifest(vfx: VfxManager) {
+    const at = this.muzzle();
+    vfx.withPower(getRigPower(this.owner.rig), () => {
+      vfx.spawnShockwave(at, golden, 4.2, 0.35);
+      vfx.spawnAfterimage(this.owner.position, this.owner.yaw, golden);
+    });
+  }
+
+  launchGolden(damage: number, awakened = false, target?: Fighter) {
     sound.swing(true, true);
-    const direction = this.forward();
-    if (this.mounted) direction.y = -0.075;
-    this.spawn(awakened ? 'breaker' : 'golden', this.muzzle(), direction.multiplyScalar(t.goldenSpeed), damage);
+    const origin = this.muzzle();
+    const direction = target
+      ? target.position.clone().add(new THREE.Vector3(0, 1.15 * target.hurtboxScale, 0)).sub(origin).normalize()
+      : this.forward();
+    if (!target && this.mounted) direction.y = -0.075;
+    this.spawn(awakened ? 'breaker' : 'golden', origin, direction.multiplyScalar(t.goldenSpeed), damage);
   }
 
   lesson(damage: number) {
@@ -289,6 +337,10 @@ export class SteelBalls {
     if (this.mounted && (this.owner.state === 'knockdown' || this.owner.state === 'captured' ||
       (this.owner.state === 'hitstun' && this.owner.velocity.length() >= t.dismountImpulse))) this.dismount();
     this.contactLock = Math.max(0, this.contactLock - dt);
+    this.groundedSpinTime = Math.max(0, this.groundedSpinTime - dt);
+    if (this.groundedSpinTime <= 0 || enemy.state !== 'knockdown' || !enemy.onGround || enemy.invulnTimer > 0) {
+      this.groundedSpinHits = 0;
+    }
     const awakened = this.owner.awakened;
     const speed = awakened ? t.awakenedSpeed : 1;
     for (const ball of [...this.balls]) {
@@ -298,9 +350,12 @@ export class SteelBalls {
       ball.phaseAge += dt;
       ball.contact = Math.max(0, ball.contact - dt);
       if (ball.phase === 'guided') {
-        if (!this.held || ball.phaseAge >= t.guideDuration || !['idle', 'move', 'jump', 'skill'].includes(this.owner.state)) {
+        const interrupted = !['idle', 'move', 'jump', 'skill'].includes(this.owner.state);
+        if (!this.held || ball.phaseAge >= t.guideDuration || interrupted) {
+          const spentContact = ball.hit;
           this.transition(ball, 'falling');
-          ball.velocity.multiplyScalar(0.55);
+          ball.hit = spentContact;
+          if (!interrupted) ball.velocity.multiplyScalar(0.55);
         } else if (ball.hooking) {
           this.guideHook(ball, enemy.position.clone().add(new THREE.Vector3(0, 1.15 * enemy.hurtboxScale, 0)), speed, dt);
         } else {
@@ -326,7 +381,15 @@ export class SteelBalls {
         else this.steer(ball, enemy.position.clone().sub(p).setY(0),
           t.ricochetSpeed * speed, t.ricochetTurn, dt);
       }
-      if ((isGoldenSpin(ball.phase) && ball.phaseAge >= t.goldenRange / t.goldenSpeed) ||
+      const goldenShot = isGoldenSpin(ball.phase);
+      const assist = goldenShot && this.assistOwner ? this.owner.config.assistConfig : undefined;
+      if (assist && ball.phaseAge <= t.assistGoldenAimTime && !ball.hit && enemy.hp > 0) {
+        const toTarget = enemy.position.clone().add(new THREE.Vector3(0, 1.15 * enemy.hurtboxScale, 0)).sub(p).normalize();
+        if (ball.velocity.dot(toTarget) >= t.goldenSpeed * t.assistGoldenCone) {
+          this.steer(ball, toTarget, t.goldenSpeed, t.assistGoldenTracking, dt);
+        }
+      }
+      if ((goldenShot && ball.phaseAge >= (assist?.range ?? t.goldenRange) / t.goldenSpeed) ||
           (ball.phase === 'lesson' && ball.phaseAge >= t.lessonRange / t.lessonSpeed)) {
         this.remove(ball);
         continue;
@@ -367,9 +430,6 @@ export class SteelBalls {
           vfx.spawnHitSparks(p, this.owner.awakened ? golden : normal, 6);
         }
       }
-      if (ball.phase === 'setup' && p.distanceToSquared(this.owner.position) < t.pickup ** 2) {
-        if (this.stock < t.inventory) { this.inventory++; this.remove(ball); continue; }
-      }
       if (isGoldenSpin(ball.phase)) {
         const setups = this.assistOwner ? this.assistOwner.gyro?.balls ?? [] : this.balls;
         for (const setup of setups) {
@@ -389,32 +449,57 @@ export class SteelBalls {
         }
       }
       const passive = isGroundSpin(ball.phase);
-      const canHit = passive || ball.phase === 'guided' || ball.phase === 'recall' ||
-        ball.phase === 'ricochet' || isGoldenSpin(ball.phase) ||
-        (ball.phase === 'falling' && ball.damage > 0 && !ball.startsCooldown);
+      const guidedFlight = ball.phase === 'guided' || (ball.phase === 'falling' && ball.startsCooldown);
+      const canHit = passive || guidedFlight || ball.phase === 'recall' ||
+        ball.phase === 'ricochet' || goldenShot || (ball.phase === 'falling' && ball.damage > 0);
       const lesson = ball.phase === 'lesson';
-      const special = isGoldenSpin(ball.phase) || lesson;
+      const special = goldenShot || lesson;
       const power = ball.goldenSetup ? t.goldenSetupScale : awakened ? t.awakenedRadius : 1;
       const recalling = ball.phase === 'recall';
       const spinTop = passive || recalling ? p.clone().add(new THREE.Vector3(0, (recalling ? recallRise : t.groundSpinRise) * power, 0)) : null;
       const spinRadius = (recalling ? recallRadius : t.groundSpinRadius) * power;
+      const contactRadius = assist?.hitboxRadius ??
+        (goldenShot ? this.owner.config.skills[3].hitbox.radius : t.radius) * power;
       const intersects = (target: Fighter) => {
-        if (!spinTop) return sweptHitboxIntersectsFighter(before, p, t.radius * power, target.position, target.hurtboxScale);
+        if (!spinTop) return sweptHitboxIntersectsFighter(before, p, contactRadius, target.position, target.hurtboxScale);
         if (segmentHitboxIntersectsFighter(p, spinTop, spinRadius, target.position, target.hurtboxScale)) return true;
         return recalling && sweptHitboxIntersectsFighter(before, p, spinRadius, target.position, target.hurtboxScale);
       };
-      const contactReady = !ball.hit && ball.contact <= 0 && (special || this.contactLock <= 0);
+      const contactReady = !ball.hit && ball.contact <= 0 && (special || recalling || this.contactLock <= 0);
       if ((canHit || lesson) && contactReady && intersects(enemy)) {
+        const groundedSpin = passive && enemy.state === 'knockdown' && enemy.onGround;
+        const eject = groundedSpin && this.groundedSpinHits + 1 >= t.groundedSpinEjectHits;
         const damage = passive ? (ball.goldenSetup ? t.goldenSetupDamage : t.contactDamage) * this.owner.damageMult : ball.damage;
-        const impulse = enemy.position.clone().sub(p).setY(0).normalize().multiplyScalar(special ? 20 : passive ? 2 : 4);
+        const knockback = assist?.knockback ?? (goldenShot ? t.goldenKnockback : lesson ? 20 : passive ? 2 :
+          recalling ? t.recallKnockback : ball.phase === 'ricochet' ? t.ricochetKnockback :
+          guidedFlight ? t.guidedKnockback : 4);
+        const hitstun = assist?.hitstun ?? (goldenShot ? t.goldenHitstun : lesson ?
+          this.owner.config.ultimateSequence.baseHitstun : passive ? 0.14 : recalling ? t.recallHitstun :
+          ball.phase === 'ricochet' ? t.ricochetHitstun : guidedFlight ? t.guidedHitstun : 0.31);
+        const pushAwayFromOwner = guidedFlight || recalling;
+        const direction = (goldenShot ? ball.velocity.clone() :
+          enemy.position.clone().sub(pushAwayFromOwner ? this.owner.position : p)).setY(0);
+        if (direction.lengthSq() < 0.001) direction.copy(this.forward());
+        if (recalling && !enemy.isBlocking) direction.negate();
+        const impulse = direction.normalize().multiplyScalar(knockback)
+          .setY(assist?.knockbackY ?? (goldenShot ? t.goldenLift : 0));
         const result = enemy.receiveHit(this.owner, Math.round(damage), impulse, special, vfx, cb, false,
-          { hitstun: lesson ? this.owner.config.ultimateSequence.baseHitstun : passive ? 0.14 : ball.phase === 'recall' ? 0.43 : 0.31,
-            guardDamage: lesson ? this.owner.config.ultimateSequence.guardDamage : special ? 26 : 5, ultimateHit: lesson,
-            feelScale: passive ? 0.4 : 1, detached: passive || ball.phase === 'recall' || ball.phase === 'ricochet' });
+          { hitstun, guardDamage: assist?.guardDamage ??
+              (lesson ? this.owner.config.ultimateSequence.guardDamage : special ? 26 : 5), ultimateHit: lesson,
+            preserveGroundKnockdown: groundedSpin, forceRecovery: eject,
+            feelScale: passive ? 0.4 : 1, detached: !lesson });
         if (result !== 'ignored') {
+          if (ball.phase === 'guided' && result === 'hit') {
+            this.transition(ball, 'falling');
+            ball.velocity.multiplyScalar(0.55);
+          }
           ball.hit = !passive;
-          ball.contact = passive ? t.groundContactRepeat : t.repeat;
-          this.contactLock = t.contactInterval;
+          ball.contact = groundedSpin ? t.groundedSpinRepeat : passive ? t.groundContactRepeat : t.repeat;
+          this.contactLock = Math.max(this.contactLock, groundedSpin ? t.groundedSpinRepeat : t.contactInterval);
+          if (groundedSpin && result === 'hit') {
+            this.groundedSpinHits = enemy.invulnTimer > 0 ? 0 : this.groundedSpinHits + 1;
+            this.groundedSpinTime = this.groundedSpinHits > 0 ? t.groundedSpinReset : 0;
+          }
           if (result === 'hit' && (awakened || ball.phase === 'breaker')) {
             enemy.applyGyroAging();
             vfx.spawnHitSparks(enemy.position.clone().add(new THREE.Vector3(0, 1.2, 0)), golden, 5);
@@ -431,6 +516,12 @@ export class SteelBalls {
         ball.hit = !passive;
         ball.contact = passive ? t.groundContactRepeat : t.repeat;
         this.contactLock = t.contactInterval;
+      }
+      if (ball.phase === 'setup' && this.owner.canAct() && p.distanceToSquared(this.owner.position) < t.pickup ** 2 &&
+        this.stock < t.inventory) {
+        this.inventory++;
+        this.remove(ball);
+        continue;
       }
       this.renderBall(ball, dt, ball.remaining <= t.warning);
     }
@@ -460,6 +551,29 @@ export class SteelBalls {
     ring.scale.setScalar(ball.phase === 'recall' ? 2 : warning ? 1 + 0.22 * Math.sin(ball.phaseAge * 21) : 1);
     ring.material = ball.phase === 'return' ? this.neutralGlow : ball.phase === 'recall' ? this.recallGlow :
       ball.goldenSetup || this.owner.awakened || isTransient(ball.phase) || ball.phase === 'ricochet' ? this.gold : this.glow;
+    const selection = getRigPower(this.owner.rig);
+    const cue = (ring.material as THREE.MeshBasicMaterial).color.getHex();
+    const radiusVisual = ball.phase === 'breaker' ? .4 : radius * .9;
+    const key = selection && `${selection.id}:${selection.awakened}:${selection.detail}:${cue}:${radiusVisual}`;
+    if (ball.powerKey !== key) {
+      if (ball.powerMotif) { ball.powerMotif.removeFromParent(); disposeObject3D(ball.powerMotif); }
+      ball.powerMotif = selection ? createPowerMotif(selection, radiusVisual, cue)?.root : undefined;
+      if (ball.powerMotif) ball.mesh.add(ball.powerMotif);
+      ball.powerKey = key;
+    }
+    if (ball.powerMotif) ball.powerMotif.rotation.y -= dt * 6;
+    if (ball.awakenedOrnament) {
+      const palette = this.owner.rig.paletteChannels ?? {};
+      this.material.color.setHex(readTint(palette, 'equipment.primary')?.color ?? this.cosmeticColor);
+      ball.awakenedOrnament.visible = this.owner.rig.awakened || !!ball.goldenSetup || isGoldenSpin(ball.phase);
+      if (ball.awakenedOrnament.visible) {
+        const color = readTint(palette, 'awakening.weapon')?.color
+          ?? readTint(palette, 'equipment.details')?.color ?? this.cosmeticAccent;
+        this.armillaryLight.color.setHex(color);
+        this.armillaryLight.emissive.setHex(color);
+        ball.awakenedOrnament.rotation.y += dt * 5;
+      }
+    }
   }
 
   snapshot(): GyroSnapshot {

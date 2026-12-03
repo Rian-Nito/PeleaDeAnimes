@@ -1,5 +1,6 @@
 import './style.css';
 import './ui/combatHud.css';
+import './ui/multiverse.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
@@ -10,6 +11,12 @@ import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './previ
 import { characterRegistry } from './fighters/registry';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
+import { bindMultiverseRewards } from './ui/multiverseRewards';
+import { getAwakeningRule } from './fighters/awakeningAppearance';
+import { applyOutfitPieces, EXPANSION_OUTFITS, getExpansionCollection, getExpansionItem, type OutfitTheme } from './fighters/expansionCatalog';
+import { GEAR_SLOT_LABELS, GEAR_SLOTS, RARITY_LABELS } from './fighters/multiverseCatalog';
+import { classicPowerName } from './fighters/powerCatalog';
+import { BOX_IDS, LOOT_TABLES } from './multiverseLoot';
 import {
   ACTION_LABELS,
   formatBindLabel,
@@ -21,6 +28,7 @@ import {
 } from './keybinds';
 import {
   buildStageMatchConfig,
+  getTowerCompletionBox,
   getTowerRotationState,
   TIME_TOWERS,
   TOWER_MODIFIERS,
@@ -29,14 +37,21 @@ import {
 } from './towers';
 import {
   equipGear,
+  equipExpansionOutfit,
+  expandLegacyRewards,
   GEAR_CATALOG,
   getFighterLoadout,
   getGearById,
   getLevelInfo,
   isGearUnlocked,
+  isGearCompatible,
   loadProgression,
+  onProgressionChanged,
   recordMatchOutcome,
   redeemPromoCode,
+  restoreCosmeticPreset,
+  sanitizeLoadout,
+  saveCosmeticPreset,
   SessionScoreboard,
 } from './progression';
 
@@ -86,7 +101,14 @@ function initFullGame() {
   let activeMenuPanel: 'armory' | 'towers' | 'keybinds' | null = null;
   let armoryFighter: FighterId = 'gojo';
   let armorySlot: GearSlot = 'head';
-  let previewOverrideLoadout: FighterLoadout | null = null;
+  let armoryCategory: 'models' | 'equipment' | 'palettes' | 'powers' = 'equipment';
+  let inspectedSkin: FighterSkin | undefined;
+  let inspectedOutfit: OutfitTheme | undefined;
+  let inspectedGear: string | null | undefined;
+  let compareEquipped = false;
+  let armoryAwaken = false;
+  let armoryTransitionTimer: number | undefined;
+  let armoryZoom = false;
   let remoteP1Loadout: FighterLoadout | null = null;
   let remoteP2Loadout: FighterLoadout | null = null;
 
@@ -96,13 +118,6 @@ function initFullGame() {
   const armoryPanel = document.getElementById('armory-panel');
   const towersPanel = document.getElementById('towers-panel');
   const keybindsPanel = document.getElementById('keybinds-panel');
-
-  const SLOT_LABELS: Record<GearSlot, string> = {
-    head: 'CABEÇA',
-    torso: 'TORSO',
-    body: 'CORPO',
-    weapon: 'ARMA / ENERGIA',
-  };
 
   const progression = loadProgression();
   const towerManager = new TowerManager();
@@ -251,7 +266,7 @@ function initFullGame() {
   }
 
   function showMenu() {
-    armoryOpen = false;
+    if (armoryOpen) setArmoryOpen(false);
     setFocusPanel(null);
     menuOverlay.classList.remove('hidden');
     menuOverlay.classList.add('active');
@@ -265,6 +280,7 @@ function initFullGame() {
   }
 
   function showHud() {
+    if (armoryOpen) setArmoryOpen(false);
     menuOverlay.classList.add('hidden');
     menuOverlay.classList.remove('active');
     koOverlay.classList.add('hidden');
@@ -322,6 +338,7 @@ function initFullGame() {
           setText('ko-winner', `🏆 ${tower.name} CONQUISTADA!`);
           const unlockedCount = rewardSummary.newlyUnlockedGearIds.length;
           const rewards = [`+${rewardSummary.bonusXpEarned} XP bônus`];
+          rewards.push(`1 ${LOOT_TABLES[rewardSummary.box].name} no Armário`);
           if (rewardSummary.newlyUnlockedSkin) {
             rewards.push(`Skin ${SKIN_NAMES[rewardSummary.newlyUnlockedSkin]} liberada na seleção de lutadores`);
           }
@@ -436,6 +453,7 @@ function initFullGame() {
     'keydown',
     (e) => {
     if (!listeningAction) {
+        if (e.code === 'Escape' && document.querySelector('#mv-rewards[open]')) return;
         if (e.code === 'Escape' && activeMenuPanel !== null) {
           e.preventDefault();
           e.stopPropagation();
@@ -518,24 +536,41 @@ function initFullGame() {
   });
 
   function syncShowcase() {
-    const p1Loadout =
-      armoryOpen && armoryFighter === selectedP1 && previewOverrideLoadout
-        ? previewOverrideLoadout
-        : getSideLoadout('p1');
-    const p2Loadout =
-      armoryOpen && armoryFighter === selectedP2 && previewOverrideLoadout
-        ? previewOverrideLoadout
-        : getSideLoadout('p2');
+    const localSide = armorySide();
+    const previewingModel = armoryOpen && armoryCategory === 'models' && !compareEquipped;
+    const outfit = previewingModel ? inspectedOutfit : undefined;
+    const skinPreview = previewingModel ? outfit ? 'default' : inspectedSkin : undefined;
+    const preview = armoryOpen && !compareEquipped && inspectedGear !== undefined
+      ? { ...getSideLoadout(localSide), [armorySlot]: inspectedGear }
+      : null;
+    if (preview && armorySlot === 'palette') delete preview.inheritedPalettes;
+    const fitted = skinPreview && getFighterLoadout(armoryFighter, progression);
+    const localPreview = outfit && fitted ? applyOutfitPieces(fitted, outfit) : fitted || preview;
+    const p1Loadout = localSide === 'p1' && localPreview ? localPreview : getSideLoadout('p1');
+    const p2Loadout = localSide === 'p2' && localPreview ? localPreview : getSideLoadout('p2');
+    const detail = armoryOpen && armoryCategory === 'equipment' && armoryFighter === 'itadori'
+      ? armorySlot === 'weapon' ? 'hands' : armorySlot === 'head' || armorySlot === 'hair' ? 'face' : undefined
+      : undefined;
+    game.setArmoryPreview(armoryOpen && armoryZoom, armoryOpen && armorySlot === 'mount',
+      armoryOpen && armorySlot === 'steelBall', detail);
 
     game.setMenuShowcase(
       selectedP1,
       selectedP2,
-      awakenPreview,
-      selectedP1Skin,
-      selectedP2Skin,
+      armoryOpen ? armoryAwaken : awakenPreview,
+      localSide === 'p1' && skinPreview ? skinPreview : selectedP1Skin,
+      localSide === 'p2' && skinPreview ? skinPreview : selectedP2Skin,
       p1Loadout,
       p2Loadout
     );
+  }
+
+  function armorySide() {
+    return uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
+  }
+
+  function currentArmorySkin() {
+    return armorySide() === 'p1' ? selectedP1Skin : selectedP2Skin;
   }
 
   function setFocusPanel(panel: 'armory' | 'towers' | 'keybinds' | null) {
@@ -553,20 +588,11 @@ function initFullGame() {
     const remoteLoadout = side === 'p1' ? remoteP1Loadout : remoteP2Loadout;
     const fighterId = side === 'p1' ? selectedP1 : selectedP2;
     const skin = side === 'p1' ? selectedP1Skin : selectedP2Skin;
-    if (fighterId === 'whitebeard' && skin === 'magalhaes') {
-      return {
-        head: 'wb_magal_head',
-        torso: 'wb_magal_torso',
-        body: 'wb_magal_body',
-        weapon: 'wb_magal_weapon',
-      };
-    }
     const isRemoteSide =
       uiMode === 'online' &&
       ((net.role === 'host' && side === 'p2') || (net.role === 'guest' && side === 'p1'));
-    return isRemoteSide && remoteLoadout
-      ? remoteLoadout
-      : getFighterLoadout(fighterId, progression);
+    return sanitizeLoadout(fighterId, isRemoteSide ? remoteLoadout ?? undefined
+      : getFighterLoadout(fighterId, progression), skin);
   }
 
   function renderStageStatus() {
@@ -584,7 +610,7 @@ function initFullGame() {
     const skinName = (skin: FighterSkin) => (SKIN_NAMES[skin] ?? SKIN_NAMES.default).toUpperCase();
     const summarizeLoadout = (loadout: FighterLoadout) => {
       const equipped = Object.values(loadout)
-        .map((id) => (id ? getGearById(id)?.name : undefined))
+        .map((id) => (typeof id === 'string' ? getGearById(id)?.name : undefined))
         .filter((name): name is string => Boolean(name));
       return equipped.length > 0 ? equipped.slice(0, 2).join(' • ') : 'SEM ITENS';
     };
@@ -650,8 +676,15 @@ function initFullGame() {
   }
 
   function setArmoryOpen(open: boolean) {
+    window.clearTimeout(armoryTransitionTimer);
     armoryOpen = open;
-    previewOverrideLoadout = null;
+    inspectedGear = undefined;
+    inspectedSkin = undefined;
+    inspectedOutfit = undefined;
+    compareEquipped = false;
+    armoryAwaken = false;
+    armoryZoom = false;
+    if (!open) document.querySelector<HTMLDialogElement>('#mv-rewards[open]')?.close();
     setFocusPanel(open ? 'armory' : null);
     document.querySelector('.select-grid')?.classList.toggle('hidden', open);
     document.querySelector('.bottom-menu-dock')?.classList.toggle('hidden', open);
@@ -664,7 +697,7 @@ function initFullGame() {
       dragHint = document.createElement('div');
       dragHint.id = 'armory-drag-hint';
       dragHint.className = 'armory-drag-hint';
-      dragHint.textContent = '🖱️ ARRASTE PARA GIRAR 360° • PASSE O MOUSE PARA PREVIEW';
+      dragHint.textContent = 'Arraste para girar o modelo';
       document.getElementById('menu-overlay')?.appendChild(dragHint);
     }
     dragHint?.classList.toggle('hidden', !open);
@@ -672,8 +705,12 @@ function initFullGame() {
     if (open) {
       const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
       armoryFighter = currentSelected;
+      armorySlot = 'head';
+      armoryCategory = 'equipment';
+      presetChoice = progression.multiverse.activePreset[currentSelected] ?? 0;
+      presetName.value = progression.multiverse.presets[currentSelected]?.[presetChoice]?.name ?? '';
       inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
-      game.setArmoryFocus(armoryFighter);
+      game.setArmoryFocus(armoryFighter, armorySide());
       syncShowcase();
       renderKitInspector();
       renderArmory();
@@ -685,178 +722,361 @@ function initFullGame() {
     }
   }
 
+  const raritySelect = document.querySelector<HTMLSelectElement>('#mv-rarity')!;
+  const setSelect = document.querySelector<HTMLSelectElement>('#mv-set')!;
+  const ownedSelect = document.querySelector<HTMLSelectElement>('#mv-owned')!;
+  const presetSelect = document.querySelector<HTMLSelectElement>('#mv-presets')!;
+  const presetName = document.querySelector<HTMLInputElement>('#mv-preset-name')!;
+  let presetChoice = 0;
+
+  function armoryButton(label: string, action: () => void, className = '') {
+    const button = document.createElement('button');
+    button.className = className;
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function chooseArmoryFighter(fighter: FighterId, forceProcedural = false) {
+    const keepSkin = armoryFighter === fighter && !forceProcedural;
+    armoryFighter = fighter;
+    inspectedGear = undefined;
+    inspectedSkin = undefined;
+    inspectedOutfit = undefined;
+    compareEquipped = false;
+    if (armorySide() === 'p1') {
+      selectedP1 = fighter;
+      if (!keepSkin) selectedP1Skin = 'default';
+    } else {
+      selectedP2 = fighter;
+      if (!keepSkin) selectedP2Skin = 'default';
+    }
+    presetChoice = progression.multiverse.activePreset[fighter] ?? 0;
+    presetName.value = progression.multiverse.presets[fighter]?.[presetChoice]?.name ?? '';
+    game.setArmoryFocus(fighter, armorySide());
+  }
+
+  function updateArmoryAppearance(broadcast = false) {
+    window.clearTimeout(armoryTransitionTimer);
+    syncShowcase();
+    renderKitInspector();
+    renderArmory();
+    if (broadcast) sendLocalLobbySelection();
+  }
+
+  function applyArmorySkin(skin: FighterSkin) {
+    if (armorySide() === 'p1') selectedP1Skin = skin;
+    else selectedP2Skin = skin;
+    inspectedSkin = undefined;
+    inspectedOutfit = undefined;
+    inspectedGear = undefined;
+    compareEquipped = false;
+  }
+
   function renderArmory() {
     if (!armoryOpen) return;
+    if (armoryPanel) armoryPanel.dataset.category = armoryCategory;
     const cfg = FIGHTER_CONFIGS[armoryFighter];
-    const loadout = getFighterLoadout(armoryFighter, progression);
+    const skin = currentArmorySkin();
+    const loadout = getSideLoadout(armorySide());
+    const fighterItems = GEAR_CATALOG.filter((item) => item.fighterId === 'universal' || item.fighterId === armoryFighter);
+    const compatibleItems = fighterItems.filter(item => isGearCompatible(item, armoryFighter, skin)
+        && (skin === 'default' || item.slot === 'palette' || item.slot === 'powerStyle'));
+    const outfits = EXPANSION_OUTFITS.filter(outfit => outfit.fighterId === armoryFighter);
+    const owns = (id: string) => isGearUnlocked(id, progression);
+    const title = document.getElementById('armory-fighter-title')!;
+    title.textContent = cfg.name;
+    title.style.color = cfg.primaryColor;
 
-    const titleEl = document.getElementById('armory-fighter-title');
-    if (titleEl) {
-      titleEl.textContent = cfg.name;
-      titleEl.style.color = cfg.primaryColor;
-    }
-
-    // Tabs de personagem
-    const tabsEl = document.getElementById('armory-fighter-tabs');
-    if (tabsEl) {
-      tabsEl.innerHTML = '';
-      for (const f of FIGHTER_LIST) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `armory-ftab ${f.id === armoryFighter ? 'active' : ''}`;
-        btn.style.setProperty('--accent', f.primaryColor);
-        btn.textContent = f.name;
-        btn.addEventListener('click', () => {
-          sound.select();
-          armoryFighter = f.id;
-          inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
-          previewOverrideLoadout = null;
-          if (!(uiMode === 'online' && net.role === 'guest')) {
-            selectedP1 = f.id;
-          } else {
-            selectedP2 = f.id;
-          }
-          game.setArmoryFocus(f.id);
-          syncShowcase();
-          renderKitInspector();
-          renderArmory();
-        });
-        tabsEl.appendChild(btn);
-      }
-    }
-
-    // 4 Slots (Cabeça, Torso, Corpo, Arma)
-    const slotsEl = document.getElementById('armory-slots');
-    if (slotsEl) {
-      slotsEl.innerHTML = '';
-      (['head', 'torso', 'body', 'weapon'] as GearSlot[]).forEach((slot) => {
-        const equippedItem = getGearById(loadout[slot]);
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = `armory-slot-card ${armorySlot === slot ? 'active' : ''}`;
-        card.innerHTML = `
-          <span class="armory-slot-tag">${SLOT_LABELS[slot]}</span>
-          <span class="armory-slot-equipped">${equippedItem ? equippedItem.name : 'Padrão (Original)'}</span>
-        `;
-        card.addEventListener('click', () => {
-          sound.select();
-          armorySlot = slot;
-          previewOverrideLoadout = null;
-          renderArmory();
-        });
-        slotsEl.appendChild(card);
-      });
-    }
-
-    // Contador de desbloqueios e bônus de conjunto
-    setText('armory-unlock-counter', `${progression.unlockedGearIds.length} / ${GEAR_CATALOG.length} PEÇAS DESBLOQUEADAS`);
-    setText('armory-current-slot-label', `SLOT: ${SLOT_LABELS[armorySlot]}`);
-
-    const equippedSets = (['head', 'torso', 'body', 'weapon'] as GearSlot[])
-      .map((s) => getGearById(loadout[s])?.setName)
-      .filter((name): name is string => Boolean(name));
-    const setBonusEl = document.getElementById('armory-set-bonus');
-    if (setBonusEl) {
-      if (equippedSets.length === 0) {
-        setBonusEl.textContent = 'Visual Padrão';
-      } else {
-        const counts = equippedSets.reduce<Record<string, number>>((acc, s) => {
-          acc[s] = (acc[s] ?? 0) + 1;
-          return acc;
-        }, {});
-        const topSet = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-        setBonusEl.textContent = `Conjunto: ${topSet[0]} (${topSet[1]}/4)`;
-      }
-    }
-
-    // Lista de peças disponíveis no slot atual (Padrão + Catálogo do personagem)
-    const itemsEl = document.getElementById('armory-items');
-    if (itemsEl) {
-      itemsEl.innerHTML = '';
-
-      // Opção 0: Padrão (sempre desbloqueado)
-      const defaultCard = document.createElement('button');
-      defaultCard.type = 'button';
-      const isDefaultEquipped = loadout[armorySlot] === null;
-      defaultCard.className = `gear-item-card ${isDefaultEquipped ? 'equipped' : ''}`;
-      defaultCard.innerHTML = `
-        <span class="gear-swatch" style="background:linear-gradient(135deg, ${cfg.primaryColor}, ${cfg.secondaryColor});"></span>
-        <div class="gear-info">
-          <span class="gear-name">Padrão (${cfg.name})</span>
-          <span class="gear-meta">${isDefaultEquipped ? 'EQUIPADO ✓' : 'ORIGINAL'}</span>
-        </div>
-      `;
-      defaultCard.addEventListener('mouseenter', () => {
-        previewOverrideLoadout = {
-          ...getFighterLoadout(armoryFighter, progression),
-          [armorySlot]: null,
-        };
-        syncShowcase();
-      });
-      defaultCard.addEventListener('mouseleave', () => {
-        previewOverrideLoadout = null;
-        syncShowcase();
-      });
-      defaultCard.addEventListener('click', () => {
+    const tabs = document.getElementById('armory-fighter-tabs')!;
+    tabs.replaceChildren(...FIGHTER_LIST.map((fighter) => {
+      const tab = armoryButton(fighter.name, () => {
         sound.select();
-        previewOverrideLoadout = null;
-        equipGear(armoryFighter, armorySlot, null, progression);
-        syncShowcase();
-        renderArmory();
-        sendLocalLobbySelection();
-      });
-      itemsEl.appendChild(defaultCard);
+        if (fighter.id !== armoryFighter) {
+          if (armoryCategory === 'equipment') armorySlot = 'head';
+          setSelect.value = '';
+        }
+        chooseArmoryFighter(fighter.id);
+        updateArmoryAppearance(true);
+      }, `armory-ftab ${fighter.id === armoryFighter ? 'active' : ''}`);
+      tab.style.setProperty('--accent', fighter.primaryColor);
+      return tab;
+    }));
 
-      // Peças do catálogo para (armoryFighter, armorySlot)
-      const slotItems = GEAR_CATALOG.filter(
-        (item) => item.fighterId === armoryFighter && item.slot === armorySlot
-      );
-      for (const item of slotItems) {
-        const unlocked = isGearUnlocked(item.id, progression);
-        const equipped = loadout[armorySlot] === item.id;
-        const c1 = hexToCss(item.colorHex);
-        const c2 = item.secondaryHex !== undefined ? hexToCss(item.secondaryHex) : c1;
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `gear-item-card rarity-${item.rarity} ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
-        btn.innerHTML = `
-          <span class="gear-swatch" style="background:linear-gradient(135deg, ${c1}, ${c2});"></span>
-          <div class="gear-info">
-            <span class="gear-name">${unlocked ? '' : '🔒 '}${item.name}</span>
-            <span class="gear-meta">${equipped ? 'EQUIPADO ✓' : unlocked ? `${item.rarity.toUpperCase()} • ${item.setName}` : 'BLOQUEADO (TORRES / CÓDIGO)'}</span>
-          </div>
-        `;
-        btn.addEventListener('mouseenter', () => {
-          previewOverrideLoadout = {
-            ...getFighterLoadout(armoryFighter, progression),
-            [armorySlot]: item.id,
-          };
-          syncShowcase();
-        });
-        btn.addEventListener('mouseleave', () => {
-          previewOverrideLoadout = null;
-          syncShowcase();
-        });
-        btn.addEventListener('click', () => {
-          if (!unlocked) {
-            if (promoFeedback) {
-              promoFeedback.textContent = `Peça "${item.name}" bloqueada! Jogue as Torres do Multiverso ou use um código.`;
-              promoFeedback.style.color = '#f87171';
-            }
-            return;
-          }
-          sound.select();
-          previewOverrideLoadout = null;
-          equipGear(armoryFighter, armorySlot, item.id, progression);
-          syncShowcase();
-          renderArmory();
-          sendLocalLobbySelection();
-        });
-        itemsEl.appendChild(btn);
-      }
+    const note = document.getElementById('mv-skin-note')!;
+    note.replaceChildren();
+    if (skin === 'gojo_glb') note.textContent = 'Gojo 3D · cores da roupa, cabelo, venda e sobrancelhas.';
+    if (skin === 'magalhaes') note.textContent = 'Magalhães · conjunto fixo com paleta independente.';
+    for (const category of ['models', 'equipment', 'palettes', 'powers'] as const) {
+      document.getElementById(`mv-category-${category}`)!.setAttribute('aria-pressed', String(armoryCategory === category));
     }
+
+    document.getElementById('mv-power-demo')!.hidden = armoryCategory !== 'powers';
+    const slots = GEAR_SLOTS.filter(slot => slot !== 'palette' && slot !== 'powerStyle' && fighterItems.some(item => item.slot === slot));
+    const slotsElement = document.getElementById('armory-slots')!;
+    if (armoryCategory === 'equipment' && !slots.includes(armorySlot)) armorySlot = slots[0] ?? 'head';
+    slotsElement.replaceChildren(...(armoryCategory === 'equipment' && skin === 'default' ? slots : []).map((slot) => {
+      const equippedItem = getGearById(loadout[slot] ?? null);
+      const available = compatibleItems.some((item) => item.slot === slot);
+      const card = armoryButton(
+        `${GEAR_SLOT_LABELS[slot]} · ${available ? equippedItem?.name ?? 'Original' : 'Indisponível'}`,
+        () => {
+          armorySlot = slot;
+          inspectedGear = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance();
+        }, `armory-slot-card ${armorySlot === slot ? 'active' : ''}`,
+      );
+      card.disabled = !available;
+      return card;
+    }));
+
+    const oldSet = setSelect.value;
+    const sets = [...new Set(fighterItems.map((item) => item.setName))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    setSelect.replaceChildren(new Option('Todos os conjuntos', ''), ...sets.map((name) => {
+      const pieces = fighterItems.filter((item) => item.setName === name);
+      return new Option(`${name} · ${pieces.filter((item) => owns(item.id)).length}/${pieces.length}`, name);
+    }));
+    const collections = [...new Set(fighterItems.filter(item => getExpansionItem(item.id)).map(getExpansionCollection))];
+    if (collections.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Coleções temáticas';
+      group.append(...collections.map(name => new Option(`Coleção ${name}`, `colecao:${name}`)));
+      setSelect.append(group);
+    }
+    setSelect.value = [...setSelect.options].some(option => option.value === oldSet) ? oldSet : '';
+
+    const active = progression.multiverse.activePreset[armoryFighter];
+    const presets = progression.multiverse.presets[armoryFighter];
+    presetSelect.replaceChildren(...[0, 1, 2].map((i) => new Option(
+      `${presets?.[i]?.name ?? `Visual ${i + 1}`}${i === active ? ' · ativo' : ''}`, String(i),
+    )));
+    presetSelect.value = String(presetChoice);
+    document.querySelector<HTMLButtonElement>('#mv-preset-restore')!.disabled = !presets?.[presetChoice];
+    document.querySelector<HTMLButtonElement>('#mv-compare')!.disabled = inspectedGear === undefined
+      && inspectedSkin === undefined && inspectedOutfit === undefined;
+    document.getElementById('mv-compare')!.setAttribute('aria-pressed', String(compareEquipped));
+    document.getElementById('mv-awaken')!.setAttribute('aria-pressed', String(armoryAwaken));
+    document.getElementById('mv-base')!.setAttribute('aria-pressed', String(!armoryAwaken));
+    document.getElementById('mv-zoom')!.setAttribute('aria-pressed', String(armoryZoom));
+
+    const boxCount = BOX_IDS.reduce((sum, id) => sum + (progression.multiverse.boxes[id] ?? 0), 0);
+    setText('mv-boxes', `Caixas (${boxCount})${progression.multiverse.receipt ? ' · revelação' : ''}`);
+    setText('armory-unlock-counter', `${fighterItems.filter((item) => owns(item.id)).length}/${fighterItems.length} na coleção`);
+    setText('armory-current-slot-label', armoryCategory === 'models' ? 'Modelos e skins completas' : GEAR_SLOT_LABELS[armorySlot]);
+    document.getElementById('mv-rarity')!.parentElement!.hidden = armoryCategory === 'models' && outfits.length === 0;
+    const equipped = getGearById(loadout[armorySlot] ?? null);
+    const inspected = getGearById(inspectedGear ?? null);
+    const adaptation = inspected?.meshId && getAwakeningRule(armoryFighter, inspected.slot, inspected.id);
+    const setPieces = fighterItems.filter((item) => item.setName === (inspected ?? equipped)?.setName);
+    setText('armory-set-bonus', setPieces.length
+      ? `${setPieces[0].setName} ${setPieces.filter((item) => owns(item.id)).length}/${setPieces.length}` : '');
+    setText('mv-inspection', inspectedGear === undefined ? ''
+      : compareEquipped ? `Comparando com ${equipped?.name ?? 'o visual original'}`
+      : inspected ? [`${inspected.name}.`, inspected.description, adaptation ? adaptation.description : null]
+        .filter(Boolean).join(' ') : 'Prévia do visual original.');
+
+    const items = document.getElementById('armory-items')!;
+    items.replaceChildren();
+    if (armoryCategory === 'models') {
+      const alternate = ALTERNATE_SKINS[armoryFighter];
+      const choices: FighterSkin[] = alternate ? ['default', alternate] : ['default'];
+      setText('armory-set-bonus', '');
+      setText('mv-inspection', inspectedOutfit ? compareEquipped ? 'Comparando com o visual equipado' : inspectedOutfit.description
+        : inspectedSkin ? compareEquipped ? `Comparando com ${SKIN_NAMES[skin]}`
+        : `Prévia de ${SKIN_NAMES[inspectedSkin]}` : '');
+      for (const choice of choices) {
+        if (outfits.length && (raritySelect.value || setSelect.value || ownedSelect.value)) continue;
+        const unlocked = choice === 'default' || isAlternateSkinUnlocked(choice);
+        const isInspected = choice === inspectedSkin;
+        const row = document.createElement('div');
+        row.className = `mv-gear-row${isInspected ? ' inspecting' : ''}`;
+        row.append(armoryButton(`${SKIN_NAMES[choice]} · ${choice === skin ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado'}`, () => {
+          inspectedSkin = choice;
+          inspectedOutfit = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance();
+        }, 'gear-item-card'));
+        if (isInspected && unlocked && choice !== skin) row.append(armoryButton('Equipar', () => {
+          applyArmorySkin(choice);
+          updateArmoryAppearance(true);
+        }, 'mv-equip'));
+        items.append(row);
+      }
+      for (const outfit of outfits) {
+        const count = outfit.pieces.filter(piece => owns(piece.id)).length;
+        const complete = count === outfit.pieces.length;
+        if ((raritySelect.value && raritySelect.value !== outfit.rarity)
+          || (setSelect.value && setSelect.value !== outfit.name && setSelect.value !== `colecao:${outfit.collection}`)
+          || (ownedSelect.value && complete !== (ownedSelect.value === 'owned'))) continue;
+        const row = document.createElement('div');
+        const focused = outfit === inspectedOutfit;
+        row.className = `mv-gear-row rarity-${outfit.rarity}${focused ? ' inspecting' : ''}`;
+        row.append(armoryButton(`${outfit.name} · ${RARITY_LABELS[outfit.rarity]} · ${count}/${outfit.pieces.length}`, () => {
+          inspectedOutfit = outfit;
+          inspectedSkin = undefined;
+          inspectedGear = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance();
+        }, 'gear-item-card'));
+        if (focused && complete) row.append(armoryButton('Equipar conjunto', () => {
+          if (!equipExpansionOutfit(armoryFighter, outfit.id, progression)) return;
+          applyArmorySkin('default');
+          updateArmoryAppearance(true);
+        }, 'mv-equip'));
+        items.append(row);
+      }
+      if (!items.childElementCount) items.textContent = 'Nenhum modelo com esses filtros.';
+      return;
+    }
+    const slotAvailable = compatibleItems.some((item) => item.slot === armorySlot);
+    if (!slotAvailable) {
+      items.textContent = 'Este slot usa a aparência da skin selecionada.';
+      return;
+    }
+
+    function showItem(id: string | null, name: string, meta: string, colors: string[], rarity = '') {
+      const isInherited = armorySlot === 'palette' && id !== null && loadout.inheritedPalettes?.includes(id);
+      const isEquipped = isInherited || ((loadout[armorySlot] ?? null) === id
+        && !(armorySlot === 'palette' && loadout.inheritedPalettes?.length));
+      const isInspected = inspectedGear === id;
+      const unlocked = id === null || owns(id);
+      const row = document.createElement('div');
+      row.className = `mv-gear-row ${rarity}${isInspected ? ' inspecting' : ''}`;
+      const card = armoryButton('', () => {
+        inspectedGear = id;
+        compareEquipped = false;
+        updateArmoryAppearance();
+        items.querySelector<HTMLButtonElement>('.inspecting .gear-item-card')?.focus({ preventScroll: true });
+      }, `gear-item-card${isEquipped ? ' equipped' : ''}`);
+      card.setAttribute('aria-pressed', String(isInspected));
+      const swatch = document.createElement('span');
+      swatch.className = 'gear-swatch';
+      swatch.style.background = `linear-gradient(138deg, ${colors.join(', ')})`;
+      const details = document.createElement('div');
+      details.className = 'gear-info';
+      const label = document.createElement('span');
+      label.className = 'gear-name';
+      label.textContent = name;
+      const status = document.createElement('span');
+      status.className = 'gear-meta';
+      status.textContent = [meta, isInherited ? 'Paleta migrada ativa' : isEquipped ? 'Equipado' : !unlocked ? 'Bloqueado' : 'Obtido']
+        .filter(Boolean).join(' · ');
+      details.append(label, status);
+      card.append(swatch, details);
+      row.append(card);
+      if (isInspected && unlocked && (!isEquipped || isInherited)
+        && (skin !== 'magalhaes' || armorySlot === 'palette' || armorySlot === 'powerStyle')) {
+        row.append(armoryButton('Equipar', () => {
+          if (equipGear(armoryFighter, armorySlot, id, progression)) {
+            sound.select();
+            inspectedGear = undefined;
+            compareEquipped = false;
+            updateArmoryAppearance(true);
+          }
+        }, 'mv-equip'));
+      }
+      items.append(row);
+    }
+
+    if (!raritySelect.value && !setSelect.value && !ownedSelect.value) {
+      const name = armorySlot === 'powerStyle' ? classicPowerName(armoryFighter) : armorySlot === 'palette' ? 'Cores originais' : 'Original';
+      showItem(null, name, '', [cfg.primaryColor, cfg.secondaryColor]);
+    }
+    for (const item of compatibleItems) {
+      if (item.slot !== armorySlot || (raritySelect.value && item.rarity !== raritySelect.value)
+        || (setSelect.value && item.setName !== setSelect.value && `colecao:${getExpansionCollection(item)}` !== setSelect.value)
+        || (ownedSelect.value && owns(item.id) !== (ownedSelect.value === 'owned'))) continue;
+      const colors = [item.colorHex, item.secondaryHex, item.accentHex]
+        .filter((color): color is number => color !== undefined).map(hexToCss);
+      showItem(item.id, item.name, `${RARITY_LABELS[item.rarity]} · ${item.setName}`, colors, `rarity-${item.rarity}`);
+    }
+    if (!items.childElementCount) items.textContent = 'Nenhuma peça com esses filtros.';
   }
+
+  raritySelect.replaceChildren(new Option('Todas as raridades', ''), ...Object.entries(RARITY_LABELS)
+    .map(([id, label]) => new Option(label, id)));
+  document.getElementById('mv-power-demo')!.addEventListener('click', () => game.playArmoryPowerPreview());
+  for (const category of ['models', 'equipment', 'palettes', 'powers'] as const) {
+    document.getElementById(`mv-category-${category}`)!.addEventListener('click', () => {
+      armoryCategory = category;
+      armorySlot = category === 'palettes' ? 'palette' : category === 'powers' ? 'powerStyle' : 'head';
+      inspectedGear = undefined;
+      inspectedSkin = undefined;
+      inspectedOutfit = undefined;
+      compareEquipped = false;
+      setSelect.value = '';
+      updateArmoryAppearance();
+    });
+  }
+  for (const filter of [raritySelect, setSelect, ownedSelect]) {
+    filter.addEventListener('change', () => {
+      inspectedGear = undefined;
+      inspectedOutfit = undefined;
+      compareEquipped = false;
+      updateArmoryAppearance();
+    });
+  }
+  presetSelect.addEventListener('change', () => {
+    presetChoice = Number(presetSelect.value);
+    presetName.value = progression.multiverse.presets[armoryFighter]?.[presetChoice]?.name ?? '';
+    renderArmory();
+  });
+  document.getElementById('mv-preset-save')?.addEventListener('click', () => {
+    saveCosmeticPreset(armoryFighter, presetChoice, presetName.value, progression, currentArmorySkin());
+    presetName.value = progression.multiverse.presets[armoryFighter]?.[presetChoice]?.name ?? '';
+    renderArmory();
+  });
+  document.getElementById('mv-preset-restore')?.addEventListener('click', () => {
+    const skin = restoreCosmeticPreset(armoryFighter, presetChoice, progression);
+    applyArmorySkin(skin === 'default' || isAlternateSkinUnlocked(skin) ? skin : 'default');
+    updateArmoryAppearance(true);
+  });
+  document.getElementById('mv-turn')?.addEventListener('click', () => game.rotateArmoryPreview());
+  document.getElementById('mv-zoom')?.addEventListener('click', () => {
+    armoryZoom = !armoryZoom;
+    updateArmoryAppearance();
+  });
+  const selectArmoryForm = (awakened: boolean) => {
+    armoryAwaken = awakened;
+    updateArmoryAppearance();
+  };
+  document.getElementById('mv-base')?.addEventListener('click', () => selectArmoryForm(false));
+  document.getElementById('mv-awaken')?.addEventListener('click', () => selectArmoryForm(true));
+  document.getElementById('mv-play-awakening')?.addEventListener('click', () => {
+    selectArmoryForm(false);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      selectArmoryForm(true);
+      return;
+    }
+    armoryTransitionTimer = window.setTimeout(() => {
+      if (!armoryOpen) return;
+      selectArmoryForm(true);
+      game.playArmoryAwakeningEffect();
+      sound.awaken();
+    }, 220);
+  });
+  document.getElementById('mv-compare')?.addEventListener('click', () => {
+    compareEquipped = !compareEquipped;
+    updateArmoryAppearance();
+  });
+
+  const openRewards = bindMultiverseRewards(progression, renderArmory, (item, awakened) => {
+    chooseArmoryFighter(item.fighterId === 'universal' ? armoryFighter : item.fighterId,
+      item.slot !== 'palette' && item.slot !== 'powerStyle');
+    armoryCategory = item.slot === 'palette' ? 'palettes' : item.slot === 'powerStyle' ? 'powers' : 'equipment';
+    armorySlot = item.slot;
+    inspectedGear = item.id;
+    armoryAwaken = awakened;
+    for (const filter of [raritySelect, setSelect, ownedSelect]) filter.value = '';
+    updateArmoryAppearance(true);
+    if (item.slot === 'powerStyle') game.playArmoryPowerPreview();
+  });
+  document.getElementById('mv-boxes')?.addEventListener('click', openRewards);
+  onProgressionChanged(progression, () => {
+    if (armoryOpen) updateArmoryAppearance();
+  });
 
   armoryToggleBtn?.addEventListener('click', () => {
     sound.select();
@@ -870,13 +1090,9 @@ function initFullGame() {
 
   armoryUnequipAllBtn?.addEventListener('click', () => {
     sound.select();
-    previewOverrideLoadout = null;
-    (['head', 'torso', 'body', 'weapon'] as GearSlot[]).forEach((s) => {
-      equipGear(armoryFighter, s, null, progression);
-    });
-    syncShowcase();
-    renderArmory();
-    sendLocalLobbySelection();
+    chooseArmoryFighter(armoryFighter, true);
+    restoreCosmeticPreset(armoryFighter, -1, progression);
+    updateArmoryAppearance(true);
   });
 
   // Resgate de Códigos Promocionais (magal, riankachi, cleanall)
@@ -893,7 +1109,7 @@ function initFullGame() {
 
     if (res.ok) {
       promoInput.value = '';
-      previewOverrideLoadout = null;
+      inspectedGear = undefined;
       if (norm === 'cleanall') {
         selectedP1Skin = 'default';
         selectedP2Skin = 'default';
@@ -906,7 +1122,7 @@ function initFullGame() {
           selectedP1Skin = 'magalhaes';
           if (armoryOpen) {
             armoryFighter = 'whitebeard';
-            game.setArmoryFocus('whitebeard');
+            game.setArmoryFocus('whitebeard', armorySide());
           }
         }
         sound.awaken();
@@ -1008,17 +1224,20 @@ function initFullGame() {
 
   net.onMessage = (msg) => {
     if (msg.type === 'lobby_select') {
+      if (!characterRegistry.has(msg.fighter)) return;
+      const skin = ALTERNATE_SKINS[msg.fighter] === msg.skin ? msg.skin ?? 'default' : 'default';
+      const loadout = sanitizeLoadout(msg.fighter, msg.loadout, skin);
       if (net.role === 'host') {
         selectedP2 = msg.fighter;
-        selectedP2Skin = msg.skin ?? 'default';
+        selectedP2Skin = skin;
         selectedP2Assist = msg.assistId && msg.assistId !== selectedP2 ? msg.assistId : null;
-        remoteP2Loadout = msg.loadout ?? null;
+        remoteP2Loadout = loadout;
         guestReady = false;
       } else if (net.role === 'guest') {
         selectedP1 = msg.fighter;
-        selectedP1Skin = msg.skin ?? 'default';
+        selectedP1Skin = skin;
         selectedP1Assist = msg.assistId && msg.assistId !== selectedP1 ? msg.assistId : null;
-        remoteP1Loadout = msg.loadout ?? null;
+        remoteP1Loadout = loadout;
       }
       sound.select();
       syncShowcase();
@@ -1038,13 +1257,14 @@ function initFullGame() {
       return;
     }
     if (msg.type === 'start_match' && net.role === 'guest') {
+      if (!characterRegistry.has(msg.p1) || !characterRegistry.has(msg.p2)) return;
       selectedP1 = msg.p1;
       selectedP2 = msg.p2;
-      selectedP1Skin = msg.p1Skin ?? selectedP1Skin;
-      selectedP2Skin = msg.p2Skin ?? selectedP2Skin;
+      selectedP1Skin = ALTERNATE_SKINS[msg.p1] === msg.p1Skin ? msg.p1Skin ?? 'default' : 'default';
+      selectedP2Skin = ALTERNATE_SKINS[msg.p2] === msg.p2Skin ? msg.p2Skin ?? 'default' : 'default';
       selectedP1Assist = msg.p1AssistId && msg.p1AssistId !== selectedP1 ? msg.p1AssistId : null;
       selectedP2Assist = msg.p2AssistId && msg.p2AssistId !== selectedP2 ? msg.p2AssistId : null;
-      remoteP1Loadout = msg.p1Loadout ?? remoteP1Loadout;
+      remoteP1Loadout = sanitizeLoadout(msg.p1, msg.p1Loadout, selectedP1Skin);
       guestReady = false;
       sound.awaken();
       showHud();
@@ -1055,8 +1275,8 @@ function initFullGame() {
         p2Skin: selectedP2Skin,
         p1AssistId: selectedP1Assist ?? undefined,
         p2AssistId: selectedP2Assist ?? undefined,
-        p1Loadout: msg.p1Loadout,
-        p2Loadout: msg.p2Loadout,
+        p1Loadout: remoteP1Loadout,
+        p2Loadout: sanitizeLoadout(msg.p2, msg.p2Loadout, selectedP2Skin),
         difficulty: selectedDiff,
         mode: 'online_guest',
       });
@@ -1496,7 +1716,8 @@ function initFullGame() {
       const available = Boolean(
         isRunInProgress || (!anotherRunInProgress && (tower.permanent || inRotation))
       );
-      const unlocked = tower.rewardGearIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
+      const rewardIds = expandLegacyRewards(tower.rewardGearIds);
+      const unlocked = rewardIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
       const skinReward = tower.rewardSkin
         ? ` • Skin ${SKIN_NAMES[tower.rewardSkin]}${isAlternateSkinUnlocked(tower.rewardSkin) ? ' ✓' : ''}`
         : '';
@@ -1526,7 +1747,7 @@ function initFullGame() {
         <div class="tower-condition-details hidden">${modifierDetails}</div>
         <div class="tower-card-meta">
           <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase() ?? '—'}</strong></span>
-          <span>🎁 Recompensa: ${unlocked}/${tower.rewardGearIds.length} peças${skinReward} • +${tower.bonusXpOnClear} XP</span>
+          <span>🎁 Recompensa: ${LOOT_TABLES[getTowerCompletionBox(tower.id)].name} • ${unlocked}/${rewardIds.length} itens${skinReward} • +${tower.bonusXpOnClear} XP</span>
         </div>
         <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'CONTINUAR ESCALADA' : 'INICIAR ESCALADA'}</button>
       `;

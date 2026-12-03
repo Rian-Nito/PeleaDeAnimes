@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { buildGyro } from './gyro/model';
-import { FighterId, FighterLoadout, FighterSkin, GearSlot } from '../types';
+import { FighterId, FighterLoadout, FighterSkin, GearSlot, GearItem } from '../types';
 import { SpringBone } from '../techArt';
 import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
-import { getGearById } from '../progression';
+import { getGearById, sanitizeLoadout } from '../progression';
+import { GEAR_SLOTS } from './multiverseCatalog';
+import { LEGACY_GEOMETRIC_GEAR } from './legacyAppearance';
+import { readTint, type PaletteChannels } from './paletteChannels';
+import { applyPaletteMesh, getPaletteChannel, inheritsFormColor } from './paletteMaterials';
+import { mountAwakeningAppearance, mountBaseGojoAwakening } from './awakeningAppearance';
+import { getPowerProfile, resolvePowerAppearance, type PowerProfile, type PowerVisualSelection } from './powerCatalog';
+import { createPowerMotif } from './powerVisual';
 import { GEAR_MESH_FACTORIES, MountedGearHandle } from './gearMeshes';
 import {
   addNormalOutline,
@@ -17,13 +24,17 @@ import {
 } from './shared';
 import { buildGojoRig } from './gojo';
 import { buildFighterArcadeHair } from './shared/arcadeHair';
-import { createGojoImportedVisual, type GojoGear } from './gojo/importedVisual';
+import { createGojoImportedVisual } from './gojo/importedVisual';
 import { buildWhitebeardRig } from './whitebeard';
 
 // Re-exporta para manter compatibilidade com ./gearMeshes
 export { buildArticulatedLimb, toonMat } from './shared';
+const legacyMeshes = new Set(LEGACY_GEOMETRIC_GEAR.map(item => item.id));
 
 export interface FighterRig {
+  fighterId: FighterId;
+  skin: FighterSkin;
+  awakened: boolean;
   root: THREE.Group;
   body: THREE.Group;
   head: THREE.Group;
@@ -41,6 +52,7 @@ export interface FighterRig {
   mountLimbs?: THREE.Group[];
   breaker?: THREE.Group;
   handBall?: THREE.Mesh;
+  holsteredSteelBalls?: THREE.Group[];
   riderPivot?: THREE.Group;
   blindfold?: THREE.Object3D;
   sixEyes?: THREE.Object3D;
@@ -52,32 +64,95 @@ export interface FighterRig {
   setAwakened: (active: boolean) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
   legacyVisual?: boolean;
-  importedGear?: GojoGear;
+  paletteChannels?: PaletteChannels;
+  basePaletteChannels?: PaletteChannels;
+  awakenedPaletteChannels?: PaletteChannels;
+  powerProfile?: PowerProfile;
+  powerAttachments?: THREE.Group[];
+  powerAttachmentKey?: string;
   updateImportedVisual?: (dt: number, awakened: boolean) => void;
 }
 
+export function getRigPower(rig: FighterRig): PowerVisualSelection | undefined {
+  const profile = rig.powerProfile;
+  if (!profile) return undefined;
+  const colors = rig.awakened ? rig.awakenedPaletteChannels : rig.basePaletteChannels;
+  const detail = colors && readTint(colors, 'power.decorative')?.color;
+  return { id: profile.id, awakened: rig.awakened, detail };
+}
+
+function clearPowerAppearance(rig: FighterRig) {
+  rig.powerAttachments?.forEach(root => { root.removeFromParent(); disposeObject3D(root); });
+  rig.powerAttachments = [];
+  rig.powerAttachmentKey = undefined;
+}
+
+function mountPowerAppearance(rig: FighterRig) {
+  const profile = rig.powerProfile;
+  const baseDetail = readTint(rig.basePaletteChannels ?? {}, 'power.decorative')?.color;
+  const awakeDetail = readTint(rig.awakenedPaletteChannels ?? {}, 'power.decorative')?.color;
+  const key = profile && JSON.stringify([profile.id, baseDetail, awakeDetail]);
+  if (rig.powerAttachmentKey === key) return;
+  clearPowerAppearance(rig);
+  rig.powerAttachmentKey = key;
+  if (!profile) return;
+  const profileId = profile.id;
+  function mount(parent: THREE.Object3D, radius: number, y: number, z: number, awakeOnly: boolean, cue?: number) {
+    for (const awakened of awakeOnly ? [true] : [false, true]) {
+      const detail = awakened ? awakeDetail : baseDetail;
+      const motif = createPowerMotif({ id: profileId, awakened, detail }, radius, cue);
+      if (!motif) continue;
+      motif.root.position.set(0, y, z);
+      motif.root.userData.powerForm = awakened;
+      parent.add(motif.root);
+      rig.powerAttachments!.push(motif.root);
+    }
+  }
+  switch (profile.fighterId) {
+    case 'whitebeard':
+      rig.quakeFists?.forEach(fist => mount(fist, .36, 0, 0, false));
+      if (rig.weapon) mount(rig.weapon, .29, 1.58, .05, true);
+      break;
+    case 'gojo':
+      if (rig.sixEyes) mount(rig.sixEyes, .28, 0, -.11, true, 0x7bd5ff);
+      break;
+    case 'itadori':
+      for (const hand of [rig.leftForearm, rig.rightForearm]) mount(hand, .17, -.43, .035, true, 0xdb315e);
+      break;
+    case 'simon':
+      mount(rig.rightForearm, .26, -.64, .035, true);
+      break;
+    case 'gyro':
+      if (rig.breaker) mount(rig.breaker, .47, .29, 0, true, 0xffc04e);
+      break;
+  }
+}
+
 export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): void {
+  const selected = sanitizeLoadout(rig.fighterId, loadout, rig.skin);
   rig.mountedGear ??= {};
   rig.mountedMeshIds ??= {};
 
-  const slots: GearSlot[] = ['head', 'torso', 'body', 'weapon'];
-  const slotMap = {
-    head: getGearById(loadout?.head ?? null),
-    torso: getGearById(loadout?.torso ?? null),
-    body: getGearById(loadout?.body ?? null),
-    weapon: getGearById(loadout?.weapon ?? null),
-  };
-
-  if (rig.updateImportedVisual) rig.importedGear = slotMap;
+  const slotMap: Partial<Record<GearSlot, GearItem>> = Object.fromEntries(
+    GEAR_SLOTS.map((slot) => [slot, getGearById(selected[slot] ?? null)]));
+  const inherited = selected.inheritedPalettes?.map(id => getGearById(id)?.channels) ?? [];
+  const basePalette: PaletteChannels = Object.assign({}, ...inherited, slotMap.palette?.channels);
+  const awakeningOverrides = selected.inheritedPalettes?.map(id => getGearById(id)?.awakeningChannels) ?? [];
+  rig.basePaletteChannels = basePalette;
+  rig.awakenedPaletteChannels = Object.assign({}, basePalette, ...awakeningOverrides, slotMap.palette?.awakeningChannels);
+  rig.powerProfile = getPowerProfile(selected.powerStyle, rig.fighterId);
+  if (rig.powerAttachments?.length && rig.mountedMeshIds.weapon !== (slotMap.weapon?.meshId ?? null)) clearPowerAppearance(rig);
 
   // 1. Monta ou desmonta geometrias 3D customizadas sob demanda (com cache por meshId)
-  for (const slot of slots) {
+  for (const slot of GEAR_SLOTS) {
     const targetMeshId = slotMap[slot]?.meshId ?? null;
     if (rig.mountedMeshIds[slot] === targetMeshId) continue;
 
     const prev = rig.mountedGear[slot];
     if (prev) {
-      for (const r of prev.roots) {
+      prev.onRemove?.();
+      prev.replaced?.forEach((part) => { part.visible = true; });
+      for (const r of [...(prev.awakening?.roots ?? []), ...prev.roots]) {
         r.parent?.remove(r);
         disposeObject3D(r);
       }
@@ -85,79 +160,54 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
     }
 
     if (targetMeshId && GEAR_MESH_FACTORIES[targetMeshId]) {
-      rig.mountedGear[slot] = GEAR_MESH_FACTORIES[targetMeshId](rig);
+      const handle = GEAR_MESH_FACTORIES[targetMeshId](rig);
+      handle.awakening = mountAwakeningAppearance(rig, slotMap[slot]!, handle);
+      rig.mountedGear[slot] = handle;
       rig.mountedMeshIds[slot] = targetMeshId;
     } else {
       rig.mountedMeshIds[slot] = null;
     }
   }
 
-  // 2. Alterna malhas padrão substituíveis e aplica cores/emissive por slot
   rig.root.traverse((obj) => {
     const slot = inferMeshSlot(obj);
-    if (!slot) return;
-
-    if (obj.userData?.isDefaultMesh) {
-      obj.visible = !rig.mountedMeshIds?.[slot];
+    const equipped = slot ? slotMap[slot] : undefined;
+    const legacy = equipped && legacyMeshes.has(equipped.id) ? equipped : undefined;
+    if (obj.userData.isDefaultMesh && slot) {
+      obj.visible = !legacy || !rig.mountedMeshIds?.[slot];
     }
+    if (obj.userData.energyOnlyWhenEquipped) obj.visible = false;
+  });
+  mountPowerAppearance(rig);
+  rig.setAwakened(rig.awakened);
+  updateRigPalette(rig);
+}
 
-    if (!(obj instanceof THREE.Mesh) || obj.userData?.isSkin) return;
+const AWAKENING_PALETTE_FALLBACKS = {
+  'awakening.trim': 'upperBody.details',
+  'awakening.weapon': 'weapon.details',
+  'awakening.mount': 'mount.details',
+} as const;
 
-    const rawMat = obj.material as THREE.Material & {
-      color?: THREE.Color;
-      emissive?: THREE.Color;
-      metalness?: number;
-      roughness?: number;
-      side?: THREE.Side;
-    };
-    if (!rawMat || rawMat.side === THREE.BackSide || !rawMat.color) return;
-
-    if (!obj.userData.matCloned) {
-      obj.material = rawMat.clone();
-      obj.userData.matCloned = true;
-    }
-    const mat = obj.material as typeof rawMat;
-
-    if (obj.userData.origColor === undefined) {
-      obj.userData.origColor = mat.color!.getHex();
-      if (mat.emissive) {
-        obj.userData.origEmissive = mat.emissive.getHex();
-      }
-    }
-
-    const equipped = slotMap[slot];
-
-    if (obj.userData.energyOnlyWhenEquipped) {
-      obj.visible = Boolean(equipped);
-    }
-
-    if (!equipped) {
-      mat.color!.setHex(obj.userData.origColor);
-      if (mat.emissive && obj.userData.origEmissive !== undefined) {
-        mat.emissive.setHex(obj.userData.origEmissive);
-      }
-      return;
-    }
-
-    const targetHex =
-      obj.userData.isSecondary && equipped.secondaryHex !== undefined
-        ? equipped.secondaryHex
-        : equipped.colorHex;
-    mat.color!.setHex(targetHex);
-
-    if (mat.emissive) {
-      if (equipped.emissiveHex !== undefined) {
-        mat.emissive.setHex(equipped.emissiveHex);
-      } else if (obj.userData.origEmissive !== undefined) {
-        mat.emissive.setHex(obj.userData.origEmissive);
-      }
-    }
-    if (typeof mat.metalness === 'number' && equipped.metalness !== undefined) {
-      mat.metalness = equipped.metalness;
-    }
-    if (typeof mat.roughness === 'number' && equipped.roughness !== undefined) {
-      mat.roughness = equipped.roughness;
-    }
+function updateRigPalette(rig: FighterRig) {
+  const palette = (rig.awakened ? rig.awakenedPaletteChannels : rig.basePaletteChannels) ?? {};
+  rig.paletteChannels = palette;
+  rig.root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const slot = inferMeshSlot(obj);
+    const id = slot && rig.mountedMeshIds?.[slot];
+    const legacy = id && legacyMeshes.has(id) ? getGearById(id) : undefined;
+    const channel = getPaletteChannel(obj, slot);
+    const protectedColor = inheritsFormColor(obj, rig);
+    const fallback = channel && AWAKENING_PALETTE_FALLBACKS[channel as keyof typeof AWAKENING_PALETTE_FALLBACKS];
+    const tint = protectedColor ? undefined : readTint(palette, channel) || readTint(palette, fallback || undefined);
+    const legacyStyle = legacy && !obj.userData.isSkin && !protectedColor ? {
+      color: obj.userData.isSecondary ? legacy.secondaryHex ?? legacy.colorHex : legacy.colorHex,
+      emissive: legacy.emissiveHex, metalness: legacy.metalness, roughness: legacy.roughness,
+    } : undefined;
+    const style = { ...legacyStyle, ...tint };
+    if (obj.userData.awakeningEmissive && style.emissive === undefined) style.emissive = style.color;
+    applyPaletteMesh(obj, style, protectedColor ? {} : palette);
   });
 }
 
@@ -200,7 +250,8 @@ function buildTekkenLimb(
     { geo: new THREE.CylinderGeometry(rTop * 1.04, rMid * 0.96, half, 6), pos: [0, -half * 0.5, 0] },
   ]);
   const upperRaw = new THREE.Mesh(upperGeo, upperMat);
-  tagPart(upperRaw, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin });
+  tagPart(upperRaw, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin,
+    paletteChannel: opts?.upperIsSkin ? 'skin.base' : isLeg ? 'lowerBody.primary' : 'sleeves.primary' });
   const upperMesh = addNormalOutline(upperRaw, 0.018);
   upperMesh.castShadow = true;
   upperGroup.add(upperMesh);
@@ -214,7 +265,8 @@ function buildTekkenLimb(
     { geo: new THREE.CylinderGeometry(rMid * 1.05, rBot, half * 0.88, 6), pos: [0, -half * 0.44, 0] },
   ]);
   const lowerRaw = new THREE.Mesh(lowerGeo, lowerMat);
-  tagPart(lowerRaw, slot, { isSkin: opts?.lowerIsSkin });
+  tagPart(lowerRaw, slot, { isSkin: opts?.lowerIsSkin,
+    paletteChannel: opts?.lowerIsSkin ? 'skin.base' : isLeg ? 'lowerBody.primary' : 'sleeves.primary' });
   const lowerMesh = addNormalOutline(lowerRaw, 0.018);
   lowerMesh.castShadow = true;
   lowerGroup.add(lowerMesh);
@@ -226,7 +278,7 @@ function buildTekkenLimb(
       { geo: new THREE.CylinderGeometry(rBot * 1.15, rBot * 1.08, 0.14, 6), pos: [0, -half * 0.76, 0] },
     ]);
     const shoeRaw = new THREE.Mesh(shoeGeo, endMat);
-    tagPart(shoeRaw, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    tagPart(shoeRaw, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary, paletteChannel: 'footwear.primary' });
     endMesh = addNormalOutline(shoeRaw, 0.018);
     endMesh.castShadow = true;
     lowerGroup.add(endMesh);
@@ -236,7 +288,8 @@ function buildTekkenLimb(
     const hand = new THREE.Mesh(handGeo, endMat);
     hand.position.y = -half * 0.88;
     hand.castShadow = true;
-    tagPart(hand, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    tagPart(hand, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary,
+      paletteChannel: opts?.endIsSkin ? 'skin.base' : 'gloves.primary' });
     endMesh = addNormalOutline(hand, 0.015);
     lowerGroup.add(endMesh);
   }
@@ -259,6 +312,7 @@ export function buildFighterRig(
   const springs: SpringBone[] = [];
   const baseFormParts: THREE.Object3D[] = [];
   const awakenedFormParts: THREE.Object3D[] = [];
+  const fittedForms: { slot: GearSlot; base: THREE.Object3D[]; awakened: THREE.Object3D[] }[] = [];
   const mountedGear: Partial<Record<GearSlot, MountedGearHandle>> = {};
   const mountedMeshIds: Partial<Record<GearSlot, string | null>> = {};
 
@@ -297,6 +351,7 @@ export function buildFighterRig(
       depthWrite: false,
     })
   );
+  auraShell.name = 'awakening-aura-shell';
   auraShell.position.y = 1.55;
   auraGroup.add(auraShell);
   auraGroup.visible = false;
@@ -382,6 +437,7 @@ export function buildFighterRig(
     const clawMat = toonMat(0x0f0f12, 0x450a0a, 0.2, THREE.FrontSide, true);
 
     const itadoriTorsoGroup = new THREE.Group();
+    itadoriTorsoGroup.name = 'itadori-base-torso';
     const hoodiePts = [
       new THREE.Vector2(0.0, 1.02),
       new THREE.Vector2(0.36, 1.02),
@@ -415,7 +471,7 @@ export function buildFighterRig(
     }
     const hoodOuter = new THREE.Mesh(hoodOuterGeo, hoodieMat);
     hoodOuter.position.set(0, 2.12, -0.04);
-    tagPart(hoodOuter, 'torso', { isDefaultMesh: true });
+    tagPart(hoodOuter, 'torso', { isDefaultMesh: true, paletteChannel: 'collar.primary' });
     const hoodInner = new THREE.Mesh(hoodOuterGeo, hoodieInnerMat);
     hoodInner.scale.set(0.94, 0.96, 0.94);
     hoodInner.position.set(0, 2.12, -0.04);
@@ -428,7 +484,6 @@ export function buildFighterRig(
     tagPart(drawstrings, 'torso', { isSecondary: true, isDefaultMesh: true });
     itadoriTorsoGroup.add(addNormalOutline(hoodOuter, 0.018), hoodInner, drawstrings);
     body.add(itadoriTorsoGroup);
-    baseFormParts.push(itadoriTorsoGroup);
 
     const sukunaTorsoGroup = new THREE.Group();
     const kimonoGeo = new THREE.LatheGeometry(hoodiePts, 8);
@@ -475,7 +530,10 @@ export function buildFighterRig(
 
     sukunaTorsoGroup.visible = false;
     body.add(sukunaTorsoGroup);
-    awakenedFormParts.push(sukunaTorsoGroup);
+    const fittedTorso = { slot: 'torso' as const, base: [itadoriTorsoGroup] as THREE.Object3D[],
+      awakened: [sukunaTorsoGroup] as THREE.Object3D[] };
+    const fittedWrists = { slot: 'weapon' as const, base: [], awakened: [] as THREE.Object3D[] };
+    fittedForms.push(fittedTorso, fittedWrists);
 
     const { headGroup } = buildAnimeHead('itadori', skinMat, 0x92400e, 0.295, true);
     head = headGroup;
@@ -487,7 +545,7 @@ export function buildFighterRig(
       undercutMat
     );
     undercut.position.set(0, 0.05, -0.02);
-    tagPart(undercut, 'head', { isSecondary: true, isDefaultMesh: true });
+    tagPart(undercut, 'head', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'hair.secondary' });
     head.add(undercut);
 
     const itadoriHairParts: Parameters<typeof mergeParts>[0] = legacyVisual ? [
@@ -502,7 +560,8 @@ export function buildFighterRig(
       });
     }
     const itadoriHairRaw = new THREE.Mesh(legacyVisual ? mergeParts(itadoriHairParts) : buildFighterArcadeHair('itadori'), pinkHairMat);
-    tagPart(itadoriHairRaw, 'head', { isDefaultMesh: true });
+    itadoriHairRaw.name = 'itadori-base-hair';
+    tagPart(itadoriHairRaw, 'head', { isDefaultMesh: true, paletteChannel: 'hair.primary' });
     const itadoriHair = legacyVisual ? addNormalOutline(itadoriHairRaw, 0.016) : itadoriHairRaw;
     itadoriHair.castShadow = true;
     head.add(itadoriHair);
@@ -521,7 +580,8 @@ export function buildFighterRig(
       });
     }
     const sukunaHairRaw = new THREE.Mesh(legacyVisual ? mergeParts(sukunaHairParts) : buildFighterArcadeHair('sukuna'), pinkHairMat);
-    tagPart(sukunaHairRaw, 'head');
+    sukunaHairRaw.name = 'itadori-awakened-hair';
+    tagPart(sukunaHairRaw, 'head', { paletteChannel: 'hair.primary' });
     const sukunaHair = legacyVisual ? addNormalOutline(sukunaHairRaw, 0.016) : sukunaHairRaw;
     sukunaHair.castShadow = true;
     sukunaHeadGroup.add(sukunaHair);
@@ -538,7 +598,10 @@ export function buildFighterRig(
     ]);
     const marksMesh = new THREE.Mesh(marksGeo, tattooMat);
     tagPart(marksMesh, 'head', { isSecondary: true });
-    sukunaHeadGroup.add(marksMesh, new THREE.Mesh(extraEyesGeo, sukunaEyeMat));
+    const extraEyes = new THREE.Mesh(extraEyesGeo, sukunaEyeMat);
+    marksMesh.userData.keepFormColor = true;
+    extraEyes.userData.keepFormColor = true;
+    sukunaHeadGroup.add(marksMesh, extraEyes);
     sukunaHeadGroup.visible = false;
     head.add(sukunaHeadGroup);
     awakenedFormParts.push(sukunaHeadGroup);
@@ -557,10 +620,12 @@ export function buildFighterRig(
     });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
     rightArm = rA.upperGroup; rightForearm = rA.lowerGroup;
+    lA.upperMesh.name = 'base-outfit-sleeve';
+    rA.upperMesh.name = 'base-outfit-sleeve';
     leftArm.position.set(-0.49, 1.94, 0);
     rightArm.position.set(0.49, 1.94, 0);
     body.add(leftArm, rightArm);
-    baseFormParts.push(lA.upperMesh, rA.upperMesh);
+    fittedTorso.base.push(lA.upperMesh, rA.upperMesh);
 
     for (const forearm of [leftForearm, rightForearm]) {
       const fistEnergy = new THREE.Mesh(
@@ -582,7 +647,7 @@ export function buildFighterRig(
       upperSleeve.castShadow = true;
       upperSleeve.visible = false;
       armGroup.add(upperSleeve);
-      awakenedFormParts.push(upperSleeve);
+      fittedTorso.awakened.push(upperSleeve);
 
       const cuffRaw = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.3, 6, 1, true), kimonoMat);
       tagPart(cuffRaw, 'torso');
@@ -590,13 +655,14 @@ export function buildFighterRig(
       wideCuff.position.y = -0.14;
       wideCuff.visible = false;
       forearmGroup.add(wideCuff);
-      awakenedFormParts.push(wideCuff);
+      fittedWrists.awakened.push(wideCuff);
 
       const wristMark = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.016, 5, 8), tattooMat);
       wristMark.rotation.x = Math.PI / 2;
       wristMark.position.y = -0.34;
       wristMark.visible = false;
       tagPart(wristMark, 'body', { isSecondary: true });
+      wristMark.userData.keepFormColor = true;
       forearmGroup.add(wristMark);
       awakenedFormParts.push(wristMark);
 
@@ -605,6 +671,7 @@ export function buildFighterRig(
       clawMesh.position.set(0, -0.5, 0.02);
       clawMesh.visible = false;
       tagPart(clawMesh, 'body', { isSecondary: true });
+      clawMesh.userData.keepFormColor = true;
       forearmGroup.add(clawMesh);
       awakenedFormParts.push(clawMesh);
     };
@@ -626,7 +693,9 @@ export function buildFighterRig(
     tagPart(leftLeg, 'body');
     tagPart(rightLeg, 'body');
     body.add(leftLeg, rightLeg);
-    baseFormParts.push(lL.endMesh, rL.endMesh);
+    const fittedFootwear = { slot: 'body' as const, base: [lL.endMesh, rL.endMesh] as THREE.Object3D[],
+      awakened: [] as THREE.Object3D[] };
+    fittedForms.push(fittedFootwear);
 
     const makeSukunaSandal = (shinGroup: THREE.Group) => {
       const sandalGeo = mergeParts([
@@ -638,7 +707,7 @@ export function buildFighterRig(
       const sandal = addNormalOutline(sandalRaw, 0.016);
       sandal.visible = false;
       shinGroup.add(sandal);
-      awakenedFormParts.push(sandal);
+      fittedFootwear.awakened.push(sandal);
     };
     makeSukunaSandal(leftShin);
     makeSukunaSandal(rightShin);
@@ -688,13 +757,13 @@ export function buildFighterRig(
 
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 14, 1, true), capeMat);
     collar.position.y = 2.06;
-    tagPart(collar, 'torso', { isSecondary: true, isDefaultMesh: true });
+    tagPart(collar, 'torso', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'collar.primary' });
     body.add(collar);
 
     const coreDrill = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.24, 8), drillMat);
     coreDrill.rotation.x = Math.PI;
     coreDrill.position.set(0, 1.66, 0.29);
-    tagPart(coreDrill, 'weapon');
+    tagPart(coreDrill, 'weapon', { paletteChannel: 'equipment.primary' });
     body.add(coreDrill);
 
     const capePivot = new THREE.Group();
@@ -703,7 +772,7 @@ export function buildFighterRig(
     const capeMesh = new THREE.Mesh(capeGeo, capeMat);
     capeMesh.position.set(0, -0.78, 0.16);
     capeMesh.castShadow = true;
-    tagPart(capeMesh, 'torso', { isSecondary: true, isDefaultMesh: true });
+    tagPart(capeMesh, 'torso', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'upperBody.secondary' });
     capePivot.add(addNormalOutline(capeMesh, 0.02));
 
     const trimGeo = new THREE.CylinderGeometry(0.855, 0.875, 0.09, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
@@ -738,7 +807,8 @@ export function buildFighterRig(
     leftLens.dispose();
     rightLens.dispose();
     const glassesMesh = new THREE.Mesh(glassesGeo, glassesMat);
-    tagPart(glassesMesh, 'head', { isSecondary: true, isDefaultMesh: true });
+    glassesMesh.name = 'simon-base-goggles';
+    tagPart(glassesMesh, 'head', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'glasses.lens' });
     head.add(addNormalOutline(glassesMesh, legacyVisual ? 0.012 : 0.006));
 
     const hairParts: Parameters<typeof mergeParts>[0] = legacyVisual ? [
@@ -754,7 +824,7 @@ export function buildFighterRig(
     }
     const hairMesh = new THREE.Mesh(legacyVisual ? mergeParts(hairParts) : buildFighterArcadeHair('simon'), hairMat);
     hairMesh.castShadow = true;
-    tagPart(hairMesh, 'head', { isDefaultMesh: true });
+    tagPart(hairMesh, 'head', { isDefaultMesh: true, paletteChannel: 'hair.primary' });
     head.add(legacyVisual ? addNormalOutline(hairMesh, 0.018) : hairMesh);
 
     const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false, 'body', {
@@ -776,7 +846,7 @@ export function buildFighterRig(
     const drillCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, 10), drillMat);
     drillCone.rotation.x = Math.PI;
     drillCone.position.y = -0.39;
-    tagPart(drillCone, 'weapon');
+    tagPart(drillCone, 'weapon', { paletteChannel: 'weapon.blade' });
     drillGroup.add(addNormalOutline(drillCone, 0.016));
 
     const drillRingsGeo = mergeParts([
@@ -788,7 +858,7 @@ export function buildFighterRig(
       drillRingsGeo,
       new THREE.MeshBasicMaterial({ color: 0x6ee7b7, blending: THREE.AdditiveBlending })
     );
-    tagPart(drillRingsMesh, 'weapon', { isSecondary: true });
+    tagPart(drillRingsMesh, 'weapon', { isSecondary: true, paletteChannel: 'weapon.details' });
     drillGroup.add(drillRingsMesh);
     drillGroup.position.set(0, -0.44, 0.04);
     rightForearm.add(drillGroup);
@@ -831,8 +901,12 @@ export function buildFighterRig(
 
   root.add(auraGroup);
   root.scale.setScalar(scale);
+  let gojoScarf: ReturnType<typeof mountBaseGojoAwakening> | undefined;
 
   const rig: FighterRig = {
+    fighterId: id,
+    skin,
+    awakened: false,
     root,
     body,
     head,
@@ -860,27 +934,49 @@ export function buildFighterRig(
     mountedGear,
     mountedMeshIds,
     setAwakened(active: boolean) {
+      const changed = rig.awakened !== active;
+      rig.awakened = active;
+      for (const attachment of rig.powerAttachments ?? []) attachment.visible = attachment.userData.powerForm === active;
       auraGroup.visible = active;
+      const usesBaseBlindfold = !mountedMeshIds.head || mountedGear.head?.keepsBlindfold;
       if (blindfold && sixEyes) {
-        blindfold.visible = !active && !mountedMeshIds.head;
+        blindfold.visible = !active && !!usesBaseBlindfold;
         sixEyes.visible = active;
       }
       if (quakeFists) {
         quakeFists.forEach((q) => (q.visible = active));
+        const material = (quakeFists[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+        const power = resolvePowerAppearance(getRigPower(rig));
+        material.uniforms.uColor.value.setHex(power?.color ?? 0x7dd3fc);
+        material.uniforms.uCore.value.setHex(power?.detail ?? 0xffffff);
+        material.uniforms.uOpacity.value = power ? .57 : .78;
       }
       if (spiralDrill) {
         spiralDrill.scale.setScalar(active ? 1.55 : 1.0);
       }
       for (const p of baseFormParts) p.visible = !active;
       for (const p of awakenedFormParts) p.visible = active;
+      for (const form of fittedForms) {
+        const usesDefaultForm = active && !mountedMeshIds[form.slot];
+        for (const part of form.base) part.visible = !usesDefaultForm;
+        for (const part of form.awakened) part.visible = usesDefaultForm;
+      }
+      gojoScarf?.setAwakened(active && !!usesBaseBlindfold);
+      for (const handle of Object.values(mountedGear)) handle?.awakening?.setAwakened(active);
+      for (const handle of Object.values(mountedGear)) {
+        for (const part of handle?.replaced ?? []) part.visible = false;
+      }
+      if (changed) updateRigPalette(rig);
     },
     updateVisuals(dt: number, elapsed: number, awakened: boolean) {
+      for (const attachment of rig.powerAttachments ?? []) if (attachment.visible) attachment.rotation.y += dt * 3;
       for (const s of springs) {
         s.update(dt, elapsed, awakened ? 1.0 : 0.25);
       }
 
       for (const handle of Object.values(mountedGear)) {
         handle?.onUpdate?.(dt, elapsed);
+        handle?.awakening?.update?.(dt, elapsed);
       }
 
       rig.updateImportedVisual?.(dt, awakened);
@@ -928,15 +1024,15 @@ export function buildFighterRig(
     },
   };
 
+  rig.setAwakened(false);
   if (id === 'gojo' && skin === 'gojo_glb') rig.updateImportedVisual = createGojoImportedVisual(rig);
+  if (id === 'gojo') {
+    gojoScarf = mountBaseGojoAwakening(rig);
+    gojoScarf.setAwakened(false);
+  }
 
   if (skin === 'magalhaes' && id === 'whitebeard') {
-    applyFighterLoadout(rig, {
-      head: 'wb_magal_head',
-      torso: 'wb_magal_torso',
-      body: 'wb_magal_body',
-      weapon: 'wb_magal_weapon',
-    });
+    applyFighterLoadout(rig);
   }
 
   return rig;

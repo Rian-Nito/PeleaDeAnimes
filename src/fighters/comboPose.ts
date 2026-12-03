@@ -3,7 +3,7 @@ import type { ComboPoseKey } from '../types';
 import type { FighterRig } from './models';
 
 type PoseRig = Pick<FighterRig, 'body' | 'leftArm' | 'rightArm' | 'leftForearm' | 'rightForearm' |
-  'leftLeg' | 'rightLeg' | 'leftShin' | 'rightShin'>;
+  'leftLeg' | 'rightLeg' | 'leftShin' | 'rightShin' | 'weapon'>;
 
 export function animateComboPose(
   rig: FighterRig,
@@ -11,12 +11,13 @@ export function animateComboPose(
   elapsed: number,
   startup: number,
   duration: number,
-  dt: number
+  dt: number,
+  response?: number,
 ) {
   const phase = elapsed < startup
     ? elapsed / startup - 1
     : Math.min(1, (elapsed - startup) / Math.max(0.001, duration - startup));
-  animatePoseAt(rig, keys, phase, dt);
+  animatePoseAt(rig, keys, phase, dt, response);
 }
 
 export function animatePoseAt(rig: PoseRig, keys: readonly ComboPoseKey[], phase: number, dt: number, response = 90) {
@@ -49,4 +50,9 @@ export function animatePoseAt(rig: PoseRig, keys: readonly ComboPoseKey[], phase
   rightShin.rotation.x = apply(rightShin.rotation.x, 'rightKnee');
   leftLeg.rotation.z = apply(leftLeg.rotation.z, 'leftHipRoll');
   rightLeg.rotation.z = apply(rightLeg.rotation.z, 'rightHipRoll');
+  if (rig.weapon && (a.weaponPitch !== undefined || b.weaponPitch !== undefined)) {
+    rig.weapon.rotation.x = apply(rig.weapon.rotation.x, 'weaponPitch');
+    rig.weapon.rotation.y = apply(rig.weapon.rotation.y, 'weaponYaw');
+    rig.weapon.rotation.z = apply(rig.weapon.rotation.z, 'weaponRoll');
+  }
 }

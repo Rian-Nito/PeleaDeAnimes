@@ -22,7 +22,7 @@ export function getToonGradient(): THREE.DataTexture {
 }
 
 /** High-res 512x512 Anime Face Decal CanvasTexture (transparent background, fitted cleanly onto front face plane!) */
-export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
+export function createFaceDecalTexture(id: FighterId, tint: { brows?: number; marks?: number } = {}): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -31,10 +31,12 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
 
   const cx = 256;
   const eyeY = 235;
+  const color = (hex: number | undefined, original: string) => hex === undefined
+    ? original : `#${hex.toString(16).padStart(6, '0')}`;
 
   if (id === 'gojo') {
     // Sharp white-lashed brows
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = color(tint.brows, '#e2e8f0');
     ctx.fillRect(cx - 120, eyeY - 46, 86, 12);
     ctx.fillRect(cx + 34, eyeY - 46, 86, 12);
 
@@ -57,7 +59,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.stroke();
   } else if (id === 'whitebeard') {
     // Fierce Yonko furrowed eyebrows (clearly visible above eyes!)
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = color(tint.brows, '#0f172a');
     ctx.beginPath();
     ctx.moveTo(cx - 148, eyeY - 58);
     ctx.lineTo(cx - 26, eyeY - 24);
@@ -73,7 +75,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.fill();
 
     // Cheekbone battle creases
-    ctx.strokeStyle = 'rgba(110, 55, 35, 0.65)';
+    ctx.strokeStyle = color(tint.marks, 'rgba(110, 55, 35, 0.65)');
     ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.moveTo(cx - 115, eyeY + 38);
@@ -101,7 +103,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.fillRect(cx - 48, eyeY + 116, 96, 12);
   } else if (id === 'itadori') {
     // Sharp determined dark brows
-    ctx.fillStyle = '#18181b';
+    ctx.fillStyle = color(tint.brows, '#18181b');
     ctx.beginPath();
     ctx.moveTo(cx - 122, eyeY - 48);
     ctx.lineTo(cx - 26, eyeY - 30);
@@ -117,7 +119,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.fill();
 
     // Iconic under-eye Sukuna eye slits
-    ctx.strokeStyle = '#3f2e26';
+    ctx.strokeStyle = color(tint.marks, '#3f2e26');
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(cx - 105, eyeY + 32);
@@ -127,7 +129,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.stroke();
 
     // Shibuya scar across nose bridge/forehead + lip corner scar
-    ctx.fillStyle = '#991b1b';
+    ctx.fillStyle = color(tint.marks, '#991b1b');
     ctx.beginPath();
     ctx.moveTo(cx - 12, eyeY - 22);
     ctx.lineTo(cx + 10, eyeY - 38);
@@ -154,7 +156,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.quadraticCurveTo(cx, eyeY + 106, cx + 44, eyeY + 112);
     ctx.stroke();
 
-    ctx.strokeStyle = '#991b1b';
+    ctx.strokeStyle = color(tint.marks, '#991b1b');
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(cx + 34, eyeY + 98);
@@ -162,7 +164,7 @@ export function createFaceDecalTexture(id: FighterId): THREE.CanvasTexture {
     ctx.stroke();
   } else {
     // Simon: energetic anime brows + heroic grin
-    ctx.fillStyle = '#1e3a8a';
+    ctx.fillStyle = color(tint.brows, '#1e3a8a');
     ctx.beginPath();
     ctx.moveTo(cx - 125, eyeY - 52);
     ctx.lineTo(cx - 28, eyeY - 34);

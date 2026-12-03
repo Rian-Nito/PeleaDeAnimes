@@ -2,10 +2,19 @@ import * as THREE from 'three';
 import { addNormalOutline, mergeParts } from '../techArt';
 import { FighterRig } from './models';
 import { buildFighterArcadeHair } from './shared/arcadeHair';
+import { MULTIVERSE_MESHES } from './multiverseMeshes';
+import { REWORK_MESHES } from './legacyMeshes';
+import { EXPANSION_MESHES, mountSteelBall } from './expansionMeshes';
+import { ARMILLARY_BALL_ID } from './gyro/steelBallVisual';
+import type { AwakeningAttachment } from './awakeningAppearance';
 
 export interface MountedGearHandle {
   /** Objetos raiz adicionados ao rig para remoção/dispose automático ao desequipar */
   roots: THREE.Object3D[];
+  replaced?: THREE.Object3D[];
+  awakening?: AwakeningAttachment;
+  keepsBlindfold?: boolean;
+  onRemove?: () => void;
   /** Callback opcional por frame (ex: girar hélice, pulsar aura) */
   onUpdate?: (dt: number, elapsed: number) => void;
 }
@@ -23,6 +32,10 @@ function flatMat(color: number, emissive = 0x000000, emissiveIntensity = 0) {
 }
 
 export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
+  ...MULTIVERSE_MESHES,
+  ...REWORK_MESHES,
+  ...EXPANSION_MESHES,
+  [ARMILLARY_BALL_ID]: rig => mountSteelBall(rig, ARMILLARY_BALL_ID),
   // Cabeça Magalhães: cabelo escuro + óculos + cavanhaque
   wb_magal_head: (rig) => {
     const group = new THREE.Group();
@@ -36,6 +49,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       { geo: new THREE.DodecahedronGeometry(0.18, 0), pos: [0, 0.28, -0.06] },
     ] : [];
     const hairMesh = new THREE.Mesh(rig.legacyVisual ? mergeParts(hairParts) : buildFighterArcadeHair('magalhaes'), flatMat(rig.legacyVisual ? 0x1c1917 : 0x2f2927));
+    hairMesh.userData.paletteChannel = 'hair.primary';
     hairMesh.castShadow = true;
 
     const glassesGeo = mergeParts([
@@ -46,6 +60,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       { geo: new THREE.BoxGeometry(0.012, 0.014, 0.24), pos: [0.185, 0.02, 0.19] },
     ]);
     const glassesMesh = new THREE.Mesh(glassesGeo, flatMat(0x09090b));
+    glassesMesh.userData.paletteChannel = 'glasses.frame';
     glassesMesh.userData.isSecondary = true;
 
     const goateeGeo = mergeParts([
@@ -53,6 +68,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.245] },
     ]);
     const goateeMesh = new THREE.Mesh(goateeGeo, flatMat(0x271c19));
+    goateeMesh.userData.paletteChannel = 'facialHair.primary';
     goateeMesh.userData.isSecondary = true;
 
     group.add(rig.legacyVisual ? addNormalOutline(hairMesh, 0.016) : hairMesh, glassesMesh, goateeMesh);
@@ -93,6 +109,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       if (rig.legacyVisual) addNormalOutline(sleeve, 0.018);
       sleeve.position.y = -0.2;
       sleeve.userData.gearSlot = 'torso';
+      sleeve.userData.paletteChannel = 'sleeves.primary';
       arm.add(sleeve);
       roots.push(sleeve);
     }
@@ -110,6 +127,7 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       flatMat(0xd1d5db, 0x64748b, 0.25)
     );
     barMesh.position.y = 0.55;
+    barMesh.userData.paletteChannel = 'weapon.handle';
 
     const platesGeo = mergeParts([
       { geo: new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), pos: [0, 1.62, 0] },

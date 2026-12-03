@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test tests/attackTimeline.test.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/multiverse.browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

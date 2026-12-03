@@ -17,9 +17,60 @@ function strike(id: string, range: number, radius: number, height: number, swing
   };
 }
 
+export const gojoSkillChoreography: Readonly<Partial<Record<string, {
+  poses: readonly ComboPoseKey[];
+  motion: NonNullable<ComboStepData['motion']>;
+  windupTurnRate?: number;
+}>>> = {
+  blue: {
+    poses: [
+      pose(-1),
+      pose(-0.45, { lift: -0.12, twist: -0.48, leftArm: -1.25, leftElbow: -1.21, rightLeg: 0.32 }),
+      pose(0, { lift: -0.1, pitch: 0.16, twist: 0.53, leftArm: -1.64, leftElbow: -0.28, leftLeg: -0.55 }),
+      pose(0.11, { pitch: -0.1, leftArm: -1.18, leftElbow: -1.28, rightKnee: 0.67 }),
+      pose(0.24),
+    ],
+    motion: [{ at: -1, forward: 0, side: 0 }, { at: 0, forward: 0.12, side: -0.42, ease: 'smooth' }],
+  },
+  red: {
+    poses: [
+      pose(-1),
+      pose(-0.46, { lift: -0.17, twist: 0.52, rightArm: -0.85, rightElbow: -1.59, rightKnee: 0.61 }),
+      pose(0, { lift: -0.09, pitch: 0.33, twist: -0.42, rightArm: -1.82, rightElbow: -0.07, leftLeg: -0.61 }),
+      pose(0.10, { pitch: -0.16, twist: -0.29, rightArm: -1.41, rightElbow: -0.24, rightKnee: 0.72 }),
+      pose(0.26),
+    ],
+    motion: [{ at: -1, forward: 0, side: 0 }, { at: 0, forward: 0.06, side: 0.36, ease: 'smooth' },
+      { at: 0.12, forward: -0.22, side: 0.41, ease: 'smooth' }],
+  },
+  purple: {
+    poses: [
+      pose(-1),
+      pose(-0.65, { lift: -0.18, rightArm: -1.31, leftArm: -1.23, rightShoulderRoll: 0.49, leftShoulderRoll: -0.56 }),
+      pose(-0.22, { lift: -0.23, rightArm: -1.45, leftArm: -1.42, rightElbow: -1.06, leftElbow: -0.99 }),
+      pose(0, { lift: -0.12, pitch: 0.22, rightArm: -1.74, leftArm: -1.69, rightElbow: -0.09, leftElbow: -0.11 }),
+      pose(0.18, { lift: -0.17, pitch: -0.12, rightArm: -1.56, leftArm: -1.43, rightKnee: 0.94 }),
+      pose(0.41),
+    ],
+    motion: [{ at: -1, forward: 0, side: 0 }, { at: -0.38, forward: -0.13, side: -0.26, ease: 'smooth' },
+      { at: 0.17, forward: -0.37, side: -0.26, ease: 'smooth' }],
+  },
+  teleport: {
+    poses: [
+      pose(-1),
+      pose(-0.4, { lift: -0.23, pitch: 0.21, twist: 0.49, rightArm: -0.2, rightElbow: -1.66, leftKnee: 0.95 }),
+      pose(0, { lift: -0.05, pitch: 0.29, twist: -0.62, rightArm: -1.66, rightElbow: -0.19, leftLeg: -0.52 }),
+      pose(0.24),
+    ],
+    motion: [{ at: -1, forward: 0, side: 0 }, { at: 0, forward: -0.1, side: 0.32, ease: 'smooth' }],
+  },
+};
+
 const opener: readonly Partial<ComboStepData>[] = [
   {
-    hits: [strike('leadPalm', 3.55, 0.74, 1.48, 0.44, 4)],
+    hits: [{ ...strike('leadPalm', 3.55, 0.74, 1.48, 0.44, 4), hitstop: 0.04 }],
+    totalMultiplier: 1.48, bufferTime: 0.4,
+    cancelWindow: { afterStartup: 0.14, duration: 0.16, requiresHit: true, toM1: true },
     knockbackX: 3.8,
     motion: [
       { at: 0.16, forward: -0.09, side: -0.17, ease: 'smooth' },
@@ -36,8 +87,10 @@ const opener: readonly Partial<ComboStepData>[] = [
     ],
   },
   {
-    totalMultiplier: 1.12,
-    hits: [strike('checkingKick', 3.68, 0.77, 1.14, 0.55, 5)],
+    totalMultiplier: 2.15, hitstunMultiplier: 1.45, bufferTime: 0.58,
+    cancelWindow: { afterEvent: 'backhand', afterStartup: 0.09, duration: 0.16, requiresHit: true, toM1: true, toSkill: true, toDash: true },
+    hits: [{ ...strike('checkingKick', 3.68, 0.77, 1.14, 0.55, 5), weight: 0.46, hitstop: 0.043 },
+      { ...strike('backhand', 3.48, 0.81, 1.62, 0.48, 5), at: 0.43, weight: 0.54, requiresPriorHit: true, hitstop: 0.055 }],
     knockbackX: 4.2,
     motion: [
       { at: 0.14, forward: 0.08, side: 0.27, ease: 'smooth' },
@@ -51,18 +104,22 @@ const opener: readonly Partial<ComboStepData>[] = [
       pose(0, { lift: 0.02, pitch: -0.32, twist: 0.21, lean: 0.29,
         rightLeg: -1.69, rightKnee: 0.1, rightHipRoll: 0.21, leftArm: 0.17 }),
       pose(0.21, { pitch: -0.21, rightLeg: -1.23, rightKnee: 0.44, rightHipRoll: 0.16 }),
+      pose(0.32, { twist: 0.78, rightElbow: -1.45, rightLeg: -0.46, leftKnee: 0.72 }),
+      pose(0.43, { twist: -0.64, rightArm: -1.58, rightElbow: -0.24, rightShoulderRoll: 0.58, leftLeg: -0.42 }),
       pose(1),
     ],
   },
   {
     startupMultiplier: 1.1,
-    totalMultiplier: 1.18,
-    bufferTime: 0.25,
-    cancelWindow: { afterStartup: 0.05, duration: 0.1, requiresHit: true, toM1: true },
-    hits: [strike('pivotElbow', 3.42, 0.84, 1.41, 0.51, 5)],
+    totalMultiplier: 2.92, hitstunMultiplier: 2.12, bufferTime: 0.78,
+    cancelWindow: { afterEvent: 'spatialPalm', afterStartup: 0.07, duration: 0.17, requiresHit: true, toM1: true },
+    hits: [{ ...strike('pivotElbow', 3.42, 0.84, 1.41, 0.51, 5), weight: 0.36, hitstop: 0.045 },
+      { ...strike('blueDraw', 3.72, 0.83, 1.38, 0, 4), at: 0.26, weight: 0.22, knockbackScale: -0.55,
+        impactEffect: 'blueDraw', hitstop: 0.032, requiresPriorHit: true },
+      { ...strike('spatialPalm', 3.58, 0.83, 1.52, 0.64, 7), at: 0.59, weight: 0.42, hitstop: 0.068, requiresPriorHit: true }],
     knockbackX: 3.7,
     motion: [
-      { at: 0.16, forward: 0.05, side: -0.35, ease: 'smooth' },
+      { at: 0.12, forward: 0.08, side: -0.43, ease: 'smooth' },
       { at: 0.36, forward: 0.76, side: -0.96, ease: 'smooth' },
       { at: 0.67, forward: 1.18, side: -0.84, ease: 'smooth' },
     ],
@@ -72,7 +129,9 @@ const opener: readonly Partial<ComboStepData>[] = [
         rightShoulderRoll: 0.87, rightElbow: -1.9 }),
       pose(0, { lift: -0.18, pitch: 0.37, twist: -1.13, lean: -0.24,
         rightArm: -1.31, rightElbow: -1.68, rightShoulderRoll: -0.39, leftLeg: -0.62 }),
-      pose(0.25, { pitch: 0.28, twist: -0.9, rightArm: -1.13, rightElbow: -1.49, leftLeg: -0.49 }),
+      pose(0.26, { pitch: -0.09, twist: -0.36, leftArm: -1.55, leftElbow: -0.27, rightArm: -0.75 }),
+      pose(0.43, { pitch: -0.16, twist: 0.50, leftArm: -0.95, leftElbow: -1.64, rightKnee: 0.70 }),
+      pose(0.59, { pitch: 0.24, twist: -0.62, rightArm: -1.78, rightElbow: -0.08, leftLeg: -0.64 }),
       pose(1),
     ],
   },
@@ -80,7 +139,8 @@ const opener: readonly Partial<ComboStepData>[] = [
 
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
-    hits: [strike('repellingPalm', 3.85, 0.92, 1.42, 0.73, 9)],
+    hitstunMultiplier: 1.1,
+    hits: [{ ...strike('repellingPalm', 3.85, 0.92, 1.42, 0.73, 9), hitstop: 0.112, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.19, forward: -0.13, side: 0.13, ease: 'smooth' },
       { at: 0.38, forward: 1.28, side: 0.61, ease: 'smooth' },
@@ -97,7 +157,8 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
     ],
   },
   up: {
-    hits: [strike('risingKick', 3.62, 0.9, 1.75, 0.79, 9)],
+    hitstunMultiplier: 1.12,
+    hits: [{ ...strike('risingKick', 3.62, 0.9, 1.75, 0.79, 9), hitstop: 0.104, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.19, forward: 0.11, side: -0.25, ease: 'smooth' },
       { at: 0.41, forward: 1.1, side: -0.58, ease: 'smooth' },
@@ -113,7 +174,8 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
     ],
   },
   down: {
-    hits: [strike('sweepingHeel', 3.69, 0.98, 0.78, 0.82, 8)],
+    hitstunMultiplier: 1.12,
+    hits: [{ ...strike('sweepingHeel', 3.69, 0.98, 0.78, 0.82, 8), hitstop: 0.109, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.16, forward: 0.03, side: 0.27, ease: 'smooth' },
       { at: 0.38, forward: 0.97, side: 0.78, ease: 'smooth' },

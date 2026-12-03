@@ -1,3 +1,5 @@
+import type { PaletteChannels } from './fighters/paletteChannels';
+
 export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori' | 'gyro';
 
 export type TowerModifierId =
@@ -34,7 +36,10 @@ export interface ComboHitEvent {
   knockbackScale?: number;
   swingScale?: number;
   impactSparks?: number;
-  impactEffect?: 'divergent' | 'blackFlash';
+  impactEffect?: 'divergent' | 'blackFlash' | 'cursedPulse' | 'repulsion' | 'seismic' | 'spiralDrive' | 'blueDraw';
+  hitstop?: number;
+  feelScale?: number;
+  reachBonus?: number;
   requiresPriorHit?: boolean;
 }
 
@@ -55,6 +60,9 @@ export type ComboPose = {
   rightShoulderRoll?: number;
   leftHipRoll?: number;
   rightHipRoll?: number;
+  weaponPitch?: number;
+  weaponYaw?: number;
+  weaponRoll?: number;
 };
 
 export interface ComboPoseKey {
@@ -84,6 +92,15 @@ export interface ComboStepData {
   hits?: readonly ComboHitEvent[];
   poseKeys?: readonly ComboPoseKey[];
   motion?: readonly { at: number; forward: number; side: number; ease?: 'smooth' }[];
+  motionTracking?: {
+    turnRate: number;
+    maxTurn: number;
+    maxDistance: number;
+    maxHeightGap: number;
+    desiredDistance: number;
+    catchUpSpeed: number;
+    orbitConfirmedTarget?: boolean;
+  };
   groundHop?: { height: number; peakAt: number };
   startupMultiplier: number;
   totalMultiplier: number;
@@ -93,6 +110,7 @@ export interface ComboStepData {
   knockbackX: number;
   knockbackY: number;
   whiffRecovery: number;
+  hitRecoveryCap?: number;
   blockRecovery: number;
   blockPushback: number;
   cancelWindow?: ComboCancelWindow;
@@ -145,12 +163,12 @@ export interface MatchConfig {
   towerRules?: ActiveTowerStageRules;
 }
 
-export type GearSlot = 'head' | 'torso' | 'body' | 'weapon';
-export type GearRarity = 'common' | 'rare' | 'epic' | 'mythic';
+export type GearSlot = 'head' | 'torso' | 'body' | 'weapon' | 'hair' | 'palette' | 'power' | 'powerStyle' | 'mount' | 'steelBall';
+export type GearRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'mythic';
 
 export interface GearItem {
   id: string;
-  fighterId: FighterId;
+  fighterId: FighterId | 'universal';
   slot: GearSlot;
   name: string;
   setName: string;
@@ -162,9 +180,15 @@ export interface GearItem {
   roughness?: number;
   /** ID opcional em GEAR_MESH_FACTORIES para substituir a geometria 3D padrão do slot */
   meshId?: string;
+  accentHex?: number;
+  description?: string;
+  channels?: PaletteChannels;
+  awakeningChannels?: PaletteChannels;
 }
 
-export type FighterLoadout = Record<GearSlot, string | null>;
+export type FighterLoadout = Record<'head' | 'torso' | 'body' | 'weapon', string | null>
+  & Partial<Record<'hair' | 'palette' | 'power' | 'powerStyle' | 'mount' | 'steelBall', string | null>>
+  & { inheritedPalettes?: string[] };
 export const SKILL_SLOT_CATEGORY = ['offense', 'utility', 'engage', 'signature'] as const;
 export type SkillCategory = (typeof SKILL_SLOT_CATEGORY)[number];
 export type SkillTag = 'damage' | 'multi-hit' | 'combo-starter' | 'combo-extender' | 'finisher' | 'counter' |
@@ -183,9 +207,14 @@ export interface SkillDef {
   projectileRadius?: number;
   skillCommitment?: 'grounded';
   projectileGuardDuration?: number;
+  hitstun?: number;
+  knockback?: number;
   description: string;
   color: number;
   startup: number;
+  firstContactDelay?: number;
+  followupBuffer?: number;
+  noUltimateCancel?: boolean;
   recovery: number;
 }
 
@@ -202,7 +231,7 @@ export interface FrameData {
   guardDamageLight: number;
   guardDamageHeavy: number;
   meleeRange: number;
-  hasBrawlerArmor?: boolean;
+  heavyBrawler?: boolean;
 }
 export interface UltimateDef {
   description: string;
@@ -270,6 +299,7 @@ export interface AssistConfig {
 }
 export interface FighterConfig {
   id: FighterId;
+  finisherTone: { startHz: number; endHz: number; seconds: number; wave: OscillatorType };
   name: string;
   anime: string;
   title: string;

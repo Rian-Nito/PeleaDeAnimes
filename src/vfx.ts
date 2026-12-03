@@ -4,6 +4,8 @@ import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fig
 import type { Fighter } from './fighter';
 import type { FxEventPayload } from './net';
 import { HitSparkBurst } from './hitSparks';
+import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from './fighters/powerCatalog';
+import { addPowerEventMotif, createPowerMotif } from './fighters/powerVisual';
 import {
   createCosmicDomainMaterial,
   createCurvedWaveGeometry,
@@ -51,6 +53,8 @@ export interface Projectile {
   controlTime?: number;
   tickCooldown?: number;
   trailAccum?: number;
+  power?: PowerVisualSelection;
+  powerCue?: boolean;
   assist?: { fighter: Fighter; guardDamage: number; hitstun: number };
 }
 
@@ -61,6 +65,7 @@ export class VfxManager {
   public onFxSpawn?: (payload: FxEventPayload) => void;
   private domainDome: THREE.Mesh | null = null;
   private domainTimer = 0;
+  private powerSelection?: PowerVisualSelection;
   private readonly sparkGeometry = new THREE.ConeGeometry(0.08, 0.75, 4).rotateX(Math.PI / 2);
   private readonly sparkPool: HitSparkBurst[] = [];
 
@@ -79,7 +84,61 @@ export class VfxManager {
   }
 
   private emitFx(payload: FxEventPayload) {
+    const selection = this.powerSelection;
+    const profile = getPowerProfile(selection?.id);
+    if (selection && profile && POWER_EVENTS[profile.fighterId].includes(payload.fx)) {
+      this.renderPowerEvent(selection, payload);
+      payload.power = selection;
+    }
     this.onFxSpawn?.(payload);
+  }
+
+  public withPower(selection: PowerVisualSelection | undefined, render: () => void) {
+    const previous = this.powerSelection;
+    this.powerSelection = selection;
+    try { render(); }
+    finally { this.powerSelection = previous; }
+  }
+
+  public renderPowerEvent(selection: PowerVisualSelection, event: FxEventPayload) {
+    const motif = addPowerEventMotif(selection, event);
+    if (!motif) return;
+    const { root, glow, trim, fissures, emission } = motif;
+    const extent = root.scale.x;
+    const initialYaw = root.rotation.y;
+    this.scene.add(root);
+    this.items.push({ mesh: root, age: 0, maxAge: event.fx === 'awakening_power' ? .8 : .52,
+      update: (_dt, progress) => {
+        root.scale.setScalar(extent * (.68 + progress * .32));
+        root.rotation.y = initialYaw + progress * 1.5;
+        root.rotation.z = progress * .55;
+        glow.opacity = emission * (1 - progress);
+        trim.opacity = glow.opacity * .87;
+        if (fissures) fissures.opacity = trim.opacity;
+      },
+    });
+  }
+
+  public spawnPowerCue(fx: 'awakening_power' | 'rotation_orbit', pos: THREE.Vector3, selection?: PowerVisualSelection) {
+    if (!selection) return;
+    this.withPower(selection, () => this.emitFx({ fx, x: pos.x, y: pos.y, z: pos.z }));
+  }
+
+  public spawnPowerSample(pos: THREE.Vector3, radius: number, color: number, selection?: PowerVisualSelection) {
+    const root = new THREE.Group();
+    root.position.copy(pos);
+    const material = createEnergyShaderMaterial(color, 0xf3f8ff, 1.65);
+    root.add(new THREE.Mesh(new THREE.SphereGeometry(radius * .6, 12, 10), material));
+    const motif = selection && createPowerMotif(selection, radius, color);
+    if (motif) root.add(motif.root);
+    this.scene.add(root);
+    this.items.push({ mesh: root, age: 0, maxAge: 1.1, update: (dt, progress) => {
+      root.rotation.y += dt * 3;
+      material.uniforms.uTime.value += dt;
+      material.uniforms.uOpacity.value = 1 - progress;
+      if (motif) motif.trim.opacity = motif.glow.opacity = motif.emission * (1 - progress);
+      if (motif?.fissures) motif.fissures.opacity = motif.trim.opacity;
+    } });
   }
 
   /** Triggers one of the 2 pooled dynamic PointLights at impact/explosion location! */
@@ -173,7 +232,7 @@ export class VfxManager {
   }
 
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
-    this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius });
+    this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius, duration });
     const geo = new THREE.RingGeometry(0.42, 0.95, 36);
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -197,6 +256,41 @@ export class VfxManager {
         const ease = 1 - Math.pow(1 - t, 2);
         mesh.scale.setScalar(1 + ease * maxRadius);
         mat.opacity = (1 - t) * 0.95;
+      },
+    });
+  }
+
+  public spawnDivergentEcho(pos: THREE.Vector3, yaw: number, scale = 1) {
+    this.emitFx({ fx: 'divergent_echo', x: pos.x, y: pos.y, z: pos.z, yaw, scale });
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.y = yaw;
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1, 32, 1, 0.18, Math.PI * 1.84),
+      new THREE.MeshBasicMaterial({ color: 0x8b52ff, side: THREE.DoubleSide, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    const core = new THREE.Mesh(
+      new THREE.RingGeometry(0.77, 0.91, 28),
+      new THREE.MeshBasicMaterial({ color: 0xccedff, side: THREE.DoubleSide, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    outer.scale.setScalar(0.46 * scale);
+    core.scale.setScalar(0.34 * scale);
+    group.add(outer, core);
+    this.scene.add(group);
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.28,
+      update: (_dt, t) => {
+        const expansion = 1 - (1 - t) ** 3;
+        outer.scale.setScalar((0.46 + 1.7 * expansion) * scale);
+        core.scale.setScalar((0.34 + 0.9 * expansion) * scale);
+        outer.position.z = 1.12 * expansion * scale;
+        core.position.z = 0.38 * expansion * scale;
+        outer.material.opacity = (1 - t) * 0.96;
+        core.material.opacity = (1 - t) ** 2;
       },
     });
   }
@@ -411,7 +505,10 @@ export class VfxManager {
   /** B1. Authentic One Piece Gura-Gura no Mi Shattered Air Glass (Radial Glass Crack Planes + Flash + Flying Shards!) */
   public spawnQuakeCrack(pos: THREE.Vector3, scale = 3.6) {
     this.emitFx({ fx: 'quake', x: pos.x, y: pos.y, z: pos.z, scale });
-    this.flashLight(pos, 0xbae6fd, 18, 28, 0.5);
+    const thematic = getPowerProfile(this.powerSelection?.id, 'whitebeard') && resolvePowerAppearance(this.powerSelection);
+    const color = thematic?.color ?? 0xe0f2fe;
+    const detail = thematic?.detail ?? 0xffffff;
+    this.flashLight(pos, thematic?.color ?? 0xbae6fd, 18, 28, 0.5);
 
     const group = new THREE.Group();
     group.position.copy(pos);
@@ -419,7 +516,7 @@ export class VfxManager {
     const glassTex = getShatteredGlassTexture();
     const planeMat = new THREE.MeshBasicMaterial({
       map: glassTex,
-      color: 0xe0f2fe,
+      color,
       transparent: true,
       opacity: 1.0,
       side: THREE.DoubleSide,
@@ -434,14 +531,16 @@ export class VfxManager {
     crackB.rotation.z = 0.35;
 
     // Bright white refraction flash core
-    const coreMat = createEnergyShaderMaterial(0x7dd3fc, 0xffffff, 1.85);
-    const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(scale * 0.3, 16, 16), coreMat);
+    const coreMat = createEnergyShaderMaterial(thematic?.color ?? 0x7dd3fc, detail, 1.85);
+    const coreGeometry = thematic ? new THREE.IcosahedronGeometry(scale * 0.3, thematic.shape === 'ember' ? 1 : 0)
+      : new THREE.SphereGeometry(scale * 0.3, 16, 16);
+    const coreSphere = new THREE.Mesh(coreGeometry, coreMat);
     group.add(crackA, crackB, coreSphere);
 
     // 10 jagged flying air-glass shards bursting outward
     const shards: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
     const shardMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
+      color: thematic?.detail ?? 0xe0f2fe,
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
@@ -1073,7 +1172,13 @@ export class VfxManager {
     tag?: Projectile['tag'];
     assist?: Projectile['assist'];
     controlTime?: number;
+    power?: PowerVisualSelection;
   }) {
+    const profile = getPowerProfile(opts.power?.id);
+    const power = profile ? opts.power : undefined;
+    const powerCue = profile?.fighterId === 'gojo' || profile?.fighterId === 'itadori';
+    const appearance = profile?.fighterId === 'whitebeard' && (opts.kind === 'orb' || opts.kind === 'quake')
+      ? resolvePowerAppearance(power) : undefined;
     let mesh: THREE.Object3D;
     if (opts.kind === 'wave') {
       // B2. Real 3D C-profile curling mini-tsunami with animated water shader!
@@ -1119,17 +1224,23 @@ export class VfxManager {
     } else {
       // Live GLSL Fresnel+FBM Energy Orb (Blue, Red, Quake Orb!)
       const g = new THREE.Group();
-      const pMat = createEnergyShaderMaterial(opts.color, 0xffffff, 1.85);
+      const pMat = createEnergyShaderMaterial(appearance?.color ?? opts.color, appearance?.detail ?? 0xffffff, 1.85);
       const core = new THREE.Mesh(
-        new THREE.SphereGeometry(opts.radius * 0.5, 14, 14),
+        appearance ? new THREE.IcosahedronGeometry(opts.radius * 0.5, 0) : new THREE.SphereGeometry(opts.radius * 0.5, 14, 14),
         new THREE.MeshBasicMaterial({ color: 0xffffff })
       );
-      const outer = new THREE.Mesh(new THREE.SphereGeometry(opts.radius * 1.15, 20, 20), pMat);
+      const outerShape = appearance && appearance.shape !== 'ember' ? new THREE.IcosahedronGeometry(opts.radius * 1.15, 1)
+        : new THREE.SphereGeometry(opts.radius * 1.15, 20, 20);
+      const outer = new THREE.Mesh(outerShape, pMat);
       g.userData.shaderMat = pMat;
       g.add(core, outer);
       mesh = g;
     }
 
+    if (power) {
+      const motif = createPowerMotif(power, opts.radius, powerCue ? opts.color : undefined);
+      if (motif) mesh.add(motif.root);
+    }
     mesh.position.copy(opts.position);
     this.scene.add(mesh);
     this.flashLight(opts.position, opts.color, 12, 20, 0.35);
@@ -1155,6 +1266,7 @@ export class VfxManager {
       controlTime: opts.controlTime,
       tickCooldown: 0,
       trailAccum: 0,
+      power, powerCue,
     });
   }
 
@@ -1265,7 +1377,8 @@ export class VfxManager {
         p.trailAccum = (p.trailAccum ?? 0) + dt;
         if (p.kind !== 'wave' && p.kind !== 'cursed_slash' && p.trailAccum >= 0.045) {
           p.trailAccum = 0;
-          this.spawnTrailDot(p.position, p.radius, p.color);
+          const trailColor = !p.powerCue ? resolvePowerAppearance(p.power)?.color : undefined;
+          this.spawnTrailDot(p.position, p.radius, trailColor ?? p.color);
         }
       }
 

@@ -51,6 +51,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
 
   // --- 1. TORSO BASE ---
   const defaultTorsoGroup = new THREE.Group();
+  defaultTorsoGroup.name = 'whitebeard-base-torso';
   tagPart(defaultTorsoGroup, 'torso', { isDefaultMesh: true });
 
   const torsoPts = [
@@ -89,7 +90,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
   const scar = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.62, 4, 6), toonMat(0x991b1b));
   scar.position.set(0.04, 1.78, legacyVisual ? 0.42 : 0.467);
   scar.rotation.z = -0.55;
-  tagPart(scar, 'torso', { isSkin: true });
+  tagPart(scar, 'torso', { isSkin: true, paletteChannel: 'face.marks' });
   defaultTorsoGroup.add(scar);
 
   const sashGeo = new THREE.CylinderGeometry(0.49, 0.52, 0.28, 16);
@@ -145,7 +146,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
     { geo: new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12), pos: [0.72, 2.24, -0.04] },
   ]);
   const epMesh = new THREE.Mesh(epGeo, goldMat);
-  tagPart(epMesh, 'torso', { isSecondary: true });
+  tagPart(epMesh, 'torso', { isSecondary: true, paletteChannel: 'armor.details' });
   defaultTorsoGroup.add(addNormalOutline(epMesh, 0.02));
   body.add(defaultTorsoGroup);
 
@@ -163,7 +164,8 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
     bandanaMat
   );
   bandana.position.y = 0.09;
-  tagPart(bandana, 'head');
+  bandana.name = 'whitebeard-base-bandana';
+  tagPart(bandana, 'head', { paletteChannel: 'hat.primary' });
   defaultHeadGroup.add(addNormalOutline(bandana, 0.018));
 
   const mustacheCurve = new THREE.CatmullRomCurve3([
@@ -175,7 +177,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
   ]);
   const mustachePivot = new THREE.Group();
   const mustacheMesh = new THREE.Mesh(new THREE.TubeGeometry(mustacheCurve, 22, 0.055, 8, false), mustacheMat);
-  tagPart(mustacheMesh, 'head', { isSecondary: true });
+  tagPart(mustacheMesh, 'head', { isSecondary: true, paletteChannel: 'facialHair.primary' });
   mustachePivot.add(addNormalOutline(mustacheMesh, 0.016));
   defaultHeadGroup.add(mustachePivot);
   springs.push(
@@ -220,7 +222,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
     { geo: new THREE.TorusGeometry(0.14, 0.04, 8, 14), pos: [0, 1.56, 0] },
   ]);
   const poleMesh = new THREE.Mesh(poleGeo, goldMat);
-  tagPart(poleMesh, 'weapon', { isSecondary: true });
+  tagPart(poleMesh, 'weapon', { isSecondary: true, paletteChannel: 'weapon.handle' });
 
   const bladeCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 1.58, 0),
@@ -233,13 +235,13 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
     toonMat(0xf1f5f9, 0x94a3b8, 0.28)
   );
   bladeMesh.scale.set(0.35, 1.0, 1.2);
-  tagPart(bladeMesh, 'weapon');
+  tagPart(bladeMesh, 'weapon', { paletteChannel: 'weapon.blade' });
 
   const tasselPivot = new THREE.Group();
   tasselPivot.position.set(0, 1.5, 0.08);
   const tasselMesh = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 8), sashMat);
   tasselMesh.position.y = -0.16;
-  tagPart(tasselMesh, 'weapon', { isSecondary: true });
+  tagPart(tasselMesh, 'weapon', { isSecondary: true, paletteChannel: 'weapon.details' });
   tasselPivot.add(tasselMesh);
   springs.push(
     new SpringBone(tasselPivot, {

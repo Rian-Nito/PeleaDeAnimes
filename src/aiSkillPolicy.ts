@@ -53,7 +53,7 @@ function scoreSkill(skill: SkillDef, situation: SkillSituation): number {
 }
 
 export function rankAvailableSkills(self: Fighter, target: Fighter, distance: number,
-  projectiles: readonly Projectile[]) {
+  projectiles: readonly Projectile[], lastSkill?: string) {
   if (target.invulnTimer > 0 || target.hp <= 0 || target.state === 'getup') return [];
   const targetAttack = target.state === 'attack' || target.state === 'skill';
   const situation = {
@@ -68,7 +68,8 @@ export function rankAvailableSkills(self: Fighter, target: Fighter, distance: nu
   };
   return self.activeSkills.map((skill, slot) => ({
     slot, skill,
-    score: (self.gyro && (!self.gyro.canCast(slot) || (slot === 2 && self.gyro.mounted))) || self.skillCooldowns[slot] > 0 || (skill.skillCommitment && !self.onGround) ||
-      (skill.id === 'core_throw' && distance > skill.range) ? 0 : scoreSkill(skill, situation),
+    score: !self.canUseSkill(slot) || (self.gyro?.mounted && slot === 2) ||
+      (skill.id === 'core_throw' && distance > skill.range)
+      ? 0 : scoreSkill(skill, situation) - (skill.id === lastSkill ? 1.5 : 0),
   })).filter(({ score }) => score > 0).sort((first, second) => second.score - first.score);
 }

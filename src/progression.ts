@@ -7,6 +7,13 @@ import {
   GearSlot,
   MatchMode,
 } from './types';
+import { GEAR_SLOTS, MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from './fighters/multiverseCatalog';
+import { POWER_PROFILES } from './fighters/powerCatalog';
+import { applyOutfitPieces, EXPANSION_OUTFITS } from './fighters/expansionCatalog';
+import { ALTERNATE_SKINS, MAGALHAES_LOADOUT } from './fighters/skins';
+import { getRecolorMigration, LEGACY_GEOMETRIC_GEAR, legacyPaletteId, RECOLOR_MIGRATIONS } from './fighters/legacyAppearance';
+import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from './multiverseLoot';
+import type { BoxId, LootReceipt } from './multiverseLoot';
 
 const STORAGE_KEY = 'ab3d_progression_v1';
 
@@ -20,6 +27,22 @@ export interface PlayerProgression {
   unlockedSkins: FighterSkin[];
   equipped: Record<FighterId, FighterLoadout>;
   redeemedCodes: string[];
+  multiverse: MultiverseProgress;
+}
+
+interface CosmeticPreset {
+  name: string;
+  loadout: FighterLoadout;
+  skin?: FighterSkin;
+}
+
+interface MultiverseProgress {
+  version: 2;
+  boxes: Partial<Record<BoxId, number>>;
+  credits: number;
+  receipt: LootReceipt | null;
+  presets: Partial<Record<FighterId, (CosmeticPreset | null)[]>>;
+  activePreset: Partial<Record<FighterId, number>>;
 }
 
 export interface SessionScoreboard {
@@ -30,398 +53,11 @@ export interface SessionScoreboard {
 }
 
 export const GEAR_CATALOG: GearItem[] = [
-  // === BARBA BRANCA: CONJUNTO MAGALHÃES (4 PARTES) ===
-  {
-    id: 'wb_magal_head',
-    fighterId: 'whitebeard',
-    slot: 'head',
-    name: 'Cabelo & Óculos do Magalhães',
-    setName: 'Magalhães (Maromba)',
-    rarity: 'mythic',
-    colorHex: 0x1c1917,
-    secondaryHex: 0x09090b,
-    meshId: 'wb_magal_head',
-  },
-  {
-    id: 'wb_magal_torso',
-    fighterId: 'whitebeard',
-    slot: 'torso',
-    name: 'Camiseta Oversized Cinza',
-    setName: 'Magalhães (Maromba)',
-    rarity: 'mythic',
-    colorHex: 0xd4d4d8,
-    secondaryHex: 0xf4f4f5,
-    roughness: 0.85,
-    meshId: 'wb_magal_torso',
-  },
-  {
-    id: 'wb_magal_body',
-    fighterId: 'whitebeard',
-    slot: 'body',
-    name: 'Bermuda & Tênis de Treino',
-    setName: 'Magalhães (Maromba)',
-    rarity: 'mythic',
-    colorHex: 0x18181b,
-    secondaryHex: 0x27272a,
-  },
-  {
-    id: 'wb_magal_weapon',
-    fighterId: 'whitebeard',
-    slot: 'weapon',
-    name: 'Barra Olímpica de Supino',
-    setName: 'Magalhães (Maromba)',
-    rarity: 'mythic',
-    colorHex: 0xe4e4e7,
-    secondaryHex: 0x18181b,
-    metalness: 0.75,
-    roughness: 0.25,
-    meshId: 'wb_magal_weapon',
-  },
-
-  // === BARBA BRANCA: ALMIRANTE DA MARINHA ===
-  {
-    id: 'wb_admiral_head',
-    fighterId: 'whitebeard',
-    slot: 'head',
-    name: 'Quepe & Bigode Platinado',
-    setName: 'Almirante da Marinha',
-    rarity: 'epic',
-    colorHex: 0xf8fafc,
-    secondaryHex: 0xfacc15,
-  },
-  {
-    id: 'wb_admiral_torso',
-    fighterId: 'whitebeard',
-    slot: 'torso',
-    name: 'Sobretudo da Justiça',
-    setName: 'Almirante da Marinha',
-    rarity: 'epic',
-    colorHex: 0xffffff,
-    secondaryHex: 0xeab308,
-  },
-  {
-    id: 'wb_admiral_body',
-    fighterId: 'whitebeard',
-    slot: 'body',
-    name: 'Calça Naval & Botas',
-    setName: 'Almirante da Marinha',
-    rarity: 'rare',
-    colorHex: 0x1e3a8a,
-    secondaryHex: 0x0f172a,
-  },
-  {
-    id: 'wb_admiral_weapon',
-    fighterId: 'whitebeard',
-    slot: 'weapon',
-    name: 'Bisento Dourada Celestial',
-    setName: 'Almirante da Marinha',
-    rarity: 'epic',
-    colorHex: 0xfacc15,
-    emissiveHex: 0x854d0e,
-    metalness: 0.85,
-  },
-
-  // === GOJO SATORU: VAZIO INVERSO (CARMESIM) ===
-  {
-    id: 'gojo_crimson_head',
-    fighterId: 'gojo',
-    slot: 'head',
-    name: 'Cabelo Rosa & Lentes Carmesim',
-    setName: 'Rei das Maldições (Inverso)',
-    rarity: 'epic',
-    colorHex: 0xf472b6,
-    secondaryHex: 0xdc2626,
-    emissiveHex: 0x7f1d1d,
-  },
-  {
-    id: 'gojo_crimson_torso',
-    fighterId: 'gojo',
-    slot: 'torso',
-    name: 'Uniforme Branco Marfim',
-    setName: 'Rei das Maldições (Inverso)',
-    rarity: 'epic',
-    colorHex: 0xf8fafc,
-    secondaryHex: 0xf59e0b,
-  },
-  {
-    id: 'gojo_crimson_body',
-    fighterId: 'gojo',
-    slot: 'body',
-    name: 'Calça Obsidiana & Aura Rubi',
-    setName: 'Rei das Maldições (Inverso)',
-    rarity: 'rare',
-    colorHex: 0x09090b,
-    emissiveHex: 0x450a0a,
-  },
-  {
-    id: 'gojo_crimson_weapon',
-    fighterId: 'gojo',
-    slot: 'weapon',
-    name: 'Energia Solar Carmesim',
-    setName: 'Rei das Maldições (Inverso)',
-    rarity: 'epic',
-    colorHex: 0xf43f5e,
-    emissiveHex: 0xbe123c,
-  },
-
-  // === SIMON: ANTI-ESPIRAL (ABISMO) ===
-  {
-    id: 'simon_anti_head',
-    fighterId: 'simon',
-    slot: 'head',
-    name: 'Cabelo Anil & Visor Branco',
-    setName: 'Anti-Espiral',
-    rarity: 'epic',
-    colorHex: 0x1e1b4b,
-    secondaryHex: 0xffffff,
-    emissiveHex: 0x312e81,
-  },
-  {
-    id: 'simon_anti_torso',
-    fighterId: 'simon',
-    slot: 'torso',
-    name: 'Jaqueta Abissal Violeta',
-    setName: 'Anti-Espiral',
-    rarity: 'epic',
-    colorHex: 0x09090b,
-    secondaryHex: 0x7e22ce,
-  },
-  {
-    id: 'simon_anti_body',
-    fighterId: 'simon',
-    slot: 'body',
-    name: 'Traje Sombrio Dimensional',
-    setName: 'Anti-Espiral',
-    rarity: 'rare',
-    colorHex: 0x18181b,
-    secondaryHex: 0x581c87,
-  },
-  {
-    id: 'simon_anti_weapon',
-    fighterId: 'simon',
-    slot: 'weapon',
-    name: 'Broca do Vazio Roxo',
-    setName: 'Anti-Espiral',
-    rarity: 'epic',
-    colorHex: 0x9333ea,
-    emissiveHex: 0x581c87,
-  },
-
-  // === ITADORI YUJI: ERA HEIAN ===
-  {
-    id: 'itadori_heian_head',
-    fighterId: 'itadori',
-    slot: 'head',
-    name: 'Cabelo Neve & Marcas Ancestrais',
-    setName: 'Era Heian',
-    rarity: 'epic',
-    colorHex: 0xf1f5f9,
-    secondaryHex: 0x7e22ce,
-  },
-  {
-    id: 'itadori_heian_torso',
-    fighterId: 'itadori',
-    slot: 'torso',
-    name: 'Kimono Sombrio Rasgado',
-    setName: 'Era Heian',
-    rarity: 'epic',
-    colorHex: 0x1e1b4b,
-    secondaryHex: 0xe2e8f0,
-  },
-  {
-    id: 'itadori_heian_body',
-    fighterId: 'itadori',
-    slot: 'body',
-    name: 'Tatuagens Arcanas & Hakama',
-    setName: 'Era Heian',
-    rarity: 'rare',
-    colorHex: 0x0f172a,
-    secondaryHex: 0x6b21a8,
-  },
-  {
-    id: 'itadori_heian_weapon',
-    fighterId: 'itadori',
-    slot: 'weapon',
-    name: 'Kokusen Azul-Elétrico',
-    setName: 'Era Heian',
-    rarity: 'epic',
-    colorHex: 0x38bdf8,
-    emissiveHex: 0x0284c7,
-  },
-  // === GOJO SATORU: VAZIO CIBERNÉTICO 2099 ===
-  {
-    id: 'gojo_cyber_head',
-    fighterId: 'gojo',
-    slot: 'head',
-    name: 'Cabelo Prata & Visor Neon',
-    setName: 'Vazio Cibernético 2099',
-    rarity: 'mythic',
-    colorHex: 0xcbd5e1,
-    secondaryHex: 0x06b6d4,
-    emissiveHex: 0x0e7490,
-  },
-  {
-    id: 'gojo_cyber_torso',
-    fighterId: 'gojo',
-    slot: 'torso',
-    name: 'Sobretudo Carbono Neon',
-    setName: 'Vazio Cibernético 2099',
-    rarity: 'mythic',
-    colorHex: 0x0f172a,
-    secondaryHex: 0x22d3ee,
-    emissiveHex: 0x083344,
-  },
-  {
-    id: 'gojo_cyber_body',
-    fighterId: 'gojo',
-    slot: 'body',
-    name: 'Traje Grafite & Botas Ciano',
-    setName: 'Vazio Cibernético 2099',
-    rarity: 'epic',
-    colorHex: 0x1e293b,
-    secondaryHex: 0x06b6d4,
-  },
-  {
-    id: 'gojo_cyber_weapon',
-    fighterId: 'gojo',
-    slot: 'weapon',
-    name: 'Energia Verde-Ácido & Magenta',
-    setName: 'Vazio Cibernético 2099',
-    rarity: 'mythic',
-    colorHex: 0x4ade80,
-    emissiveHex: 0x15803d,
-  },
-
-  // === BARBA BRANCA: TITÃ VULCÂNICO ===
-  {
-    id: 'wb_magma_head',
-    fighterId: 'whitebeard',
-    slot: 'head',
-    name: 'Bandana Cinzas & Bigode Brasa',
-    setName: 'Titã Vulcânico',
-    rarity: 'mythic',
-    colorHex: 0x1c1917,
-    secondaryHex: 0xf97316,
-    emissiveHex: 0x9a3412,
-  },
-  {
-    id: 'wb_magma_torso',
-    fighterId: 'whitebeard',
-    slot: 'torso',
-    name: 'Capa Carvão & Ombreiras Magma',
-    setName: 'Titã Vulcânico',
-    rarity: 'mythic',
-    colorHex: 0x18181b,
-    secondaryHex: 0xea580c,
-    emissiveHex: 0x7c2d12,
-  },
-  {
-    id: 'wb_magma_body',
-    fighterId: 'whitebeard',
-    slot: 'body',
-    name: 'Calça Basalto & Botas Lava',
-    setName: 'Titã Vulcânico',
-    rarity: 'epic',
-    colorHex: 0x27272a,
-    secondaryHex: 0xdc2626,
-  },
-  {
-    id: 'wb_magma_weapon',
-    fighterId: 'whitebeard',
-    slot: 'weapon',
-    name: 'Bisento de Obsidiana Fundida',
-    setName: 'Titã Vulcânico',
-    rarity: 'mythic',
-    colorHex: 0xf97316,
-    secondaryHex: 0x18181b,
-    emissiveHex: 0xc2410c,
-  },
-
-  // === SIMON: IMPERADOR DOURADO ===
-  {
-    id: 'simon_gold_head',
-    fighterId: 'simon',
-    slot: 'head',
-    name: 'Cabelo Dourado & Óculos Chama',
-    setName: 'Imperador Dourado',
-    rarity: 'mythic',
-    colorHex: 0xfacc15,
-    secondaryHex: 0xf43f5e,
-    emissiveHex: 0x854d0e,
-  },
-  {
-    id: 'simon_gold_torso',
-    fighterId: 'simon',
-    slot: 'torso',
-    name: 'Túnica Real Branca & Capa Rubi',
-    setName: 'Imperador Dourado',
-    rarity: 'mythic',
-    colorHex: 0xf8fafc,
-    secondaryHex: 0xe11d48,
-  },
-  {
-    id: 'simon_gold_body',
-    fighterId: 'simon',
-    slot: 'body',
-    name: 'Calça Perolada & Botas Ouro',
-    setName: 'Imperador Dourado',
-    rarity: 'epic',
-    colorHex: 0xe2e8f0,
-    secondaryHex: 0xfacc15,
-  },
-  {
-    id: 'simon_gold_weapon',
-    fighterId: 'simon',
-    slot: 'weapon',
-    name: 'Broca Solar Super Tengen',
-    setName: 'Imperador Dourado',
-    rarity: 'mythic',
-    colorHex: 0xfacc15,
-    secondaryHex: 0xfef08a,
-    emissiveHex: 0xca8a04,
-  },
-
-  // === ITADORI YUJI: GRAU ESPECIAL ===
-  {
-    id: 'itadori_special_head',
-    fighterId: 'itadori',
-    slot: 'head',
-    name: 'Cabelo Castanho-Escuro & Faixa',
-    setName: 'Feiticeiro Grau Especial',
-    rarity: 'rare',
-    colorHex: 0x451a03,
-    secondaryHex: 0x0f172a,
-  },
-  {
-    id: 'itadori_special_torso',
-    fighterId: 'itadori',
-    slot: 'torso',
-    name: 'Uniforme Jujutsu Azul-Meia-Noite',
-    setName: 'Feiticeiro Grau Especial',
-    rarity: 'epic',
-    colorHex: 0x172554,
-    secondaryHex: 0xfacc15,
-  },
-  {
-    id: 'itadori_special_body',
-    fighterId: 'itadori',
-    slot: 'body',
-    name: 'Calça Grafite & Tênis Gelo',
-    setName: 'Feiticeiro Grau Especial',
-    rarity: 'rare',
-    colorHex: 0x1e293b,
-    secondaryHex: 0xf8fafc,
-  },
-  {
-    id: 'itadori_special_weapon',
-    fighterId: 'itadori',
-    slot: 'weapon',
-    name: 'Kokusen Esmeralda',
-    setName: 'Feiticeiro Grau Especial',
-    rarity: 'mythic',
-    colorHex: 0x10b981,
-    emissiveHex: 0x047857,
-  },
+  ...MULTIVERSE_PIECES,
+  ...MULTIVERSE_PALETTES,
+  ...POWER_PROFILES,
+  ...LEGACY_GEOMETRIC_GEAR,
+  ...RECOLOR_MIGRATIONS.flatMap(({ model, palette }) => [model, palette]),
 ];
 
 const RANK_TIERS = [
@@ -440,6 +76,12 @@ const createEmptyLoadout = (): FighterLoadout => ({
   torso: null,
   body: null,
   weapon: null,
+  steelBall: null,
+  hair: null,
+  palette: null,
+  power: null,
+  powerStyle: null,
+  mount: null,
 });
 
 const createDefaultEquipped = (): Record<FighterId, FighterLoadout> => ({
@@ -450,13 +92,110 @@ const createDefaultEquipped = (): Record<FighterId, FighterLoadout> => ({
   gyro: createEmptyLoadout(),
 });
 
+const EMPTY_MULTIVERSE = (): MultiverseProgress => ({
+  version: 2, boxes: {}, credits: 0, receipt: null, presets: {}, activePreset: {},
+});
+
+const gearIndex = new Map(GEAR_CATALOG.map((item) => [item.id, item]));
+const isBoxId = (id: unknown): id is BoxId => BOX_IDS.some((box) => box === id);
+const nonnegativeCount = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+export function isGearCompatible(item: GearItem, fighter: FighterId, skin: FighterSkin = 'default') {
+  if (item.fighterId !== 'universal' && item.fighterId !== fighter) return false;
+  if (item.slot === 'palette' || item.slot === 'powerStyle') return true;
+  if (skin === 'magalhaes') return item.id.startsWith('wb_magal_');
+  if (skin === 'gojo_glb') return false;
+  return true;
+}
+
+export function sanitizeLoadout(fighter: FighterId, source?: FighterLoadout, skin: FighterSkin = 'default',
+  owned?: readonly string[]): FighterLoadout {
+  const result = createEmptyLoadout();
+  for (const slot of GEAR_SLOTS) {
+    const id = slot === 'steelBall' && source?.steelBall === undefined && source?.weapon === 'mv_gyro_ball'
+      ? 'mv_gyro_ball' : source?.[slot];
+    const item = typeof id === 'string' ? gearIndex.get(id) : undefined;
+    if (item?.slot === slot && isGearCompatible(item, fighter, skin) && (!owned || owned.includes(item.id))) {
+      result[slot] = item.id;
+    }
+  }
+  if (Array.isArray(source?.inheritedPalettes)) {
+    const inherited = [...new Set(source.inheritedPalettes.slice(0, 4))].filter(id => {
+      const item = gearIndex.get(id);
+      return typeof id === 'string' && id.startsWith('mv_legacy_palette_') && item?.slot === 'palette'
+        && isGearCompatible(item, fighter, skin) && (!owned || owned.includes(id));
+    });
+    if (inherited.length) result.inheritedPalettes = inherited;
+  }
+  if (fighter === 'whitebeard' && skin === 'magalhaes') Object.assign(result, MAGALHAES_LOADOUT);
+  return result;
+}
+
+export function expandLegacyRewards(ids: readonly string[]) {
+  return [...new Set(ids.flatMap(id => {
+    const migrated = getRecolorMigration(id);
+    return migrated ? [id, migrated.palette.id] : [id];
+  }))];
+}
+
+function migrateLoadout(loadout: FighterLoadout | undefined): FighterLoadout | undefined {
+  if (!loadout) return loadout;
+  const inheritedPalettes = GEAR_SLOTS.flatMap(slot => {
+    const id = loadout[slot];
+    const entry = typeof id === 'string' && getRecolorMigration(id);
+    return entry ? [entry.palette.id] : [];
+  });
+  return { ...loadout, inheritedPalettes };
+}
+
+function readMultiverse(data: Partial<MultiverseProgress> | undefined, fighters: FighterId[],
+  owned: string[], migrate: boolean): MultiverseProgress {
+  const state = EMPTY_MULTIVERSE();
+  for (const id of BOX_IDS) state.boxes[id] = nonnegativeCount(data?.boxes?.[id]);
+  state.credits = nonnegativeCount(data?.credits);
+  const receipt = data?.receipt;
+  if (isBoxId(receipt?.boxId) && Array.isArray(receipt?.rewards)) {
+    state.receipt = {
+      id: typeof receipt.id === 'string' ? receipt.id : 'legacy',
+      boxId: receipt.boxId,
+      rewards: receipt.rewards.filter((reward) => reward && LOOT_RARITIES.includes(reward.rarity)).map((reward) => ({
+        rarity: reward.rarity, itemId: gearIndex.has(reward.itemId ?? '') ? reward.itemId : undefined,
+        credits: nonnegativeCount(reward.credits),
+      })),
+    };
+  }
+  for (const fighter of fighters) {
+    const raw = data?.presets?.[fighter];
+    if (Array.isArray(raw)) {
+      state.presets[fighter] = [0, 1, 2].map((i) => {
+        const preset = raw[i];
+        if (typeof preset?.name !== 'string') return null;
+        return {
+          name: preset.name.slice(0, 28),
+          skin: preset.skin === ALTERNATE_SKINS[fighter] ? preset.skin : 'default',
+          loadout: sanitizeLoadout(fighter, migrate ? migrateLoadout(preset.loadout) : preset.loadout, 'default', owned),
+        };
+      });
+    }
+    const active = data?.activePreset?.[fighter];
+    if (typeof active === 'number' && state.presets[fighter]?.[active]) state.activePreset[fighter] = active;
+  }
+  return state;
+}
+
 export function loadProgression(): PlayerProgression {
   const defaultEquipped = createDefaultEquipped();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PlayerProgression>;
-      return {
+      const originalUnlocked = Array.isArray(parsed.unlockedGearIds)
+        ? [...new Set(parsed.unlockedGearIds.filter((id) => gearIndex.has(id)))] : [];
+      const migrate = Number(parsed.multiverse?.version ?? 0) < 2;
+      const unlocked = migrate ? expandLegacyRewards(originalUnlocked) : originalUnlocked;
+      const fighters = Object.keys(defaultEquipped) as FighterId[];
+      const progression: PlayerProgression = {
         xp: parsed.xp ?? 0,
         totalWins: parsed.totalWins ?? 0,
         totalMatches: parsed.totalMatches ?? 0,
@@ -468,17 +207,17 @@ export function loadProgression(): PlayerProgression {
           itadori: parsed.fighterWins?.itadori ?? 0,
           gyro: parsed.fighterWins?.gyro ?? 0,
         },
-        unlockedGearIds: Array.isArray(parsed.unlockedGearIds) ? parsed.unlockedGearIds : [],
+        unlockedGearIds: unlocked,
         unlockedSkins: Array.isArray(parsed.unlockedSkins) ? parsed.unlockedSkins : [],
-        equipped: {
-          gojo: { ...defaultEquipped.gojo, ...parsed.equipped?.gojo },
-          whitebeard: { ...defaultEquipped.whitebeard, ...parsed.equipped?.whitebeard },
-          simon: { ...defaultEquipped.simon, ...parsed.equipped?.simon },
-          itadori: { ...defaultEquipped.itadori, ...parsed.equipped?.itadori },
-          gyro: { ...defaultEquipped.gyro, ...parsed.equipped?.gyro },
-        },
+        equipped: Object.fromEntries(fighters.map((fighter) =>
+          [fighter, sanitizeLoadout(fighter, migrate ? migrateLoadout(parsed.equipped?.[fighter]) : parsed.equipped?.[fighter],
+            'default', unlocked)]
+        )) as PlayerProgression['equipped'],
         redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
+        multiverse: readMultiverse(parsed.multiverse, fighters, unlocked, migrate),
       };
+      if (migrate) saveProgression(progression);
+      return progression;
     }
   } catch {
     // ignore storage errors in restricted contexts
@@ -493,15 +232,34 @@ export function loadProgression(): PlayerProgression {
     unlockedSkins: [],
     equipped: defaultEquipped,
     redeemedCodes: [],
+    multiverse: EMPTY_MULTIVERSE(),
   };
 }
 
-export function saveProgression(prog: PlayerProgression) {
+export function saveProgression(prog: PlayerProgression, strict = false) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prog));
-  } catch {
-    // ignore storage errors
+  } catch (error) {
+    if (strict) throw error;
   }
+}
+
+export async function transactProgression(prog: PlayerProgression, action: (save: PlayerProgression) => void) {
+  const commit = () => {
+    const latest = loadProgression();
+    action(latest);
+    Object.assign(prog, latest);
+  };
+  if (navigator.locks) await navigator.locks.request(STORAGE_KEY, commit);
+  else commit();
+}
+
+export function onProgressionChanged(prog: PlayerProgression, changed: () => void) {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY) return;
+    Object.assign(prog, loadProgression());
+    changed();
+  });
 }
 
 export function getLevelInfo(xp: number): {
@@ -591,7 +349,16 @@ export function getFighterLoadout(
   fighterId: FighterId,
   prog: PlayerProgression = loadProgression()
 ): FighterLoadout {
-  return { ...prog.equipped[fighterId] };
+  return sanitizeLoadout(fighterId, prog.equipped[fighterId], 'default', prog.unlockedGearIds);
+}
+
+export function equipExpansionOutfit(fighter: FighterId, outfitId: string, prog: PlayerProgression) {
+  const outfit = EXPANSION_OUTFITS.find(entry => entry.id === outfitId && entry.fighterId === fighter);
+  if (!outfit || outfit.pieces.some(piece => !prog.unlockedGearIds.includes(piece.id))) return false;
+  prog.equipped[fighter] = applyOutfitPieces(getFighterLoadout(fighter, prog), outfit);
+  delete prog.multiverse.activePreset[fighter];
+  saveProgression(prog);
+  return true;
 }
 
 export function equipGear(
@@ -600,17 +367,86 @@ export function equipGear(
   gearId: string | null,
   prog: PlayerProgression = loadProgression()
 ): boolean {
-  if (gearId !== null && !prog.unlockedGearIds.includes(gearId)) {
+  const item = getGearById(gearId);
+  if (gearId !== null && (!item || item.slot !== slot || !isGearCompatible(item, fighterId)
+    || !prog.unlockedGearIds.includes(gearId))) {
     return false;
   }
   prog.equipped[fighterId][slot] = gearId;
+  if (slot === 'palette') delete prog.equipped[fighterId].inheritedPalettes;
+  delete prog.multiverse.activePreset[fighterId];
   saveProgression(prog);
   return true;
 }
 
 export function getGearById(gearId: string | null): GearItem | undefined {
   if (!gearId) return undefined;
-  return GEAR_CATALOG.find((g) => g.id === gearId);
+  return gearIndex.get(gearId);
+}
+
+export function saveCosmeticPreset(fighter: FighterId, index: number, name: string, prog: PlayerProgression,
+  skin: FighterSkin = 'default') {
+  if (![0, 1, 2].includes(index)) return;
+  const presets = prog.multiverse.presets[fighter] ??= [null, null, null];
+  presets[index] = { name: name.trim().slice(0, 28) || `Visual ${index + 1}`, loadout: getFighterLoadout(fighter, prog), skin };
+  prog.multiverse.activePreset[fighter] = index;
+  saveProgression(prog);
+}
+
+export function restoreCosmeticPreset(fighter: FighterId, index: number, prog: PlayerProgression) {
+  const preset = prog.multiverse.presets[fighter]?.[index];
+  prog.equipped[fighter] = sanitizeLoadout(fighter, preset?.loadout, 'default', prog.unlockedGearIds);
+  if (preset) prog.multiverse.activePreset[fighter] = index;
+  else delete prog.multiverse.activePreset[fighter];
+  saveProgression(prog);
+  return preset?.skin ?? 'default';
+}
+
+export function grantCosmeticRewards(prog: PlayerProgression, reward: {
+  box?: BoxId; quantity?: number; itemIds?: readonly string[]; credits?: number;
+}) {
+  if (reward.box) {
+    const count = (prog.multiverse.boxes[reward.box] ?? 0) + nonnegativeCount(reward.quantity ?? 1);
+    prog.multiverse.boxes[reward.box] = Math.min(count, Number.MAX_SAFE_INTEGER);
+  }
+  prog.multiverse.credits = Math.min(prog.multiverse.credits + nonnegativeCount(reward.credits), Number.MAX_SAFE_INTEGER);
+  for (const id of reward.itemIds ?? []) {
+    if (gearIndex.has(id) && !prog.unlockedGearIds.includes(id)) prog.unlockedGearIds.push(id);
+  }
+}
+
+export function openMultiverseBox(boxId: BoxId, prog: PlayerProgression): LootReceipt {
+  if (prog.multiverse.receipt) return prog.multiverse.receipt;
+  if (!isBoxId(boxId) || !prog.multiverse.boxes[boxId]) throw new Error('Você ainda não tem esta caixa.');
+  const owned = new Set(prog.unlockedGearIds);
+  const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('');
+  const receipt = { id, boxId, rewards: rollRewards(LOOT_TABLES[boxId], owned) };
+  const next: PlayerProgression = {
+    ...prog, unlockedGearIds: [...owned], multiverse: {
+      ...prog.multiverse, receipt, boxes: { ...prog.multiverse.boxes, [boxId]: prog.multiverse.boxes[boxId] - 1 },
+      credits: Math.min(prog.multiverse.credits + receipt.rewards.reduce((sum, reward) => sum + reward.credits, 0), Number.MAX_SAFE_INTEGER),
+    },
+  };
+  saveProgression(next, true);
+  Object.assign(prog, next);
+  return receipt;
+}
+
+export function acknowledgeLoot(prog: PlayerProgression, receiptId: string) {
+  if (prog.multiverse.receipt?.id !== receiptId) return;
+  const multiverse = { ...prog.multiverse, receipt: null };
+  saveProgression({ ...prog, multiverse }, true);
+  prog.multiverse = multiverse;
+}
+
+export function resetMultiverseForDevelopment(prog: PlayerProgression) {
+  if (!import.meta.env.DEV) return;
+  prog.multiverse = EMPTY_MULTIVERSE();
+  prog.unlockedGearIds = prog.unlockedGearIds.filter((id) => !id.startsWith('mv_') && !getRecolorMigration(id));
+  for (const fighter of Object.keys(prog.equipped) as FighterId[]) {
+    prog.equipped[fighter] = getFighterLoadout(fighter, prog);
+  }
+  saveProgression(prog, true);
 }
 
 export interface PromoResult {
@@ -630,8 +466,10 @@ export function redeemPromoCode(
 
   // Reseta apenas os unlocks e outfits equipados, preservando XP, vitórias e patentes
   if (code === 'cleanall') {
-    prog.unlockedGearIds = [];
-    prog.equipped = createDefaultEquipped();
+    prog.unlockedGearIds = prog.unlockedGearIds.filter((id) => id.startsWith('mv_'));
+    for (const fighter of Object.keys(prog.equipped) as FighterId[]) {
+      prog.equipped[fighter] = getFighterLoadout(fighter, prog);
+    }
     prog.redeemedCodes = [];
     saveProgression(prog);
     return {
@@ -643,7 +481,7 @@ export function redeemPromoCode(
 
   // Código Admin: libera 100% do catálogo
   if (code === 'riankachi') {
-    const allIds = GEAR_CATALOG.map((g) => g.id);
+    const allIds = expandLegacyRewards(GEAR_CATALOG.filter((g) => !g.id.startsWith('mv_')).map((g) => g.id));
     prog.unlockedGearIds = Array.from(new Set([...prog.unlockedGearIds, ...allIds]));
     if (!prog.redeemedCodes.includes('riankachi')) prog.redeemedCodes.push('riankachi');
     saveProgression(prog);
@@ -656,13 +494,14 @@ export function redeemPromoCode(
 
   // Código Magalhães: libera as 4 partes do Magalhães e já equipa no Barba Branca
   if (code === 'magal') {
-    const magalIds = ['wb_magal_head', 'wb_magal_torso', 'wb_magal_body', 'wb_magal_weapon'];
+    const magalIds = expandLegacyRewards(['wb_magal_head', 'wb_magal_torso', 'wb_magal_body', 'wb_magal_weapon']);
     prog.unlockedGearIds = Array.from(new Set([...prog.unlockedGearIds, ...magalIds]));
     prog.equipped.whitebeard = {
       head: 'wb_magal_head',
       torso: 'wb_magal_torso',
       body: 'wb_magal_body',
       weapon: 'wb_magal_weapon',
+      inheritedPalettes: [legacyPaletteId('wb_magal_body')],
     };
     if (!prog.redeemedCodes.includes('magal')) prog.redeemedCodes.push('magal');
     saveProgression(prog);

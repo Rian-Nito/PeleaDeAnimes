@@ -10,6 +10,21 @@ export function pose(at: number, channels: Partial<ComboPose> = {}): ComboPoseKe
   return { at, pose: { ...guard, ...channels } };
 }
 
+export const kickLanding: Partial<ComboPose> = {
+  lift: -0.23, pitch: 0.31, twist: 0.61, lean: 0.16,
+  rightArm: 0.24, rightElbow: -1.25, leftArm: -0.93,
+  leftLeg: -0.63, leftKnee: 1.04, rightLeg: 0.27, rightKnee: 0.84,
+};
+
+export const groundedMotionTracking: NonNullable<ComboStepData['motionTracking']> = {
+  turnRate: 120 * Math.PI / 180,
+  maxTurn: Math.PI / 10,
+  maxDistance: 3.8,
+  maxHeightGap: 1.25,
+  desiredDistance: 1.85,
+  catchUpSpeed: 1.8,
+};
+
 export function applyChoreography(
   route: ComboRouteData,
   choreography: readonly Partial<ComboStepData>[]
@@ -20,6 +35,7 @@ export function applyChoreography(
     const cancelWindow = authored.cancelWindow ?? step.cancelWindow;
     return {
       ...step,
+      motionTracking: authored.motion ? groundedMotionTracking : undefined,
       ...authored,
       cancelWindow: cancelWindow && { ...cancelWindow, afterEvent: lastImpact?.id },
     };

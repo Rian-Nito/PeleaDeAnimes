@@ -1,4 +1,5 @@
 import { FighterId } from './types';
+import type { FighterConfig } from './types';
 
 /**
  * Senior Procedural Web Audio DSP Sound Engine for Anime Arena Fighters.
@@ -483,6 +484,11 @@ class SoundEngine {
   }
 
   /** Gurren Lagann High-RPM Spiral Turbine Whirr! */
+  public finisher(tone: FighterConfig['finisherTone']) {
+    this.playTone({ freqStart: tone.startHz, freqEnd: tone.endHz, duration: tone.seconds,
+      type: tone.wave, volume: 0.17, attack: 0.008 });
+  }
+
   public drill() {
     this.playTone({ freqStart: 240, freqEnd: 680, duration: 0.34, type: 'sawtooth', volume: 0.16 });
     this.playTone({ freqStart: 360, freqEnd: 1020, duration: 0.34, type: 'square', volume: 0.09 });
@@ -621,6 +627,15 @@ class SoundEngine {
 
   public select() {
     this.playTone({ freqStart: 560, freqEnd: 840, duration: 0.08, type: 'sine', volume: 0.11 });
+  }
+
+  public revealReward(rank: 'standard' | 'epic' | 'legendary') {
+    const high = rank === 'legendary';
+    const notes = high ? [440, 554, 659, 880] : rank === 'epic' ? [349, 466, 698] : [440, 660];
+    notes.forEach((note, index) => this.playTone({
+      freqStart: note, freqEnd: note, duration: 0.31, type: 'triangle',
+      volume: 0.085, delay: index * 0.075,
+    }));
   }
 }
 

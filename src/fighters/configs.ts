@@ -5,7 +5,10 @@ import { choreographItadoriNeutral } from './itadori/neutralCombo';
 import { choreographItadoriLauncher, choreographItadoriSlam } from './itadori/directionalCombos';
 import { itadoriAerialCombo } from './itadori/aerialCombo';
 import { itadoriGrab } from './itadori/grab';
+import { SKILL_BEATS } from './itadori/skillChoreography';
 import { createGojoComboRoutes } from './gojo/combo';
+import { createWhitebeardComboRoutes } from './whitebeard/combo';
+import { createSimonComboRoutes } from './simon/combo';
 
 const sphereHitbox = (radius: number) => ({ shape: 'sphere' as const, radius });
 const capsuleHitbox = (range: number, radius: number) => ({
@@ -37,7 +40,7 @@ const createAttackRoutes = (
     knockbackX: 4.8,
     knockbackY: 0.6,
     whiffRecovery: 0.08,
-    blockRecovery: 0.18,
+    blockRecovery: 0.32,
     blockPushback: 8,
     ...overrides,
   });
@@ -69,7 +72,7 @@ const createAttackRoutes = (
           knockbackX: 32,
           knockbackY: 7.5,
           whiffRecovery: 0.10,
-          blockRecovery: 0.23,
+          blockRecovery: 0.34,
           blockPushback: 10,
         }),
       ],
@@ -106,7 +109,7 @@ const createAttackRoutes = (
           knockbackX: 5,
           knockbackY: 22,
           whiffRecovery: 0.14,
-          blockRecovery: 0.25,
+          blockRecovery: 0.36,
           blockPushback: 10,
         }),
       ],
@@ -152,7 +155,7 @@ const createAttackRoutes = (
           knockbackX: 7,
           knockbackY: -26,
           whiffRecovery: 0.17,
-          blockRecovery: 0.31,
+          blockRecovery: 0.40,
           blockPushback: 12,
         }),
       ],
@@ -164,6 +167,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   gyro: createGyroConfig(createAttackRoutes(1, 0.83, 0.78)),
   gojo: {
     id: 'gojo',
+    finisherTone: { startHz: 840, endHz: 145, seconds: 0.18, wave: 'sine' },
     name: 'GOJO SATORU',
     anime: 'Jujutsu Kaisen',
     title: 'O Feiticeiro Mais Forte',
@@ -207,8 +211,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       cinematicStyle: 'gojo_domain',
       baseStartup: 0.28,
       awakenedStartup: 0.36,
-      baseOpeningHitbox: sphereHitbox(16),
-      awakenedOpeningHitbox: sphereHitbox(18),
+      baseOpeningHitbox: sphereHitbox(7),
+      awakenedOpeningHitbox: sphereHitbox(9),
       baseOpeningDamage: 240,
       awakenedOpeningDamage: 24,
       guardDamage: 55,
@@ -228,6 +232,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     skills: [
       {
         id: 'red',
+        knockback: 34,
         category: 'offense',
         tags: ['damage', 'projectile'],
         name: 'Vermelho',
@@ -238,7 +243,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         projectileRadius: 1.35,
         description: 'Disparo repulsivo. Acertar no Azul (Awakening) detona Vazio Roxo!',
         color: 0xf43f5e,
-        startup: 0.22,
+        startup: 0.36,
         recovery: 0.28,
       },
       {
@@ -253,11 +258,12 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: sphereHitbox(22),
         description: 'Puxa o oponente para perto de você (0 dano) para abrir combo.',
         color: 0x38bdf8,
-        startup: 0.16,
+        startup: 0.38,
         recovery: 0.24,
       },
       {
         id: 'teleport',
+        noUltimateCancel: true,
         category: 'engage',
         hudName: 'Teleporte',
         tags: ['mobility', 'combo-extender'],
@@ -268,11 +274,13 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: sphereHitbox(5),
         description: 'Chão: golpe nas costas. Ar: Vermelho à queima-roupa (Downslam)!',
         color: 0x818cf8,
-        startup: 0.12,
+        startup: 0.46,
         recovery: 0.24,
+        hitstun: 0.44,
       },
       {
         id: 'purple',
+        knockback: 42,
         category: 'signature',
         hudName: 'Vazio Roxo',
         tags: ['damage', 'finisher'],
@@ -284,7 +292,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         projectileRadius: 2.6,
         description: 'Massa imaginária destrutiva disparada em linha reta.',
         color: 0xa855f7,
-        startup: 0.48,
+        startup: 0.58,
         recovery: 0.42,
       },
     ],
@@ -300,6 +308,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakenedSkills: [
       {
         id: 'red',
+        knockback: 34,
         category: 'offense',
         tags: ['damage', 'projectile'],
         name: 'Vermelho Máximo',
@@ -310,7 +319,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         projectileRadius: 1.35,
         description: 'Disparo repulsivo rápido. Colidir com o Azul detona Vazio Roxo!',
         color: 0xf43f5e,
-        startup: 0.25,
+        startup: 0.34,
         recovery: 0.26,
       },
       {
@@ -326,11 +335,12 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         projectileRadius: 1.75,
         description: 'Orbe controlável no ar (1.5s) + armadilha de atração contínua.',
         color: 0x38bdf8,
-        startup: 0.18,
+        startup: 0.37,
         recovery: 0.24,
       },
       {
         id: 'teleport',
+        noUltimateCancel: true,
         category: 'engage',
         hudName: 'Teleporte',
         tags: ['mobility', 'combo-extender'],
@@ -341,11 +351,13 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: sphereHitbox(5),
         description: 'Chão: costas com Azul. Ar: Vermelho à queima-roupa (Downslam)!',
         color: 0x818cf8,
-        startup: 0.4,
+        startup: 0.48,
         recovery: 0.24,
+        hitstun: 0.44,
       },
       {
         id: 'purple',
+        knockback: 42,
         category: 'signature',
         hudName: 'Vazio Roxo',
         tags: ['damage', 'finisher'],
@@ -384,6 +396,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
 
   whitebeard: {
     id: 'whitebeard',
+    finisherTone: { startHz: 112, endHz: 37, seconds: 0.27, wave: 'triangle' },
     name: 'BARBA BRANCA',
     anime: 'One Piece',
     title: 'O Homem Mais Forte do Mundo',
@@ -405,9 +418,10 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       guardDamageLight: 22,
       guardDamageHeavy: 40,
       meleeRange: 4.4,
-      hasBrawlerArmor: true,
+      heavyBrawler: true,
     },
-    attackRoutes: createAttackRoutes(1, 0.9, 1.05),
+    attackRoutes: createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05)),
+    m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'air_shatter',
       arrival: 'approach',
@@ -428,8 +442,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       cinematicStyle: 'whitebeard_tsunami',
       baseStartup: 0.38,
       awakenedStartup: 0.48,
-      baseOpeningHitbox: capsuleHitbox(13, 2.6),
-      awakenedOpeningHitbox: capsuleHitbox(15, 3),
+      baseOpeningHitbox: capsuleHitbox(13, 1.95),
+      awakenedOpeningHitbox: capsuleHitbox(15, 2.25),
       baseOpeningDamage: 240,
       awakenedOpeningDamage: 30,
       guardDamage: 55,
@@ -449,6 +463,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     skills: [
       {
         id: 'gura_orb',
+        knockback: 30,
         category: 'offense',
         tags: ['damage', 'projectile'],
         name: 'Esfera Sísmica',
@@ -464,6 +479,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'bisento_spin',
+        knockback: 30,
         category: 'utility',
         hudName: 'Murakumogiri',
         tags: ['area-control', 'multi-hit'],
@@ -480,6 +496,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'seaquake',
+        knockback: 26,
+        hitstun: 0.66,
         category: 'engage',
         hudName: 'Propulsão',
         tags: ['damage', 'mobility', 'finisher'],
@@ -496,6 +514,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'air_shatter',
+        knockback: 37,
+        hitstun: 0.86,
         category: 'signature',
         tags: ['damage', 'finisher'],
         name: 'Quebra do Ar',
@@ -521,6 +541,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakenedSkills: [
       {
         id: 'triple_tsunami',
+        knockback: 30,
         category: 'offense',
         hudName: 'Tsunamis',
         tags: ['projectile', 'area-control', 'multi-hit'],
@@ -537,6 +558,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'conqueror_haki',
+        hitstun: 1.05,
         category: 'utility',
         tags: ['area-control', 'combo-starter'],
         name: 'Haki do Rei',
@@ -603,6 +625,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
 
   simon: {
     id: 'simon',
+    finisherTone: { startHz: 164, endHz: 590, seconds: 0.19, wave: 'sawtooth' },
     name: 'SIMON',
     anime: 'Tengen Toppa Gurren Lagann',
     title: 'Perfurador dos Céus',
@@ -625,7 +648,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       guardDamageHeavy: 22,
       meleeRange: 3.6,
     },
-    attackRoutes: createAttackRoutes(1.05, 0.85, 0.68),
+    attackRoutes: createSimonComboRoutes(createAttackRoutes(1.05, 0.85, 0.68)),
+    m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'drill_barrage',
       arrival: 'hold',
@@ -647,8 +671,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       cinematicStyle: 'simon_giga_drill',
       baseStartup: 0.24,
       awakenedStartup: 0.32,
-      baseOpeningHitbox: capsuleHitbox(15, 2.35),
-      awakenedOpeningHitbox: capsuleHitbox(18, 2.8),
+      baseOpeningHitbox: capsuleHitbox(10, 1.7),
+      awakenedOpeningHitbox: capsuleHitbox(12, 2.05),
       baseOpeningDamage: 245,
       awakenedOpeningDamage: 28,
       guardDamage: 55,
@@ -668,6 +692,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     skills: [
       {
         id: 'drill_rush',
+        knockback: 23,
         category: 'offense',
         hudName: 'Avanço',
         tags: ['damage', 'mobility', 'projectile'],
@@ -740,6 +765,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakenedSkills: [
       {
         id: 'lagann_impact',
+        knockback: 30,
         category: 'offense',
         tags: ['damage', 'mobility', 'projectile'],
         name: 'Lagann Impact',
@@ -755,6 +781,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'spiral_boomerang',
+        knockback: 19,
+        hitstun: 0.53,
         category: 'utility',
         hudName: 'Barreira',
         tags: ['defense', 'multi-hit', 'area-control'],
@@ -825,6 +853,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
 
   itadori: {
     id: 'itadori',
+    finisherTone: { startHz: 175, endHz: 49, seconds: 0.12, wave: 'sine' },
     name: 'ITADORI YUJI',
     anime: 'Jujutsu Kaisen',
     title: 'Receptáculo de Sukuna',
@@ -893,6 +922,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     skills: [
       {
         id: 'divergent_fist',
+        firstContactDelay: SKILL_BEATS.divergent[0],
         category: 'offense',
         hudName: 'Divergente',
         tags: ['damage', 'multi-hit', 'combo-starter'],
@@ -903,8 +933,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: { ...capsuleHitbox(1.86, 0.60), lateralScale: 1.4 },
         description: 'Avança e acerta um soco com segundo impacto atrasado de energia amaldiçoada.',
         color: 0x38bdf8,
-        startup: 0.14,
-        recovery: 0.26,
+        startup: 0.20,
+        recovery: 0.38,
       },
       {
         id: 'manji_kick',
@@ -918,11 +948,13 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: { ...capsuleHitbox(2.10, 0.66), lateralScale: 1.52 },
         description: 'Pivote e acerte um chute. Contra um ataque, habilidade ou dash, o golpe causa dano integral e lança o alvo.',
         color: 0xef4444,
-        startup: 0.12,
-        recovery: 0.3,
+        startup: 0.18,
+        recovery: 0.36,
       },
       {
         id: 'cursed_rush',
+        firstContactDelay: SKILL_BEATS.rush[0],
+        followupBuffer: 0.49,
         category: 'engage',
         hudName: 'Rajada',
         tags: ['mobility', 'multi-hit', 'combo-extender'],
@@ -933,11 +965,14 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: { ...capsuleHitbox(2.10, 0.67), lateralScale: 1.45 },
         description: 'Avance com dois socos e feche a sequência com um chute. Cada contato verifica o alcance.',
         color: 0xf43f5e,
-        startup: 0.15,
-        recovery: 0.28,
+        startup: 0.12,
+        recovery: 0.48,
       },
       {
         id: 'black_flash',
+        firstContactDelay: SKILL_BEATS.flash,
+        knockback: 34,
+        hitstun: 0.84,
         category: 'signature',
         hudName: 'Kokusen',
         tags: ['damage', 'finisher'],
@@ -948,8 +983,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: { ...capsuleHitbox(1.85, 0.53), lateralScale: 1.38 },
         description: 'Carregue o quadril e dê um soco em avanço. Os raios e a pausa de impacto só aparecem quando o golpe acerta.',
         color: 0xdc2626,
-        startup: 0.28,
-        recovery: 0.36,
+        startup: 0.34,
+        recovery: 0.44,
       },
     ],
     awakening: {
@@ -993,6 +1028,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'cleave',
+        firstContactDelay: SKILL_BEATS.cleave,
         category: 'engage',
         tags: ['mobility', 'damage'],
         name: 'Clivar',
@@ -1007,6 +1043,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       },
       {
         id: 'fuga_arrow',
+        knockback: 36,
         category: 'signature',
         hudName: 'Fuga',
         tags: ['projectile', 'finisher'],

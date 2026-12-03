@@ -89,12 +89,12 @@ test('breaker rescue picks up, carries and sets down inside the arena even at th
 });
 
 test('protection from knockdown ends when control returns across the roster', () => {
-  for (const fighterId of Object.keys(FIGHTER_CONFIGS)) for (const hits of [0, 6]) {
+  for (const fighterId of Object.keys(FIGHTER_CONFIGS)) for (const hits of [0, 19]) {
     const { attacker: defender, target: source, vfx, cb } = makeMatch(undefined, 'neutral', true, fighterId);
     defender.hitsTakenInCombo = hits;
     defender.receiveHit(source, 30, new Vector3(), true, vfx, cb);
     assert.equal(defender.state, 'knockdown');
-    if (hits === 6) {
+    if (hits === 19) {
       assert.equal(defender.receiveHit(source, 30, new Vector3(), false, vfx, cb), 'ignored');
     }
     for (let i = 0; i < 120 && defender.state === 'knockdown'; i++) defender.update(tick, vfx, cb, source);
@@ -226,7 +226,8 @@ test('Lab input history keeps recent commands per side and filters confirmed rej
   assert.deepEqual(history.format(1, true), []);
 });
 
-function makeMatch(stepOverride, route = 'neutral', pilot = false, fighterId = 'itadori') {
+function makeMatch(stepOverride, route = 'neutral', pilot = false, fighterId = 'itadori',
+  targetId = fighterId === 'gojo' ? 'itadori' : 'gojo') {
   const scene = new Scene();
   const config = structuredClone(FIGHTER_CONFIGS[fighterId]);
   if (!pilot) {
@@ -241,7 +242,7 @@ function makeMatch(stepOverride, route = 'neutral', pilot = false, fighterId = '
   }
   if (stepOverride) Object.assign(config.attackRoutes[route].steps[0], stepOverride);
   const attacker = new Fighter(0, config, scene, new Vector3());
-  const target = new Fighter(1, FIGHTER_CONFIGS[fighterId === 'gojo' ? 'itadori' : 'gojo'], scene, new Vector3(0, 0, 2));
+  const target = new Fighter(1, FIGHTER_CONFIGS[targetId], scene, new Vector3(0, 0, 2));
   const vfx = new VfxManager(scene);
   const contacts = [];
   const cb = new Proxy({
@@ -589,6 +590,40 @@ test('offensive dash hits once and spends a buffered M1 on the first step', () =
   assert.deepEqual(contacts.map(({ damage }) => damage), [22, 52]);
 });
 
+test('ground slam and neutral finishers allow guard or skill before a dash can restart M1', () => {
+  for (const route of ['down', 'neutral']) {
+    for (const defense of ['guard', 'skill']) {
+      const match = makeMatch(undefined, route, true, 'gojo');
+      const { attacker, target, vfx, cb } = match;
+      attacker.position.z = attacker.arenaRadius - 3.6;
+      target.position.z = attacker.arenaRadius - 1.6;
+      attacker.attackM1(target, vfx, cb);
+      for (let i = 0; i < 240 && !target.finisherWakeupGrace; i++) {
+        match.step();
+        if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, route);
+      }
+      assert.ok(target.finisherWakeupGrace > 0);
+      if (defense === 'guard') target.setBlocking(true, false);
+      let dashed = false;
+      let defended = false;
+      for (let i = 0; i < 140 && !(dashed && defended); i++) {
+        if (!dashed && attacker.canAct()) {
+          attacker.dash(new Vector3(), target, vfx, cb);
+          dashed = attacker.state === 'dash';
+        }
+        if (dashed) attacker.attackM1(target, vfx, cb);
+        match.step();
+        if (defense === 'guard') defended = target.isBlocking;
+        else if (!defended && target.canAct()) defended = target.useSkill(0, attacker, vfx, cb);
+        assert.equal(attacker.dashHitConfirmed, false, route);
+      }
+      assert.ok(dashed && defended, [route, defense, dashed, defended, target.state, attacker.state].join(' '));
+      run(match, 8);
+      assert.equal(target.finisherWakeupGrace, 0);
+    }
+  }
+});
+
 test('blocked, parried, missed and defensive dashes do not confirm M1', () => {
   for (const outcome of ['block', 'parry', 'miss', 'retreat', 'side']) {
     const match = makeMatch(undefined, 'neutral', true);
@@ -796,7 +831,7 @@ test('Gojo shares a three-step opening and selects three distinct finishers on t
     const { attacker, target, vfx, cb, contacts } = match;
     const events = [];
     attacker.attackM1(target, vfx, cb, 'down');
-    for (let i = 0; i < 110 && contacts.length < 4; i++) {
+    for (let i = 0; i < 200 && contacts.length < 7; i++) {
       const strike = attacker.currentAttackStep?.hits?.[0]?.id;
       if (strike && events.at(-1) !== strike) events.push(strike);
       match.step();
@@ -806,8 +841,9 @@ test('Gojo shares a three-step opening and selects three distinct finishers on t
     }
     const finishers = { neutral: 'repellingPalm', up: 'risingKick', down: 'sweepingHeel' };
     assert.deepEqual(events, ['leadPalm', 'checkingKick', 'pivotElbow', finishers[route]]);
-    assert.deepEqual(contacts.map(({ damage }) => damage), [50, 50, 50, 85]);
+    assert.deepEqual(contacts.map(({ damage }) => damage), [50, 23, 27, 18, 9, 15, 54]);
     assert.equal(attacker.comboRoute, route);
+    assert.ok(target.stateTimer > 0.76);
     if (route === 'up') assert.ok(target.velocity.y > 18);
     if (route === 'down') {
       assert.equal(target.velocity.y, 0);
@@ -825,9 +861,9 @@ test('Gojo moves his world position during each M1 even at body-contact distance
   const displacements = [];
   let stepStart = attacker.position.clone();
   attacker.attackM1(target, vfx, cb);
-  for (let frame = 0; frame < 110 && contacts.length < 4; frame++) {
+  for (let frame = 0; frame < 200 && displacements.length < 4; frame++) {
     match.step();
-    if (contacts.length > displacements.length) {
+    if (attacker.attackConnected && attacker.comboStep > displacements.length) {
       displacements.push(attacker.position.distanceTo(stepStart));
     }
     if (attacker.canComboCancel('m1')) {
@@ -839,14 +875,166 @@ test('Gojo moves his world position during each M1 even at body-contact distance
   assert.ok(displacements.every((distance) => distance >= 0.4), JSON.stringify(displacements));
 });
 
+test('Gojo and Gyro retain a confirmed string until the seventh impact on foot and in the saddle', () => {
+  for (const [fighterId, mounted, stock] of [['gojo', false, 0], ['gyro', false, 0], ['gyro', true, 2]]) {
+    const match = makeMatch(undefined, 'neutral', true, fighterId);
+    const { attacker, target, contacts, cb, vfx } = match;
+    attacker.gyro?.applySnapshot({ stock, mounted, balls: [] });
+    attacker.attackM1(target, vfx, cb);
+    const stages = [];
+    for (let frame = 0; frame < 200 && stages.length < 7; frame++) {
+      match.step();
+      if (contacts.length > stages.length) stages.push(attacker.comboStep);
+      if (stages.length > 0) assert.equal(target.canAct(), false, `${fighterId}, frame ${frame}`);
+      if (attacker.comboStep === 3) assert.equal(attacker.canComboCancel('skill'), false);
+      if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+    }
+    assert.deepEqual(stages, fighterId === 'gojo' ? [1, 2, 2, 3, 3, 3, 4] : [1, 1, 2, 3, 3, 3, 4]);
+  }
+});
+
+test('five neutral strings keep their impacts and cadence across render rates', t => {
+  for (const fighterId of ['gojo', 'simon', 'whitebeard', 'itadori', 'gyro']) {
+    let baseline;
+    for (const fps of [30, 60, 120]) {
+      const match = makeMatch(undefined, 'neutral', true, fighterId);
+      const { attacker, target, contacts, vfx, cb } = match;
+      attacker.gyro?.applySnapshot({ stock: 0, mounted: false, balls: [] });
+      let freeze = 0;
+      let accumulator = 0;
+      let frames = 0;
+      cb.onHitstop = seconds => { freeze = Math.max(freeze, seconds); };
+      attacker.attackM1(target, vfx, cb);
+      while (frames++ < 6 * fps && attacker.state === 'attack') {
+        accumulator += 1 / fps;
+        while (accumulator > 0) {
+          const paused = Math.min(accumulator, freeze);
+          accumulator -= paused;
+          freeze -= paused;
+          if (accumulator + 1e-8 < tick) break;
+          accumulator = Math.max(0, accumulator - tick);
+          match.step();
+          if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+        }
+      }
+      const duration = (frames - 1) / fps;
+      assert.equal(contacts.length, { gojo: 7, simon: 8, whitebeard: 7, itadori: 6, gyro: 7 }[fighterId]);
+      assert.ok(duration < 6);
+      if (baseline !== undefined) assert.ok(Math.abs(duration - baseline) < 0.05, fighterId);
+      baseline = duration;
+    }
+    t.diagnostic(`${fighterId} ${baseline.toFixed(2)} s`);
+  }
+});
+
+test('a full guard survives every ground string and a depleted guard can still break', () => {
+  for (const id of ['gojo', 'simon', 'whitebeard', 'itadori', 'gyro']) {
+    for (const route of ['neutral', 'up', 'down']) {
+      const match = makeMatch(undefined, route, true, id);
+      const { attacker, target, vfx, cb, contacts } = match;
+      target.setBlocking(true, false);
+      attacker.attackM1(target, vfx, cb);
+      for (let frame = 0; frame < 300 && attacker.state === 'attack'; frame++) {
+        match.step();
+        if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, route);
+      }
+      assert.ok(target.guard > 0 && target.guard < target.maxGuard, id + route);
+      assert.ok(target.isBlocking && contacts.every(hit => hit.blocked) && target.counterWindowTimer > 0, id + route);
+    }
+  }
+  const match = makeMatch(undefined, 'neutral', true, 'whitebeard');
+  match.target.guard = 10;
+  match.target.setBlocking(true, false);
+  match.attacker.attackM1(match.target, match.vfx, match.cb);
+  for (let i = 0; i < 40 && match.target.isBlocking; i++) match.step();
+  assert.equal(match.target.state, 'hitstun');
+});
+
+test('ordinary guard lets Gojo complete seven blocked contacts and punish the finisher', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gojo', 'itadori');
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.setBlocking(true, false);
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 200 && contacts.length < 7; frame++) {
+    match.step();
+    assert.equal(attacker.canComboCancel('skill'), false);
+    if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+  }
+  assert.equal(contacts.length, 7);
+  assert.ok(contacts.every(hit => hit.blocked && !hit.parried));
+  assert.equal(contacts[0]?.blocked, true);
+  assert.equal(attacker.canAct(), false);
+  while (target.inBlockstun) match.step();
+  assert.equal(attacker.canAct(), false);
+  target.setBlocking(false);
+  target.attackM1(attacker, vfx, cb);
+  assert.equal(target.state, 'attack');
+  assert.ok(target.attackStartup < attacker.stateTimer);
+  for (let frame = 0; frame < 10 && contacts.length < 8; frame++) match.step();
+  assert.equal(contacts[7]?.blocked, false);
+  assert.equal(attacker.state, 'hitstun');
+});
+
+test('Gojo exposes all eight casts to interruption after a 200 ms reaction and Teleport can be guarded on reaction', () => {
+  for (const awakened of [false, true]) {
+    for (const slot of [0, 1, 2, 3]) {
+      const match = makeMatch(undefined, 'neutral', true, 'gojo');
+      const { attacker, target, vfx, cb, contacts } = match;
+      attacker.awakened = awakened;
+      attacker.awakeningTimer = awakened ? 10 : 0;
+      assert.ok(attacker.useSkill(slot, target, vfx, cb));
+      run(match, 12);
+      assert.ok(attacker.pendingSkillCast);
+      assert.equal(vfx.projectiles.length, 0);
+      assert.equal(contacts.length, 0);
+      if (slot === 2) {
+        target.setBlocking(true, false);
+        run(match, 20);
+        assert.ok(contacts[0]?.blocked);
+      } else {
+        target.attackM1(attacker, vfx, cb);
+        run(match, 60);
+        assert.equal(attacker.pendingSkillCast, null);
+        assert.equal(vfx.projectiles.length, 0);
+        assert.equal(target.hp, target.maxHp);
+        assert.ok(attacker.hp < attacker.maxHp);
+      }
+    }
+  }
+});
+
+test('Gojo’s four skills start with distinct pose and world motion before the effect', () => {
+  const poses = new Set();
+  for (const slot of [0, 1, 2, 3]) {
+    const match = makeMatch(undefined, 'neutral', true, 'gojo', 'itadori');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = 8;
+    const origin = attacker.position.clone();
+    assert.equal(attacker.useSkill(slot, target, vfx, cb), true);
+    run(match, Math.floor(attacker.skillStartup / tick) - 1);
+    assert.ok(attacker.position.distanceTo(origin) > 0.1);
+    assert.equal(contacts.length, 0);
+    assert.equal(vfx.projectiles.length, 0);
+    poses.add(attacker.rig.rightArm.rotation.x.toFixed(2));
+    if (slot === 2) {
+      run(match, 3);
+      assert.equal(contacts.length, 1);
+      assert.ok(target.stateTimer > 0.38 && target.stateTimer <= 0.44);
+    }
+  }
+  assert.equal(poses.size, 4);
+});
+
 test('Itadori pilot resolves six hits from four commands', () => {
   const match = makeMatch(undefined, 'neutral', true);
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.attackM1(target, vfx, cb);
   const hitsPerStep = [];
+  const contactTicks = [];
   let previousContacts = 0;
   for (let i = 0; i < 110 && contacts.length < 6; i++) {
     match.step();
+    if (contacts.length > contactTicks.length) contactTicks.push(i);
     if (contacts.length > 0) assert.equal(target.canAct(), false);
     if (attacker.canComboCancel('m1')) {
       hitsPerStep.push(contacts.length - previousContacts);
@@ -856,6 +1044,7 @@ test('Itadori pilot resolves six hits from four commands', () => {
   }
   hitsPerStep.push(contacts.length - previousContacts);
   assert.deepEqual(hitsPerStep, [1, 2, 1, 2]);
+  assert.equal(contactTicks[5] - contactTicks[4], 16);
   assert.equal(attacker.comboStep, 4);
   assert.ok(target.invulnTimer <= 0);
   assert.deepEqual(contacts.map(({ damage }) => damage), [52, 23, 29, 52, 42, 30]);
@@ -865,12 +1054,12 @@ test('Itadori can land the hook while the knee misses a displaced target', () =>
   const match = makeMatch(undefined, 'neutral', true);
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.attackM1(target, vfx, cb);
-  run(match, 7);
+  run(match, 15);
   attacker.attackM1(target, vfx, cb);
   for (let i = 0; i < 15 && contacts.length < 2; i++) match.step();
   assert.deepEqual(contacts.map(({ damage }) => damage), [52, 23]);
   target.position.z = 10;
-  run(match, 12);
+  run(match, 16);
   assert.equal(contacts.length, 2);
   assert.ok(attacker.canComboCancel('m1'));
 });
@@ -881,6 +1070,7 @@ test('Itadori Cima has five impacts and launches on its fourth command', () => {
   attacker.attackM1(target, vfx, cb, 'up');
   for (let i = 0; i < 100 && contacts.length < 5; i++) {
     match.step();
+    if (contacts.length > 0) assert.equal(target.canAct(), false);
     if (attacker.canComboCancel('m1')) {
       assert.equal(attacker.comboRoute, 'neutral');
       attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? 'up' : 'down');
@@ -926,7 +1116,7 @@ test('Itadori can chase the launcher with a two-impact aerial string that ends d
   assert.equal(attacker.comboStep, 2);
   assert.equal(attacker.comboRoute, 'down');
   assert.ok(target.velocity.y < -25);
-  assert.ok(target.invulnTimer > 0);
+  assert.equal(target.invulnTimer, 0);
   assert.equal(target.groundBouncePending, false);
   assert.equal(attacker.canComboCancel('m1'), false);
 });
@@ -1049,7 +1239,7 @@ test('parry, block and invulnerability are resolved per contact', () => {
     }
     attacker.attackM1(target, vfx, cb);
     run(match);
-    assert.equal(contacts.length, defense === 'invulnerability' ? 0 : 1);
+    assert.equal(contacts.length, defense === 'invulnerability' ? 0 : defense === 'block' ? 2 : 1);
     if (defense !== 'invulnerability') {
       assert.equal(contacts[0].blocked, true);
       assert.equal(contacts[0].parried, defense === 'parry');
@@ -1067,7 +1257,7 @@ test('AI waits for a cancel window anchored to the second hit', () => {
     const { attacker, target, vfx, cb, contacts } = match;
     const ai = new FighterAI(difficulty);
     attacker.attackM1(target, vfx, cb);
-    for (let i = 0; i < 20 && attacker.comboStep === 1; i++) {
+    for (let i = 0; i < 25 && attacker.comboStep === 1; i++) {
       ai.update(tick, attacker, target, vfx, cb);
       match.step();
     }
@@ -1091,6 +1281,184 @@ test('a buffered command is spent on one step after the anchored event', () => {
   assert.equal(contacts.length, 3);
 });
 
+test('Itadori turns gradually on a confirmed continuation without exceeding the stage heading budget', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb } = match;
+  attacker.attackM1(target, vfx, cb);
+  target.position.x = 0.45;
+  while (!attacker.canComboCancel('m1') && attacker.attackElapsed < 0.35) {
+    match.step();
+    assert.equal(attacker.yaw, 0);
+  }
+  assert.ok(attacker.attackConnected);
+  target.position.set(1.5, 0, attacker.position.z + 2);
+  target.velocity.set(0, 0, 0);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.yaw, 0);
+  match.step();
+  assert.ok(attacker.yaw > 0 && attacker.yaw <= Math.PI / 90 + 1e-8);
+  run(match, 9);
+  assert.ok(Math.abs(attacker.yaw - Math.PI / 10) < 1e-8);
+});
+
+test('Rajada takes another real step from the cross into the final kick', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.position.z = 4.2;
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  for (let frame = 0; frame < 30 && contacts.length < 2; frame++) match.step();
+  assert.equal(contacts.length, 2);
+  const cross = attacker.position.clone();
+  for (let frame = 0; frame < 20 && contacts.length < 3; frame++) match.step();
+  assert.equal(contacts.length, 3);
+  assert.ok(attacker.position.distanceTo(cross) > 0.5);
+  assert.ok(Math.abs(attacker.rig.body.rotation.x) < 0.22);
+});
+
+test('Divergent echo sends one directional effect only after its second confirmed contact', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  const echoes = [];
+  vfx.onFxSpawn = event => { if (event.fx === 'divergent_echo') echoes.push(event); };
+  assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+  for (let frame = 0; frame < 30 && contacts.length === 0; frame++) match.step();
+  assert.equal(contacts.length, 1);
+  assert.equal(echoes.length, 0);
+  for (let frame = 0; frame < 22 && contacts.length < 2; frame++) match.step();
+  assert.equal(contacts.length, 2);
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].yaw, attacker.yaw);
+});
+
+test('knee, buffered Rajada and a paid Dash Cancel reach ten hits without automatic recovery', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  const lab = new CombatLab();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, combatLab: lab, dummyMode: 'block_after_hit',
+  });
+  attacker.stormGauge = 40;
+  attacker.attackM1(target, vfx, cb);
+  run(match, 15);
+  assert.equal(attacker.canComboCancel('m1'), true);
+  lab.observeContact(false);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  assert.equal(attacker.useSkill(2, target, vfx, cb), false);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.skillCooldowns[2], 0);
+
+  let queuedFollowup = false;
+  for (let frame = 0; frame < 100 && contacts.length < 10; frame++) {
+    game.updateTrainingMode(tick, cb);
+    match.step();
+    assert.equal(target.canAct(), false);
+    if (attacker.state === 'skill' && !queuedFollowup) {
+      assert.equal(attacker.canComboCancel('m1'), false);
+      attacker.attackM1(target, vfx, cb);
+      queuedFollowup = true;
+    }
+    if (queuedFollowup && attacker.state === 'attack' && attacker.canComboCancel('m1') && contacts.length < 10) {
+      assert.equal(target.invulnTimer, 0);
+      if (contacts.length === 9) {
+        assert.equal(attacker.canComboCancel('dash'), true);
+        const stormBeforeDash = attacker.stormGauge;
+        attacker.dash(new Vector3(), target, vfx, cb);
+        assert.equal(attacker.stormGauge, stormBeforeDash - 10);
+      }
+      attacker.attackM1(target, vfx, cb);
+    }
+  }
+  assert.equal(attacker.skillCooldowns[2] > 0, true);
+  assert.equal(contacts.length, 10);
+  assert.equal(attacker.comboStep, 1);
+  assert.equal(target.invulnTimer, 0);
+  assert.equal(target.hitsTakenInCombo, 10);
+  assert.ok(contacts.every(contact => !contact.blocked && !contact.parried));
+});
+
+test('calling Gyro during the M1 string covers recovery after Itadori’s third command', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  const lab = new CombatLab();
+  const assist = new Fighter(0, FIGHTER_CONFIGS.gyro, new Scene(), new Vector3(), 'default', undefined, attacker);
+  const advanceProjectiles = projectileTick(match);
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, combatCallbacks: cb, showToast: noOp, combatLab: lab, dummyMode: 'block_after_hit',
+    assistFighters: [assist, null], assistActiveTimers: [0, 0], assistCharges: [2, 2], roundTransitionTimer: 0,
+  });
+  attacker.attackM1(target, vfx, cb);
+  let called = false;
+  for (let frame = 0; frame < 85 && contacts.length < 5; frame++) {
+    game.updateTrainingMode(tick, cb);
+    match.step();
+    game.updateAssists(tick);
+    advanceProjectiles();
+    if (contacts.length === 1) lab.observeContact(false);
+    if (contacts.length > 0) assert.equal(target.canAct(), false);
+    if (!called && contacts.length === 1) {
+      assert.equal(attacker.comboStep, 1);
+      assert.equal(game.summonAssist(0), true);
+      assert.equal(attacker.state, 'attack');
+      called = true;
+    }
+    if (attacker.comboStep < 3 && attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+  }
+  assert.equal(game.assistCharges[0], 1);
+  assert.equal(contacts.length, 5);
+  assert.deepEqual(contacts.slice(0, 4).map(contact => contact.damage), [52, 23, 29, 52]);
+  assert.ok(contacts.every(contact => !contact.blocked && !contact.parried));
+  assert.equal(target.state, 'knockdown');
+});
+
+test('buffered skill expires without spending cooldown after a whiff or block', () => {
+  for (const blocked of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true);
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.attackM1(target, vfx, cb);
+    run(match, 15);
+    attacker.attackM1(target, vfx, cb);
+    assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+    if (blocked) {
+      target.state = 'idle';
+      target.setBlocking(true, false);
+    } else {
+      target.position.z = 12;
+    }
+    run(match, 44);
+    assert.equal(attacker.skillCooldowns[2], 0);
+    assert.equal(contacts.length, blocked ? 3 : 1);
+    if (blocked) assert.equal(contacts[1].blocked, true);
+  }
+});
+
+test('early Dash Cancel spends Storm only when the knee opens the window', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.attackM1(target, vfx, cb);
+  run(match, 15);
+  attacker.attackM1(target, vfx, cb);
+  attacker.stormGauge = 30;
+  attacker.dash(new Vector3(), target, vfx, cb);
+  assert.equal(attacker.stormGauge, 30);
+  for (let frame = 0; frame < 25 && attacker.state === 'attack'; frame++) match.step();
+  assert.equal(attacker.state, 'dash');
+  assert.equal(contacts.length, 3);
+  assert.ok(attacker.stormGauge >= 20 && attacker.stormGauge < 30);
+});
+
+test('Ultimate buffered in a skill waits for recovery and spends Storm once', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb } = match;
+  attacker.stormGauge = 65;
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+  assert.equal(attacker.stormGauge, 65);
+  for (let frame = 0; frame < 20 && attacker.state === 'skill'; frame++) match.step();
+  assert.equal(attacker.state, 'ultimate');
+  assert.ok(attacker.stormGauge >= 15 && attacker.stormGauge < 25);
+});
+
 test('authored attack motion reaches contact but stops at the opponent body', () => {
   const match = makeMatch({ hits: strikes, motion: [{ at: 0.7, forward: 12, side: 0 }] });
   const { attacker, target, vfx, cb, contacts } = match;
@@ -1101,15 +1469,44 @@ test('authored attack motion reaches contact but stops at the opponent body', ()
   assert.ok(target.position.z - attacker.position.z > 1);
 });
 
-test('the seventh confirmed impact still triggers combo recovery', () => {
-  const hits = Array.from({ length: 9 }, (_, i) => ({ id: String(i), at: 0, weight: 1 }));
+test('the twentieth confirmed impact triggers combo recovery', () => {
+  const hits = Array.from({ length: 21 }, (_, i) => ({ id: String(i), at: 0, weight: 1 }));
   const match = makeMatch({ hits });
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.attackM1(target, vfx, cb);
   run(match);
-  assert.equal(contacts.length, 7);
+  assert.equal(contacts.length, 20);
   assert.ok(target.invulnTimer > 0);
   assert.equal(target.state, 'knockdown');
+});
+
+test('continuous loss of control triggers protected recovery on the next hit after nine seconds', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb, contacts } = match;
+  const hit = () => target.receiveHit(attacker, 24, new Vector3(), false, vfx, cb, false, { hitstun: 5 });
+  assert.equal(hit(), 'hit');
+  run(match, 269);
+  assert.equal(hit(), 'hit');
+  assert.equal(target.invulnTimer, 0);
+  run(match, 270);
+  assert.equal(hit(), 'hit');
+  assert.equal(target.invulnTimer, 0);
+  match.step();
+  assert.equal(hit(), 'hit');
+  assert.equal(contacts.length, 4);
+  assert.equal(target.state, 'knockdown');
+  assert.ok(target.invulnTimer > 0);
+});
+
+test('regaining control clears the combo clock before a hit in the same tick', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb } = match;
+  assert.equal(target.receiveHit(attacker, 24, new Vector3(), false, vfx, cb, false, { hitstun: 9 }), 'hit');
+  for (let frame = 0; frame < 545 && !target.canAct(); frame++) match.step();
+  assert.ok(target.canAct());
+  assert.equal(target.receiveHit(attacker, 24, new Vector3(), false, vfx, cb), 'hit');
+  assert.equal(target.state, 'hitstun');
+  assert.equal(target.invulnTimer, 0);
 });
 
 test('render cadence produces the same fixed-tick attack outcome', () => {
@@ -1172,6 +1569,65 @@ test('Itadori melee skills and the first M1 whiff at range even when aimed at th
   }
 });
 
+test('every Ultimate gives a free defender time to raise guard and retains startup on true confirms', () => {
+  const loadouts = [...Object.keys(FIGHTER_CONFIGS).map(id => ({ id, mounted: false })), { id: 'gyro', mounted: true }];
+  for (const { id, mounted } of loadouts) for (const awakened of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, id);
+    const { attacker, target, vfx, cb, contacts } = match;
+    const label = `${id}/${awakened}/${mounted}`;
+    if (mounted) attacker.gyro.applySnapshot({ stock: 2, mounted, balls: [] });
+    attacker.awakened = awakened;
+    attacker.awakeningTimer = awakened ? 10 : 0;
+    attacker.stormGauge = 100;
+    const sequence = attacker.config.ultimateSequence;
+    const base = awakened ? sequence.awakenedStartup : sequence.baseStartup;
+    for (const state of ['attack', 'hitstun']) {
+      target.state = state;
+      target.stateTimer = 0.9;
+      assert.equal(attacker.ultimateStartupAgainst(target), base, label);
+    }
+    target.state = 'idle';
+    target.stateTimer = 0;
+    let cinematics = 0;
+    cb.onCinematic = () => { cinematics++; };
+    assert.equal(attacker.activateUltimate(target, vfx, cb), true, label);
+    assert.ok(attacker.skillStartup > base + 0.1, label);
+    run(match, Math.ceil(base / tick));
+    assert.equal(contacts.length, 0, label);
+    target.setBlocking(true, false);
+    run(match, 110);
+    assert.ok(contacts.every(contact => contact.blocked), label);
+    assert.equal(cinematics, 0, label);
+  }
+});
+
+test('Gojo cannot cancel Teleport directly into Ultimate and the defender can block after recovery', () => {
+  for (const awakened of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'gojo');
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.awakened = awakened;
+    attacker.awakeningTimer = awakened ? 10 : 0;
+    attacker.stormGauge = 100;
+    assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+    assert.equal(attacker.activateUltimate(target, vfx, cb), false);
+    for (let frame = 0; frame < 45 && !contacts.length; frame++) match.step();
+    assert.equal(contacts.length, 1);
+    assert.equal(target.state, 'hitstun');
+    assert.equal(attacker.canComboCancel('ultimate'), false);
+    assert.equal(attacker.activateUltimate(target, vfx, cb), false);
+    assert.equal(attacker.stormGauge, 100);
+    for (let frame = 0; frame < 24 && !attacker.canAct(); frame++) match.step();
+    assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+    for (let frame = 0; frame < 50 && contacts.length < 2; frame++) {
+      if (target.canAct()) target.setBlocking(true, false);
+      match.step();
+    }
+    assert.equal(contacts.length, 2);
+    assert.equal(contacts[1].blocked, true);
+    assert.equal(attacker.state, 'hitstun');
+  }
+});
+
 test('Itadori Kokusen Ultimate needs a close confirm and resolves three separate impacts', () => {
   for (const defense of ['none', 'range', 'block', 'evade']) {
     const match = makeMatch(undefined, 'neutral', true);
@@ -1183,7 +1639,7 @@ test('Itadori Kokusen Ultimate needs a close confirm and resolves three separate
       run(match, 20);
     }
     assert.equal(attacker.activateUltimate(target, vfx, cb), true);
-    run(match, 17);
+    run(match, Math.ceil(attacker.skillStartup / tick) + 1);
     if (defense === 'evade') target.position.x = 4;
     run(match, 60);
     if (defense === 'none') assert.deepEqual(contacts.map(({ damage }) => damage), [70, 70, 110]);
@@ -1207,7 +1663,7 @@ test('Sukuna shrine appears on confirmed Ultimate and its visual resources expir
       run(match, 20);
     }
     assert.equal(attacker.activateUltimate(target, vfx, cb), true);
-    run(match, 25);
+    run(match, Math.ceil(attacker.skillStartup / tick) + 1);
     const shrines = events.filter(({ fx }) => fx === 'shrine');
     assert.equal(shrines.length, defended ? 0 : 1);
     if (defended) continue;
@@ -1292,7 +1748,7 @@ test('Itadori can queue a grounded grab near the end of an isolated M1 and catch
   assert.equal(contacts.length, 1);
   assert.equal(attacker.state, 'attack');
   assert.equal(attacker.startGrab(target), true);
-  run(match, 6);
+  run(match, 9);
   assert.equal(attacker.grabPhase, 'attempt');
   run(match, 6);
   target.setBlocking(true);
@@ -1316,6 +1772,139 @@ test('the widened M1 catches a close lateral step but misses a full sidestep', (
     target.position.x = -side;
     run(match, 34);
     assert.equal(contacts.length, expected);
+  }
+});
+
+test('Whitebeard links seven hits through four commands and chooses its climax on the last input', () => {
+  for (const route of ['neutral', 'up', 'down']) {
+    const match = makeMatch(undefined, route, true, 'whitebeard');
+    const { attacker, target, vfx, cb, contacts } = match;
+    const impacts = [];
+    const initial = attacker.position.clone();
+    attacker.attackM1(target, vfx, cb, route === 'down' ? 'up' : 'down');
+    for (let frame = 0; frame < 210 && contacts.length < 7; frame++) {
+      match.step();
+      if (contacts.length > impacts.length) impacts.push([attacker.comboStep, frame]);
+      if (contacts.length > 0) assert.equal(target.canAct(), false, route);
+      if (attacker.comboStep === 3) assert.equal(attacker.canComboCancel('skill'), false);
+      if (attacker.comboStep < 4 && attacker.canComboCancel('m1')) {
+        attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? route : 'down');
+      }
+    }
+    assert.deepEqual(impacts.map(([step]) => step), [1, 2, 2, 3, 3, 3, 4], route);
+    assert.ok(impacts[3][1] - impacts[2][1] >= 4);
+    assert.ok(impacts[5][1] - impacts[4][1] >= 4);
+    assert.equal(contacts[1].damage + contacts[2].damage, 66);
+    assert.ok(attacker.position.distanceTo(initial) > 0.5);
+    assert.equal(attacker.comboRoute, route);
+    if (route === 'up') assert.ok(target.velocity.y > 18);
+    if (route === 'down') assert.equal(target.state, 'knockdown');
+  }
+});
+
+test('Simon moves through eight spaced combo contacts and branches on the fourth input', () => {
+  for (const route of ['neutral', 'up', 'down']) {
+    const match = makeMatch(undefined, 'neutral', true, 'simon');
+    const { attacker, target, vfx, cb, contacts } = match;
+    const opposite = route === 'up' ? 'down' : 'up';
+    const initial = attacker.position.clone();
+    const impactSteps = [];
+    const impactFrames = [];
+    let lateralTravel = 0;
+    let secondStepHeight = 0;
+    let pivotTravel = 0;
+    attacker.attackM1(target, vfx, cb, opposite);
+    for (let frame = 0; frame < 240 && contacts.length < 8; frame++) {
+      const previousX = attacker.position.x;
+      match.step();
+      lateralTravel += Math.abs(attacker.position.x - previousX);
+      if (attacker.comboStep === 2) secondStepHeight = Math.max(secondStepHeight, attacker.position.y);
+      if (attacker.comboStep === 3) pivotTravel += Math.abs(attacker.position.x - previousX);
+      if (contacts.length > impactSteps.length) {
+        impactSteps.push(attacker.comboStep);
+        impactFrames.push(frame);
+      }
+      if (contacts.length) assert.equal(target.canAct(), false,
+        `${route}, frame ${frame}, step ${attacker.comboStep}, impacts ${impactFrames}, fighter ${attacker.position.toArray()}, target ${target.position.toArray()}`);
+      if (attacker.comboStep === 3) assert.equal(attacker.canComboCancel('skill'), false);
+      if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? route : opposite);
+    }
+    assert.deepEqual(impactSteps, [1, 1, 2, 2, 3, 3, 3, 4], route);
+    assert.ok(impactFrames.at(-1) >= 140, `${route}: ${impactFrames}`);
+    assert.ok(impactFrames.slice(1).every((frame, index) => frame - impactFrames[index] >= 11), route);
+    assert.ok(attacker.position.distanceTo(initial) > 1.5, route);
+    assert.ok(lateralTravel < 0.05, `${route}: lateral travel ${lateralTravel}`);
+    assert.ok(pivotTravel < 0.05, `${route}: pivot travel ${pivotTravel}`);
+    assert.ok(secondStepHeight > 0.50, route);
+    assert.equal(attacker.comboRoute, route);
+    assert.equal(target.state, 'knockdown');
+    assert.equal(target.onGround, route === 'down');
+  }
+});
+
+test('Simon follows confirmed M1s from short and long range near the arena rim', () => {
+  for (const distance of [1.40, 3.3]) {
+    for (const angle of [-0.9, 0.6]) {
+      const match = makeMatch(undefined, 'neutral', true, 'simon');
+      const { attacker, target, vfx, cb, contacts } = match;
+      target.position.set(0, 0, attacker.arenaRadius - 1.35);
+      attacker.position.copy(target.position).add(new Vector3(-Math.sin(angle) * distance, 0, -Math.cos(angle) * distance));
+      attacker.attackM1(target, vfx, cb);
+      let lastContactStep = 0;
+      let previousContacts = 0;
+      for (let frame = 0; frame < 240 && lastContactStep < 4; frame++) {
+        match.step();
+        if (contacts.length > previousContacts) lastContactStep = attacker.comboStep;
+        previousContacts = contacts.length;
+        if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+      }
+      assert.equal(lastContactStep, 4, `distance ${distance}, angle ${angle}`);
+      assert.ok(contacts.length >= 8, `distance ${distance}, angle ${angle}, contacts ${contacts.length}`);
+    }
+  }
+});
+
+test('a light hit interrupts Whitebeard in late M1 startup, a finisher, and the active Bisento spin', () => {
+  for (const action of ['opener', 'finisher', 'skill']) {
+    const match = makeMatch(undefined, 'neutral', true, 'whitebeard');
+    const { attacker, target, vfx, cb } = match;
+    if (action === 'skill') {
+      assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+      run(match, 20);
+      assert.equal(attacker.isBisentoSpinning(), true);
+    } else {
+      attacker.attackM1(target, vfx, cb);
+      if (action === 'finisher') {
+        for (let frame = 0; frame < 150 && attacker.comboStep < 4; frame++) {
+          match.step();
+          if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+        }
+        assert.equal(attacker.comboStep, 4);
+      }
+      run(match, Math.floor((attacker.attackStartup * 0.75) / tick));
+      assert.equal(attacker.state, 'attack');
+      assert.ok(attacker.attackElapsed > attacker.attackStartup * 0.55);
+      assert.ok(attacker.attackElapsed < attacker.attackStartup);
+    }
+    const hp = attacker.hp;
+    assert.equal(attacker.receiveHit(target, 42, new Vector3(0, 0, -4), false, vfx, cb), 'hit');
+    assert.equal(attacker.hp, hp - 42);
+    assert.equal(attacker.state, 'hitstun');
+    match.step();
+    assert.equal(attacker.isBisentoSpinning(), false);
+  }
+});
+
+test('Whitebeard’s first Bisento cut gains forward reach while still whiffing farther away', () => {
+  const first = FIGHTER_CONFIGS.whitebeard.attackRoutes.neutral.steps[0];
+  for (const [distance, useBonus, expected] of [[7.45, false, 0], [7.45, true, 1], [8.1, true, 0]]) {
+    const override = useBonus ? undefined : { hits: first.hits.map(hit => ({ ...hit, reachBonus: 0 })) };
+    const match = makeMatch(override, 'neutral', true, 'whitebeard', 'itadori');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = distance;
+    attacker.attackM1(target, vfx, cb);
+    run(match, 36);
+    assert.equal(contacts.length, expected, `${distance}/${useBonus}`);
   }
 });
 
@@ -1773,6 +2362,39 @@ test('Combat Lab presets use finite resources and restore an airborne saved setu
   assert.equal(p2.state, 'jump');
 });
 
+test('an already launched Guided Spin can interrupt the opponent while Gyro is in hitstun', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker: gyro, target, vfx, cb, contacts } = match;
+  target.position.z = 4.2;
+  gyro.gyro.held = true;
+  gyro.gyro.aim.set(0, 0, 1);
+  assert.equal(gyro.useSkill(0, target, vfx, cb), true);
+  for (let frame = 0; frame < 30 && gyro.gyro.snapshot().balls.length === 0; frame++) match.step();
+  assert.equal(gyro.gyro.snapshot().balls[0]?.phase, 'guided');
+  target.state = 'attack';
+  target.stateTimer = 0.4;
+  assert.equal(gyro.receiveHit(target, 45, new Vector3(0, 0, -2), false, vfx, cb), 'hit');
+  for (let frame = 0; frame < 18 && contacts.length < 2; frame++) match.step();
+  assert.deepEqual(contacts.map(contact => contact.damage), [45, 88]);
+  assert.equal(gyro.state, 'hitstun');
+  assert.equal(target.state, 'hitstun');
+  assert.ok(target.velocity.z > 15);
+});
+
+test('a setup within pickup distance still pulses while Gyro attacks', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker: gyro, target, vfx, cb, contacts } = match;
+  target.position.z = 1.55;
+  gyro.gyro.applySnapshot({ stock: 1, mounted: false, balls: [{
+    id: 1, phase: 'setup', position: [0, 0.33, 0.9], velocity: [0, 0, 0], warning: false,
+  }] });
+  gyro.attackM1(target, vfx, cb);
+  match.step();
+  assert.equal(gyro.state, 'attack');
+  assert.equal(gyro.gyro.stock, 1);
+  assert.equal(contacts[0]?.damage, 30);
+});
+
 test('Guided Spin owns one ball and defers cooldown until it settles', () => {
   const match = makeMatch(undefined, 'neutral', true, 'gyro');
   const { attacker, target, vfx, cb } = match;
@@ -1798,6 +2420,40 @@ test('Guided Spin owns one ball and defers cooldown until it settles', () => {
   run(match, 210);
   assert.equal(spin.stock, 2);
   assert.equal(spin.snapshot().balls.length, 0);
+});
+
+test('Valkyrie rushes in the previous movement direction and only the entry has invulnerability', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  target.position.z = 8;
+  for (let frame = 0; frame < 6; frame++) {
+    attacker.move(new Vector3(1, 0, 0), tick, target, true);
+    match.step();
+  }
+  const origin = attacker.position.clone();
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  assert.equal(attacker.invulnTimer, 0);
+  for (let frame = 0; frame < 20 && !attacker.gyro.mounted; frame++) match.step();
+  assert.equal(attacker.gyro.mounted, true);
+  assert.equal(attacker.receiveHit(target, 30, new Vector3(-18, 0, 0), false, vfx, cb), 'ignored');
+  run(match, 13);
+  assert.equal(attacker.invulnTimer, 0);
+  assert.ok(attacker.position.x - origin.x > 5);
+  assert.ok(Math.abs(attacker.position.z - origin.z) < 0.05);
+  assert.equal(attacker.receiveHit(target, 30, new Vector3(-18, 0, 0), false, vfx, cb), 'hit');
+  match.step();
+  assert.equal(attacker.gyro.mounted, false);
+});
+
+test('Valkyrie startup remains interruptible and cancels the pending rush', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  run(match, 4);
+  assert.equal(attacker.receiveHit(target, 30, new Vector3(0, 0, -3), false, vfx, cb), 'hit');
+  run(match, 45);
+  assert.equal(attacker.gyro.mounted, false);
+  assert.equal(attacker.skillCooldowns[2], 0);
 });
 
 test('Valkyrie starts its cooldown on dismount and reset clears Gyro state', () => {
@@ -1829,7 +2485,7 @@ test('Spin Barrage starts without hit-confirm and launches sequentially', () => 
   target.position.set(0, 0, 22);
   attacker.stormGauge = 50;
   assert.equal(attacker.activateUltimate(target, vfx, cb), true);
-  run(match, 21);
+  run(match, Math.ceil(attacker.skillStartup / tick) + 1);
   assert.equal(attacker.gyro.snapshot().balls.length, 1);
   run(match, 120);
   assert.equal(attacker.stormGauge, 0);
@@ -1871,6 +2527,92 @@ test('return deadline, field cap and full inventory are deterministic', () => {
   assert.equal(target.hp, target.maxHp);
 });
 
+test('Haki of the King preserves automatic escape when it is the twentieth hit', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'whitebeard', 'itadori');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.awakened = true;
+  attacker.awakeningTimer = 10;
+  target.state = 'hitstun';
+  target.stateTimer = 0.65;
+  target.hitsTakenInCombo = 19;
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  for (let frame = 0; frame < 30 && contacts.length === 0; frame++) match.step();
+  assert.equal(contacts.length, 1);
+  assert.equal(target.state, 'knockdown');
+  assert.ok(target.invulnTimer > 0);
+  assert.ok(target.velocity.y > 0);
+});
+
+test('Golden Spin carries the target backward through the arena after impact', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb, contacts } = match;
+  assert.equal(attacker.useSkill(3, target, vfx, cb), true);
+  for (let frame = 0; frame < 40 && contacts.length === 0; frame++) match.step();
+  assert.equal(contacts[0]?.blocked, false);
+  assert.ok(target.velocity.z > 35);
+  const impactPosition = target.position.z;
+  run(match, 18);
+  assert.ok(target.position.z - impactPosition > 7);
+  while (!attacker.canAct()) match.step();
+  assert.equal(target.canAct(), false);
+  assert.ok(target.stateTimer > 0.15);
+});
+
+test('Guided Spin allows pursuit and Recall brings a target back into M1 range', () => {
+  for (const slot of [0, 1]) {
+    const match = makeMatch(undefined, 'neutral', true, 'gyro');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.set(0, 0, 5);
+    if (slot === 0) {
+      attacker.gyro.held = true;
+      attacker.gyro.aim.set(0, 0, 1);
+    } else {
+      attacker.gyro.applySnapshot({ stock: 1, mounted: false, balls: [{
+        id: 1, phase: 'setup', position: [0, 0.33, 7.25], velocity: [0, 0, 0], warning: false,
+      }] });
+    }
+    assert.equal(attacker.useSkill(slot, target, vfx, cb), true);
+    for (let frame = 0; frame < 60 && contacts.length === 0; frame++) match.step();
+    assert.equal(contacts[0]?.blocked, false);
+    assert.equal(contacts[0].damage, slot === 0 ? 88 : 62);
+    assert.ok(slot === 0 ? target.velocity.z > 0 : target.velocity.z < 0);
+    assert.equal(attacker.gyro.guiding, false);
+    let meleeConfirmed = false;
+    for (let frame = 0; frame < 70 && !meleeConfirmed; frame++) {
+      assert.equal(target.canAct(), false, [slot, frame, attacker.state, contacts.length, attacker.position.z, target.position.z].join(" "));
+      if (slot === 0 && attacker.canAct()) attacker.dash(new Vector3(), target, vfx, cb);
+      if (attacker.state === 'dash' || (slot === 1 && (attacker.canAct() || attacker.state === 'skill'))) attacker.attackM1(target, vfx, cb);
+      match.step();
+      meleeConfirmed = attacker.state === 'attack' && attacker.attackConnected;
+    }
+    assert.ok(meleeConfirmed, 'slot ' + slot);
+  }
+});
+
+test('Gyro assist corrects its Golden Spin toward a lateral step and respects ordinary guard', () => {
+  for (const blocked of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true);
+    const { attacker, target, vfx, cb, contacts } = match;
+    const assist = new Fighter(0, FIGHTER_CONFIGS.gyro, new Scene(), new Vector3(0, 1.5, 0), 'default', undefined, attacker);
+    target.position.z = 8;
+    if (blocked) target.setBlocking(true, false);
+    assist.startAssistEntry(target);
+    for (let frame = 0; frame < 90 && assist.gyro.snapshot().balls.length === 0; frame++) {
+      assist.update(tick, vfx, cb, target);
+    }
+    const launch = assist.gyro.snapshot().balls[0];
+    assert.equal(launch?.phase, 'golden');
+    target.position.x = 1.4;
+    assist.update(tick, vfx, cb, target);
+    assert.ok(assist.gyro.snapshot().balls[0].velocity[0] > launch.velocity[0]);
+    for (let frame = 0; frame < 30 && contacts.length === 0; frame++) assist.update(tick, vfx, cb, target);
+    assert.equal(contacts.length, 1);
+    assert.equal(contacts[0].blocked, blocked);
+    assert.equal(target.maxGuard - target.guard, blocked ? 18 : 0);
+    if (!blocked) assert.ok(target.stateTimer >= 0.55 && target.velocity.z > 20);
+  }
+});
+
 test('Golden Spin repositions multiple owned setups without spending stock', () => {
   const match = makeMatch(undefined, 'neutral', true, 'gyro');
   const { attacker, target, vfx, cb } = match;
@@ -1901,7 +2643,7 @@ test('Infinite Rotation confirms before cut-in and a miss incurs recovery', () =
     assert.equal(attacker.activateUltimate(target, vfx, cb), true);
     assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
     assert.deepEqual(cinematics, []);
-    run(match, 29);
+    run(match, Math.ceil(attacker.skillStartup / tick) + 1);
     assert.deepEqual(cinematics, confirm ? ['ultimate'] : []);
     if (confirm) {
       run(match, 38);
@@ -1935,7 +2677,7 @@ test('at 100 Storm without Awakening, both Gyro stances spend only 50', () => {
   const cine = [];
   mounted.cb.onCinematic = () => cine.push(true);
   assert.equal(mounted.attacker.activateUltimate(mounted.target, mounted.vfx, mounted.cb), true);
-  run(mounted, 21);
+  run(mounted, Math.ceil(mounted.attacker.skillStartup / tick) + 1);
   assert.equal(mounted.attacker.activeUltimate.name, 'Lesson 5');
   assert.equal(mounted.attacker.stormGauge, 50);
   assert.ok(mounted.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'lesson'));
@@ -1979,6 +2721,74 @@ test('Gyro M1 spends only at the directional finisher event and can fight at zer
   }
 });
 
+test('Gyro recovers first after a confirmed slam even when a ball pulses under the defender', () => {
+  for (const trap of [false, true]) {
+    const match = makeMatch(undefined, 'down', true, 'gyro');
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.gyro.applySnapshot({ stock: 0, mounted: false, balls: [] });
+    attacker.attackM1(target, vfx, cb);
+    for (let frame = 0; frame < 200 && contacts.length < 7; frame++) {
+      match.step();
+      if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? 'down' : 'neutral');
+    }
+    assert.equal(contacts.length, 7);
+    assert.equal(target.state, 'knockdown');
+    assert.equal(target.onGround, true);
+    if (trap) attacker.gyro.applySnapshot({ stock: 0, mounted: false, balls: [{
+      id: 1, phase: 'setup', position: [target.position.x, 0.33, target.position.z], velocity: [0, 0, 0], warning: false,
+    }] });
+    let attackerFree = 0;
+    let defenderFree = 0;
+    for (let frame = 1; frame < 100 && (!attackerFree || !defenderFree); frame++) {
+      match.step();
+      if (!attackerFree && attacker.canAct()) attackerFree = frame;
+      if (!defenderFree && target.canAct()) defenderFree = frame;
+    }
+    assert.ok(attackerFree > 0 && defenderFree - attackerFree >= 15);
+    if (trap) assert.equal(contacts.length, 10);
+  }
+});
+
+test('a grounded Steel Ball ejects on its third pulse and cannot re-hit the protected defender', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, contacts } = match;
+  target.position.z = 4;
+  target.state = 'knockdown';
+  target.stateTimer = 0.7;
+  attacker.gyro.applySnapshot({ stock: 1, mounted: false, balls: [{
+    id: 1, phase: 'setup', position: [0, 0.33, 4], velocity: [0, 0, 0], warning: false,
+  }] });
+  run(match, 16);
+  assert.equal(contacts.length, 2);
+  assert.equal(target.state, 'knockdown');
+  assert.ok(target.stateTimer > 0.4);
+  run(match, 15);
+  assert.equal(contacts.length, 3);
+  assert.ok(target.invulnTimer > 0);
+  assert.ok(target.velocity.y > 0);
+  assert.ok(target.position.z > 4);
+  run(match, 12);
+  assert.equal(contacts.length, 3);
+});
+
+test('a defensive roll leaves a grounded Steel Ball before its next pulse', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'gyro');
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.position.z = 4;
+  target.state = 'knockdown';
+  target.stateTimer = 0.7;
+  attacker.gyro.applySnapshot({ stock: 1, mounted: false, balls: [{
+    id: 1, phase: 'setup', position: [0, 0.33, 4], velocity: [0, 0, 0], warning: false,
+  }] });
+  match.step();
+  assert.equal(contacts.length, 1);
+  target.dash(new Vector3(1, 0, 0), attacker, vfx, cb);
+  assert.equal(target.state, 'roll');
+  run(match, 24);
+  assert.ok(target.position.x > 3);
+  assert.equal(contacts.length, 1);
+});
+
 test('o vento da Steel Ball acerta durante a rolagem e repete no chão com intervalo', () => {
   const match = makeMatch(undefined, 'neutral', true, 'gyro');
   const { attacker, target, contacts } = match;
@@ -1987,13 +2797,13 @@ test('o vento da Steel Ball acerta durante a rolagem e repete no chão com inter
   }] });
   target.position.set(1.58, 1.5, 4);
   match.step();
-  assert.equal(contacts[0].damage, 18);
-  for (let i = 0; i < 52; i++) {
+  assert.equal(contacts[0].damage, 30);
+  for (let i = 0; i < 20; i++) {
     target.position.set(1.58, 0, 4);
     match.step();
   }
   assert.equal(contacts.length, 1);
-  run(match, 3);
+  run(match, 4);
   assert.equal(contacts.length, 2);
 });
 
@@ -2025,7 +2835,7 @@ test('Resonant Recall alcança além do vento passivo e acerta uma vez por bola'
   assert.equal(attacker.useSkill(1, target, vfx, cb), true);
   run(match, 26);
   assert.equal(contacts.length, 1);
-  assert.equal(contacts[0].damage, 26);
+  assert.equal(contacts[0].damage, 62);
   run(match, 55);
   assert.equal(contacts.length, 1);
   assert.equal(attacker.gyro.snapshot().balls.length, 0);
@@ -2055,7 +2865,7 @@ test('Ultimate desperta a pé lança seis bolas douradas que assentam na arena',
   target.position.set(0, 0, 16);
   assert.equal(attacker.activateUltimate(target, vfx, cb), true);
   assert.equal(attacker.activeUltimate.name, 'Golden Barrage');
-  run(match, 30);
+  run(match, Math.ceil(attacker.skillStartup / tick) + 1);
   const [first] = attacker.gyro.snapshot().balls;
   assert.equal(first.goldenSetup, true);
   assert.equal(first.phase, 'falling');
@@ -2099,4 +2909,206 @@ test('dash em câmera livre segue o comando mesmo se o adversário estiver de la
   assert.ok(Math.abs(attacker.position.z) < 0.0001);
   assert.ok(Math.abs(attacker.yaw - Math.PI / 2) < 0.0001);
   assert.equal(contacts.length, 0);
+});
+
+test('Host preserves a buffered guest cancel through reconnect and resyncs its movement and impacts', () => {
+  const scene = new Scene();
+  const config = FIGHTER_CONFIGS.itadori;
+  const attacker = new Fighter(1, config, scene, new Vector3());
+  const defender = new Fighter(0, FIGHTER_CONFIGS.gojo, scene, new Vector3(0, 0, 2));
+  const remoteScene = new Scene();
+  const guestAttacker = new Fighter(1, config, remoteScene, new Vector3());
+  const guestDefender = new Fighter(0, FIGHTER_CONFIGS.gojo, remoteScene, new Vector3(0, 0, 2));
+  const comboClasses = new Set();
+  const guest = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_guest', p1: guestDefender, p2: guestAttacker,
+    keys: new Set(), remoteMoveVec: new Vector3(), updateReconnectOverlay: noOp, showToast: noOp,
+    assistFighters: [null, null], lastSyncSeq: 0, hitstopTimer: 0, shakeIntensity: 0,
+    hud: { comboDisplay: { classList: comboClasses } },
+    guestP1TargetPos: new Vector3(), guestP2TargetPos: new Vector3(), guestProjMeshes: [], guestProjStates: [],
+    towerHazards: { syncRemote: noOp }, updateRoundHud: noOp,
+  });
+  const packets = [];
+  const sendToGuest = packet => guest.handleNetMessage(JSON.parse(JSON.stringify(packet)));
+  const host = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_host', p1: defender, p2: attacker, vfx: new VfxManager(scene),
+    net: { send: packet => { packets.push(packet); sendToGuest(packet); }, confirmReconnect: noOp },
+    assistFighters: [null, null], assistActiveTimers: [0, 0], assistCharges: [2, 2], assistRecharge: [0, 0],
+    keys: new Set(), remoteMoveVec: new Vector3(), roundTransitionTimer: 0, netSeq: 0, updateReconnectOverlay: noOp,
+    p2ComboCount: 0, p2ComboDamage: 0, hitstopTimer: 0, shakeIntensity: 0, hud: {},
+    towerHazards: { snapshots: () => [] }, showToast: noOp,
+  });
+  const guestMessages = [];
+  guest.net = { send: packet => guestMessages.push(packet), confirmReconnect: noOp };
+  host.combatCallbacks = host.createCombatCallbacks();
+  const sendInput = (blocking, action) => host.handleNetMessage({ type: 'guest_input', moveX: 0, moveZ: 0, blocking, action });
+  const sync = () => {
+    const packet = { type: 'state_sync', ...host.createStateSyncPayload() };
+    sendToGuest(packet);
+    return packet;
+  };
+  sendInput(true);
+  assert.equal(attacker.isBlocking, true);
+  sendInput(false, { kind: 'attack', route: 'neutral' });
+  assert.equal(attacker.state, 'attack');
+  sendInput(false, { kind: 'attack', route: 'neutral' });
+
+  let skillQueued = false;
+  let movementSync;
+  let skillSync;
+  for (let frame = 0; frame < 90 && host.p2ComboCount < 6; frame++) {
+    defender.update(tick, host.vfx, host.combatCallbacks, attacker);
+    attacker.update(tick, host.vfx, host.combatCallbacks, defender);
+    if (attacker.comboStep === 2 && !skillQueued) {
+      sendInput(false, { kind: 'skill', slot: 2 });
+      assert.equal(attacker.skillCooldowns[2], 0);
+      skillQueued = true;
+      host.handleConnectionLost();
+      guest.handleConnectionLost();
+      host.handleNetMessage({ type: 'guest_input', moveX: 1, moveZ: 0, blocking: true });
+      assert.equal(host.remoteMoveVec.lengthSq(), 0);
+      assert.equal(host.remoteBlocking, false);
+      host.handleNetworkReconnect();
+      assert.equal(host.onlineDisconnectPaused, true);
+      assert.equal(guest.onlineDisconnectPaused, false);
+      assert.deepEqual(guestMessages, [{ type: 'reconnect_ack' }]);
+      host.handleNetMessage(guestMessages.pop());
+      assert.equal(host.onlineDisconnectPaused, false);
+    }
+    if (frame % 2 === 0) {
+      const snapshot = sync();
+      if (attacker.comboStep === 2 && attacker.position.lengthSq() > 0.1) movementSync = snapshot;
+      if (attacker.state === 'skill') skillSync = snapshot;
+    }
+  }
+  assert.ok(movementSync);
+  assert.equal(skillSync?.p2.activeSkillId, 'cursed_rush');
+  assert.equal(host.p2ComboCount, 6);
+  const lastSync = sync();
+  assert.equal(guest.comboCount, 6);
+  assert.equal(guestDefender.hp, defender.hp);
+  assert.equal(guestAttacker.activeSkillId, attacker.activeSkillId);
+  assert.equal(guestAttacker.skillCooldowns[2], attacker.skillCooldowns[2]);
+  assert.deepEqual(guest.guestP2TargetPos.toArray(), attacker.position.toArray());
+  assert.ok(packets.some(packet => packet.type === 'event_feel' && packet.hitstop > 0));
+  assert.ok(packets.some(packet => packet.type === 'reconnect_sync'));
+  sendToGuest(movementSync);
+  assert.equal(guest.lastSyncSeq, lastSync.seq);
+  guestAttacker.updateGuestVisuals(tick, guest.guestP2TargetPos, guest.guestP2TargetYaw);
+  assert.equal(guestDefender.hp, defender.hp);
+  comboClasses.delete('hidden');
+  sendToGuest({ ...lastSync, seq: lastSync.seq + 1, p2ComboCount: 0, p2ComboDamage: 0 });
+  assert.equal(guest.comboCount, 0);
+  assert.equal(guest.comboTimer, 0);
+  assert.equal(comboClasses.has('hidden'), true);
+});
+
+test('Hard CPU checks the first Rajada contact before choosing a skill cancel', () => {
+  for (const [remaining, expected] of [[0.15, 'attack'], [0.25, 'skill']]) {
+    const match = makeMatch(undefined, 'neutral', true);
+    const { attacker, target, vfx, cb } = match;
+    const ai = new FighterAI('hard', () => 0);
+    ai.skillBreathTimer = 0;
+    attacker.attackM1(target, vfx, cb);
+    for (let frame = 0; frame < 70 && !attacker.canComboCancel('skill'); frame++) {
+      match.step();
+      if (attacker.comboStep === 1 && attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+    }
+    assert.equal(attacker.canComboCancel('skill'), true);
+    attacker.skillCooldowns[0] = attacker.skillCooldowns[1] = attacker.skillCooldowns[3] = 5;
+    target.stateTimer = remaining;
+    ai.update(tick, attacker, target, vfx, cb);
+    assert.equal(attacker.state, expected);
+    if (expected === 'skill') assert.equal(attacker.activeSkillId, 'cursed_rush');
+  }
+});
+
+test('CPU retries a confirmed continuation when the target returns during the same window', () => {
+  for (const difficulty of ['easy', 'normal', 'hard']) {
+    const match = makeMatch({
+      hits: strikes,
+      cancelWindow: { afterEvent: 'kick', afterStartup: 0, duration: 0.10, toM1: true, requiresHit: true },
+    });
+    const { attacker, target, vfx, cb } = match;
+    const ai = new FighterAI(difficulty, () => 0.99);
+    attacker.attackM1(target, vfx, cb);
+    for (let i = 0; i < 30 && !attacker.canComboCancel('m1'); i++) match.step();
+    assert.equal(attacker.attackConnected, true, difficulty);
+    assert.equal(attacker.canComboCancel('m1'), true, difficulty);
+    const previousPosition = target.position.clone();
+    target.position.z += 12;
+    ai.update(tick, attacker, target, vfx, cb);
+    assert.equal(attacker.comboStep, 1, difficulty);
+    target.position.copy(previousPosition);
+    target.state = 'idle';
+    ai.update(tick, attacker, target, vfx, cb);
+    assert.equal(attacker.comboStep, 2, difficulty);
+  }
+});
+
+test('all CPU profiles issue a full basic string against an available target', () => {
+  for (const difficulty of ['easy', 'normal', 'hard']) {
+    const match = makeMatch(undefined, 'neutral', true, 'itadori');
+    const { attacker, target, vfx, cb } = match;
+    const ai = new FighterAI(difficulty, () => 0);
+    for (let i = 0; i < 115 && ai.metrics.finishersIssued === 0; i++) {
+      ai.update(tick, attacker, target, vfx, cb);
+      match.step();
+    }
+    assert.equal(ai.metrics.finishersIssued, 1, difficulty);
+  }
+});
+
+function seededRandom(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+test('seeded CPU duels make progress across difficulty pairs', (context) => {
+  const cases = [
+    ['easy', 'easy', 'gojo'],
+    ['normal', 'easy', 'gojo'],
+    ['hard', 'normal', 'gojo'],
+    ['hard', 'hard', 'gojo'],
+    ['normal', 'easy', 'itadori'],
+    ['hard', 'normal', 'itadori'],
+  ];
+  for (const [left, right, targetId] of cases) {
+    const match = makeMatch(undefined, 'neutral', true, 'itadori', targetId);
+    const { attacker, target, vfx, cb } = match;
+    const leftAI = new FighterAI(left, seededRandom(47));
+    const rightAI = new FighterAI(right, seededRandom(219));
+    const updateProjectiles = projectileTick(match);
+    attacker.position.z = -6;
+    target.position.z = 6;
+    for (let i = 0; i < 1800 && attacker.hp > 0 && target.hp > 0; i++) {
+      leftAI.update(tick, attacker, target, vfx, cb);
+      rightAI.update(tick, target, attacker, vfx, cb);
+      match.step();
+      updateProjectiles();
+    }
+    const damage = [target.maxHp - target.hp, attacker.maxHp - attacker.hp];
+    assert.ok(damage.every((amount) => Number.isFinite(amount) && amount > 0), left + '/' + right);
+    context.diagnostic('itadori/' + targetId + ' ' + left + '/' + right + ' damage=' + damage.join('/') +
+      ' M1=' + leftAI.metrics.finishersIssued + '/' + rightAI.metrics.finishersIssued);
+  }
+});
+
+test('CPU guard responds only after the configured delay to a visible attack', () => {
+  for (const [difficulty, earliestTick] of [['easy', 21], ['normal', 14], ['hard', 9]]) {
+    const { attacker, target, vfx, cb } = makeMatch();
+    const ai = new FighterAI(difficulty, () => 0.1);
+    target.state = 'attack';
+    target.comboStep = 1;
+    for (let frame = 0; frame < earliestTick; frame++) {
+      ai.update(tick, attacker, target, vfx, cb);
+      assert.equal(attacker.isBlocking, false, difficulty);
+    }
+    for (let frame = 0; frame < 4 && !attacker.isBlocking; frame++) {
+      ai.update(tick, attacker, target, vfx, cb);
+    }
+    assert.equal(attacker.isBlocking, true, difficulty);
+  }
 });

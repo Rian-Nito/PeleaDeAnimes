@@ -2,6 +2,7 @@ import type { GyroSnapshot } from './fighters/gyro/steelBalls';
 import type { AssistRescuePath } from './assistRescue';
 import Peer, { DataConnection } from 'peerjs';
 import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase } from './types';
+import type { PowerVisualSelection } from './fighters/powerCatalog';
 import type { VoidOrbSnapshot } from './towers/arenaHazards';
 
 export type NetRole = 'none' | 'host' | 'guest';
@@ -66,6 +67,8 @@ export type GuestAction =
 
 export interface ProjectileSnapshot {
   visual?: 'slash' | 'arrow';
+  power?: PowerVisualSelection;
+  powerCue?: boolean;
   x: number;
   y: number;
   z: number;
@@ -101,6 +104,7 @@ export interface StateSyncPayload {
 export type FxEventPayload = {
   fx:
   | 'shockwave'
+  | 'divergent_echo'
   | 'sparks'
   | 'slash'
   | 'gyro_spin'
@@ -119,6 +123,8 @@ export type FxEventPayload = {
   | 'purple'
   | 'wallsplat'
   | 'cursed_cuts'
+  | 'rotation_orbit'
+  | 'awakening_power'
   | 'shrine';
   x: number;
   y: number;
@@ -127,9 +133,11 @@ export type FxEventPayload = {
   scale?: number;
   yaw?: number;
   pattern?: number;
+  duration?: number;
   tx?: number;
   ty?: number;
   tz?: number;
+  power?: PowerVisualSelection;
 };
 
 export type NetMessage =

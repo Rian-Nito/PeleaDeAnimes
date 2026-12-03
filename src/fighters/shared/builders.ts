@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FighterId, GearSlot } from '../../types';
 import { createFaceDecalTexture, getToonGradient } from '../../textures';
+import type { PaletteChannel } from '../paletteChannels';
 import {
   addNormalOutline,
   createSculptedHandGeometry,
@@ -12,6 +13,7 @@ export interface PartTagOptions {
   isSecondary?: boolean;
   isDefaultMesh?: boolean;
   energyOnlyWhenEquipped?: boolean;
+  paletteChannel?: PaletteChannel;
 }
 
 export interface ArticulatedLimbOptions {
@@ -60,6 +62,7 @@ export function tagPart<T extends THREE.Object3D>(
   if (opts?.isSecondary) obj.userData.isSecondary = true;
   if (opts?.isDefaultMesh) obj.userData.isDefaultMesh = true;
   if (opts?.energyOnlyWhenEquipped) obj.userData.energyOnlyWhenEquipped = true;
+  if (opts?.paletteChannel) obj.userData.paletteChannel = opts.paletteChannel;
   return obj;
 }
 
@@ -103,7 +106,8 @@ export function buildArticulatedLimb(
   ]);
   const upperMesh = new THREE.Mesh(upperGeo, upperMat);
   upperMesh.castShadow = true;
-  tagPart(upperMesh, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin });
+  tagPart(upperMesh, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin,
+    paletteChannel: opts?.upperIsSkin ? 'skin.base' : isLeg ? 'lowerBody.primary' : 'sleeves.primary' });
   upperGroup.add(opts?.arcadeShape ? upperMesh : addNormalOutline(upperMesh, profileSegments ? 0.009 : 0.02));
 
   const lowerGroup = new THREE.Group();
@@ -124,7 +128,8 @@ export function buildArticulatedLimb(
   ]);
   const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
   lowerMesh.castShadow = true;
-  tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin });
+  tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin,
+    paletteChannel: opts?.lowerIsSkin ? 'skin.base' : isLeg ? 'lowerBody.primary' : 'sleeves.primary' });
   lowerGroup.add(opts?.arcadeShape ? lowerMesh : addNormalOutline(lowerMesh, profileSegments ? 0.009 : 0.02));
 
   if (isLeg) {
@@ -134,7 +139,7 @@ export function buildArticulatedLimb(
     ]);
     const bootMesh = new THREE.Mesh(bootGeo, endMat);
     bootMesh.castShadow = true;
-    tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary, paletteChannel: 'footwear.primary' });
     lowerGroup.add(opts?.arcadeShape ? bootMesh : addNormalOutline(bootMesh, 0.02));
     return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh: bootMesh };
   } else {
@@ -143,7 +148,8 @@ export function buildArticulatedLimb(
     const handMesh = new THREE.Mesh(handGeo, endMat);
     handMesh.position.y = -half * 0.88;
     handMesh.castShadow = true;
-    tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary });
+    tagPart(handMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary,
+      paletteChannel: opts?.endIsSkin ? 'skin.base' : 'gloves.primary' });
     lowerGroup.add(opts?.arcadeShape ? handMesh : addNormalOutline(handMesh, 0.016));
     return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh: handMesh };
   }
@@ -209,6 +215,7 @@ export function buildAnimeHead(
     polygonOffsetFactor: -1,
   });
   const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+  decalMesh.userData.faceDecal = id;
   decalMesh.position.set(0, -radius * 0.04, 0.008);
   tagPart(decalMesh, 'head', { isSkin: true });
   headGroup.add(decalMesh);
@@ -235,7 +242,11 @@ export function buildAnimeHead(
     irisGeo.translate(0, 0, 0.009);
     pupilGeo.translate(0, 0, 0.014);
   }
-  eyesGroup.add(new THREE.Mesh(scleraGeo, scleraMat), new THREE.Mesh(irisGeo, irisMat), new THREE.Mesh(pupilGeo, pupilMat));
+  eyesGroup.add(
+    tagPart(new THREE.Mesh(scleraGeo, scleraMat), 'head', { paletteChannel: 'eyes.sclera' }),
+    tagPart(new THREE.Mesh(irisGeo, irisMat), 'head', { paletteChannel: 'eyes.iris' }),
+    tagPart(new THREE.Mesh(pupilGeo, pupilMat), 'head', { paletteChannel: 'eyes.pupil' }),
+  );
   headGroup.add(eyesGroup);
 
   return { headGroup, eyesGroup };

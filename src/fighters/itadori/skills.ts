@@ -6,6 +6,7 @@ import { hitboxIntersectsFighter } from '../../hitboxes';
 import type { ComboHitEvent, SkillDef } from '../../types';
 import type { VfxManager } from '../../vfx';
 import { SKILL_BEATS } from './skillChoreography';
+import { getRigPower } from '../models';
 
 export interface ItadoriSkillContext {
   fighter: Fighter;
@@ -30,10 +31,10 @@ function strike(context: ItadoriSkillContext, damage: number, knockback: number,
   const impulse = context.forward.clone().multiplyScalar(knockback).setY(lift);
   return target.receiveHit(fighter, damage, impulse, heavy, vfx, callbacks, false, {
     guardDamage: event ? impactPortion(18, event) : heavy ? 25 : 16,
+    hitstun: skill.hitstun,
     impactBudget: event && {
       damage: context.damage, share: event.share, heavy: false,
       chip: impactPortion(Math.round(context.damage * 0.12), event),
-      armor: impactPortion(Math.round(context.damage * 0.65), event),
     },
     feelScale: event && !event.dominant ? 0.45 : 1,
     impactSparks: heavy ? 10 : 5,
@@ -45,15 +46,24 @@ function rush(context: ItadoriSkillContext, contacts: readonly ComboHitEvent[], 
   sound.dash();
   context.vfx.spawnAfterimage(context.fighter.position, context.fighter.yaw, context.skill.color);
   context.schedule(new AttackTimeline(contacts, 0, duration), (event) => {
-    sound.swing();
+    sound.swing(event.dominant && !requiresOpener);
+    if (!requiresOpener) {
+      const origin = context.fighter.position.clone().addScaledVector(context.forward, 0.9);
+      origin.y += event.dominant ? 1.12 : 1.43;
+      context.vfx.spawnSlashArc(origin, context.fighter.yaw, 0xffad72, event.dominant ? 1.05 : 0.46);
+    }
     const damage = impactPortion(context.damage, event);
     const result = strike(context, damage, event.dominant ? 9 : 1.8, 0.3, false, event);
     if (result === 'hit') {
       const center = context.target.position.clone().add(new Vector3(0, event.dominant ? 1.42 : 1.25, 0));
       if (requiresOpener) {
-        context.vfx.spawnShockwave(center, event.dominant ? 0x9476ff : 0x70d9ff, event.dominant ? 3.7 : 2.05, 0.24);
+        context.callbacks.onHitstop(event.dominant ? 0.06 : 0.045);
+        if (event.dominant) context.vfx.withPower(getRigPower(context.fighter.rig), () => {
+          context.vfx.spawnDivergentEcho(center, context.fighter.yaw);
+        });
         context.vfx.spawnHitSparks(center, event.dominant ? 0x9489ff : 0xc7ecff, event.dominant ? 11 : 5);
       } else {
+        context.callbacks.onHitstop(event.dominant ? 0.064 : 0.03);
         context.vfx.spawnHitSparks(center, event.dominant ? 0xffd5a8 : 0xff6881, event.dominant ? 10 : 4);
       }
     }
@@ -67,7 +77,7 @@ function launchProjectile(context: ItadoriSkillContext, kind: 'arrow' | 'slash',
   const horizontalGap = Math.hypot(target.position.x - fighter.position.x, target.position.z - fighter.position.z);
   const origin = fighter.position.clone().addScaledVector(forward, Math.min(1.5, horizontalGap * 0.5));
   origin.y += 1.8 * fighter.combatScale;
-  if (kind === 'slash') vfx.spawnCursedCuts(origin, fighter.yaw, 2.6, 0);
+  if (kind === 'slash') vfx.withPower(getRigPower(fighter.rig), () => vfx.spawnCursedCuts(origin, fighter.yaw, 2.6, 0));
   else {
     vfx.spawnHitSparks(origin, 0xffbd56, 16);
     vfx.spawnShockwave(origin, 0xff7330, 2.9, 0.24);
@@ -75,8 +85,9 @@ function launchProjectile(context: ItadoriSkillContext, kind: 'arrow' | 'slash',
   const aim = target.position.clone().sub(origin);
   aim.y += 1.22 * target.combatScale;
   vfx.spawnProjectile({
+    power: getRigPower(fighter.rig),
     ownerId: fighter.slotIndex, position: origin, velocity: aim.normalize().multiplyScalar(speed),
-    radius: skill.projectileRadius ?? skill.hitbox.radius, damage, knockback,
+    radius: skill.projectileRadius ?? skill.hitbox.radius, damage, knockback: skill.knockback ?? knockback,
     maxAge: skill.range / speed, color: skill.color, kind: kind === 'slash' ? 'cursed_slash' : kind,
   });
   sound.energyBeam();
@@ -104,6 +115,7 @@ const handlers: Partial<Record<string, (context: ItadoriSkillContext) => void>> 
     context.vfx.spawnSlashArc(sweep, context.fighter.yaw, 0xffb59f, 0.78);
     const result = strike(context, counter ? context.damage : Math.round(context.damage * 0.62),
       counter ? 18 : 9, counter ? 8 : 0.6, counter);
+    if (result === 'hit') context.callbacks.onHitstop(counter ? 0.075 : 0.045);
     if (result === 'hit' && counter) {
       sound.launch();
       context.callbacks.onToast('CONTRA-ATAQUE MANJI!', '#f43f5e');
@@ -111,11 +123,11 @@ const handlers: Partial<Record<string, (context: ItadoriSkillContext) => void>> 
   },
   black_flash(context) {
     context.schedule(new AttackTimeline([{ id: 'impact', at: 1, weight: 1 }], 0, SKILL_BEATS.flash), () => {
-      if (strike(context, context.damage, 24, 6, true) === 'hit') {
+      if (strike(context, context.damage, context.skill.knockback ?? 24, 6, true) === 'hit') {
         context.vfx.spawnBlackFlashRays(context.target.position.clone().add(new Vector3(0, 1.45, 0)));
         sound.blackFlash();
         context.callbacks.onImpactFrame(0.055);
-        context.callbacks.onHitstop(0.08);
+        context.callbacks.onHitstop(0.095);
         context.callbacks.onShake(0.55);
       }
       return true;

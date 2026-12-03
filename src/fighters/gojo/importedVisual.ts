@@ -3,9 +3,7 @@ import * as THREE from 'three';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { GltfModelProvider } from '../providers/GltfModelProvider';
 import type { FighterRig } from '../models';
-import type { GearItem, GearSlot } from '../../types';
-
-export type GojoGear = Partial<Record<GearSlot, GearItem | null | undefined>>;
+import { readTint, type PaletteChannel, type PaletteChannels } from '../paletteChannels';
 
 export const GOJO_GLB_URL = import.meta.env.BASE_URL + 'models/fighters/gojo.glb';
 const GOJO_CLOTHING_MASK_URL = import.meta.env.BASE_URL + 'models/fighters/gojo_clothing_mask.png';
@@ -94,7 +92,7 @@ export function createGojoImportedVisual(rig: FighterRig) {
   });
   let update: (() => void) | undefined;
   let root: THREE.Object3D | undefined;
-  let updateAppearance: ((awakened: boolean, gear?: GojoGear) => void) | undefined;
+  let updateAppearance: ((awakened: boolean, palette?: PaletteChannels) => void) | undefined;
   let visible = false;
   return (_dt: number, awakened: boolean) => {
     requestAsset();
@@ -114,7 +112,7 @@ export function createGojoImportedVisual(rig: FighterRig) {
       }
     }
     if (show) {
-      updateAppearance?.(awakened, rig.importedGear);
+      updateAppearance?.(awakened, rig.paletteChannels);
       update?.();
     }
   };
@@ -129,10 +127,10 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
     body: { value: new THREE.Color() },
     boots: { value: new THREE.Color() },
     hair: { value: new THREE.Color() },
-    enabled: { value: new THREE.Vector3() },
+    enabled: { value: new THREE.Vector4() },
   };
   const iris: THREE.MeshStandardMaterial[] = [];
-  const visor: THREE.MeshStandardMaterial[] = [];
+  const paletteMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; channel: PaletteChannel }[] = [];
   const cloneMaterials = (parent: THREE.Object3D | undefined, collect: (material: THREE.MeshStandardMaterial) => void,
     filter: (material: THREE.Material) => boolean) => {
     parent?.traverse(node => {
@@ -148,8 +146,13 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
     });
   };
   cloneMaterials(eyes, material => iris.push(material), material => material.name === 'Gojo_Eyes');
-  cloneMaterials(blindfold, material => visor.push(material), material => material.name === 'Gojo_Blindfold_Edge');
-  const defaultVisor = visor.map(material => material.color.clone());
+  cloneMaterials(blindfold, material => paletteMaterials.push({
+    material, color: material.color.clone(),
+    channel: material.name === 'Gojo_Blindfold_Fabric' ? 'blindfold.fabric' : 'blindfold.details',
+  }), material => material.name === 'Gojo_Blindfold_Fabric' || material.name === 'Gojo_Blindfold_Edge');
+  cloneMaterials(eyes, material => paletteMaterials.push({
+    material, color: material.color.clone(), channel: 'face.brows',
+  }), material => material.name === 'Gojo_Brows');
 
   if (clothingMask) {
     cloneMaterials(root.getObjectByName('Gojo'), dyed => {
@@ -162,7 +165,8 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
           '#include <begin_vertex>', '#include <begin_vertex>\nvGojoHeight = position.y;');
         shader.fragmentShader = [
           'uniform sampler2D gojoMask;',
-          'uniform vec3 gojoTorso, gojoBody, gojoBoots, gojoHair, gojoGear;',
+          'uniform vec3 gojoTorso, gojoBody, gojoBoots, gojoHair;',
+          'uniform vec4 gojoGear;',
           'varying float vGojoHeight;',
         ].join('\n') + '\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
           vec3 original = diffuseColor.rgb;
@@ -174,39 +178,43 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
           vec3 shade = vec3(clamp(sqrt(max(luma, 0.0)) * 2.7, 0.16, 1.0));
           diffuseColor.rgb = mix(original, gojoTorso * shade, torso);
           diffuseColor.rgb = mix(diffuseColor.rgb, gojoBody * shade, pants);
-          float boots = (1.0 - smoothstep(0.09, 0.19, vGojoHeight)) * (1.0 - cloth) * gojoGear.y;
+          float boots = (1.0 - smoothstep(0.09, 0.19, vGojoHeight)) * (1.0 - cloth) * gojoGear.z;
           diffuseColor.rgb = mix(diffuseColor.rgb, gojoBoots * shade, boots * 0.76);
           float neutral = 1.0 - smoothstep(0.04, 0.16, abs(original.r - original.b));
           float hair = smoothstep(1.57, 1.62, vGojoHeight) * smoothstep(0.13, 0.42, luma) * neutral;
-          diffuseColor.rgb = mix(diffuseColor.rgb, gojoHair * (0.52 + 0.48 * luma), hair * gojoGear.z);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, gojoHair * (0.52 + 0.48 * luma), hair * gojoGear.w);`);
       };
     }, material => material instanceof THREE.MeshStandardMaterial && !!material.map);
   }
-  let lastGear: GojoGear | undefined;
+  let lastPalette: PaletteChannels | undefined;
   let lastAwakened: boolean | undefined;
-  return (awakened: boolean, gear?: GojoGear) => {
-    if (lastAwakened === awakened && lastGear === gear) return;
+  return (awakened: boolean, palette: PaletteChannels = {}) => {
+    if (lastAwakened === awakened && lastPalette === palette) return;
     lastAwakened = awakened;
-    lastGear = gear;
+    lastPalette = palette;
     if (blindfold && eyes) {
       blindfold.visible = !awakened;
       eyes.visible = awakened;
     }
-    const { head, torso, body } = gear ?? {};
-    tint.enabled.value.set(Number(!!torso), Number(!!body), Number(!!head));
-    tint.torso.value.setHex(torso?.colorHex ?? 0);
-    tint.body.value.setHex(body?.colorHex ?? 0);
-    tint.boots.value.setHex(body?.secondaryHex ?? body?.colorHex ?? 0);
-    tint.hair.value.setHex(head?.colorHex ?? 0);
+    const torso = readTint(palette, 'upperBody.primary')?.color;
+    const legs = readTint(palette, 'lowerBody.primary')?.color;
+    const boots = readTint(palette, 'footwear.primary')?.color;
+    const hair = readTint(palette, 'hair.primary')?.color;
+    tint.enabled.value.set(Number(torso !== undefined), Number(legs !== undefined),
+      Number(boots !== undefined), Number(hair !== undefined));
+    tint.torso.value.setHex(torso ?? 0);
+    tint.body.value.setHex(legs ?? 0);
+    tint.boots.value.setHex(boots ?? 0);
+    tint.hair.value.setHex(hair ?? 0);
     for (const material of iris) {
-      material.emissive.setHex(head?.secondaryHex ?? 0x258eff);
+      material.emissive.setHex(0x258eff);
       material.emissiveIntensity = 1.35;
     }
-    visor.forEach((material, index) => {
-      material.color.copy(defaultVisor[index]);
-      if (head?.secondaryHex !== undefined) material.color.setHex(head.secondaryHex);
-      material.emissive.setHex(head?.emissiveHex ?? 0);
-    });
+    for (const { material, color, channel } of paletteMaterials) {
+      const tintColor = readTint(palette, channel)?.color;
+      if (tintColor === undefined) material.color.copy(color);
+      else material.color.setHex(tintColor);
+    }
   };
 }
 

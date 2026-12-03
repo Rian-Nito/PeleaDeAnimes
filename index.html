@@ -130,8 +130,30 @@
               <h2 id="armory-fighter-title">GOJO SATORU</h2>
             </div>
             <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
-            <button id="btn-armory-close" class="armory-close-btn" type="button">✕ VOLTAR À LUTA</button>
+            <button id="btn-armory-close" class="armory-close-btn" type="button">Voltar</button>
           </div>
+          <div class="mv-row">
+            <button id="mv-boxes" type="button">Caixas</button>
+            <button id="mv-base" type="button" aria-pressed="true">Forma base</button>
+            <button id="mv-awaken" type="button" aria-pressed="false">Awakening</button>
+            <button id="mv-play-awakening" type="button">Animar transformação</button>
+            <button id="mv-turn" type="button">Girar</button>
+            <button id="mv-zoom" type="button" aria-pressed="false">Zoom</button>
+            <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
+          </div>
+          <div class="mv-row">
+            <select id="mv-presets" aria-label="Loadout"></select>
+            <input id="mv-preset-name" type="text" maxlength="28" placeholder="Nome do loadout" aria-label="Nome do loadout" />
+            <button id="mv-preset-save" type="button">Salvar</button>
+            <button id="mv-preset-restore" type="button">Carregar</button>
+          </div>
+          <p id="mv-skin-note" class="mv-status"></p>
+          <nav class="mv-row" aria-label="Categoria do Armário">
+            <button id="mv-category-models" type="button" aria-pressed="false">Modelos</button>
+            <button id="mv-category-equipment" type="button" aria-pressed="true">Equipamentos</button>
+            <button id="mv-category-palettes" type="button" aria-pressed="false">Paletas</button>
+            <button id="mv-category-powers" type="button" aria-pressed="false">Poderes</button>
+          </nav>
 
           <div class="armory-body">
             <!-- Coluna Esquerda: 4 Slots Equipáveis -->
@@ -149,6 +171,17 @@
                 <span id="armory-current-slot-label">SLOT: CABEÇA</span>
                 <span id="armory-set-bonus" class="armory-set-bonus">Visual Padrão</span>
               </div>
+              <div class="mv-row">
+                <select id="mv-rarity" aria-label="Raridade"></select>
+                <select id="mv-set" aria-label="Conjunto"></select>
+                <select id="mv-owned" aria-label="Estado da coleção">
+                  <option value="">Coleção</option>
+                  <option value="owned">Obtidos</option>
+                  <option value="locked">Bloqueados</option>
+                </select>
+                <button id="mv-power-demo" type="button" hidden>Reproduzir efeito</button>
+              </div>
+              <p id="mv-inspection" class="mv-status" role="status"></p>
               <div id="armory-items" class="armory-items"></div>
             </div>
           </div>
@@ -161,6 +194,8 @@
             <span id="promo-feedback" class="promo-feedback"></span>
           </div>
         </section>
+
+        <dialog id="mv-rewards" class="mv-rewards" aria-labelledby="mv-rewards-title"></dialog>
 
         <!-- TORRES DO TEMPO MODAL -->
         <section id="towers-panel" class="towers-panel hidden">

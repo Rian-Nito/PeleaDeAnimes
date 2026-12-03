@@ -4,7 +4,8 @@ import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSk
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
 import { Fighter, CombatCallbacks } from './fighter';
-import { applyFighterLoadout, buildFighterRig, FighterRig } from './fighters/models';
+import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from './fighters/models';
+import { createPowerMotif } from './fighters/powerVisual';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from './assistRescue';
@@ -15,6 +16,8 @@ import { LabAnalysis, type LabMetric } from './labAnalysis';
 import { LabCollisionViewer } from './labCollisionViewer';
 import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from './combatLab';
 import { disposeObject3D } from './vfxShaders';
+import { gyroTuning } from './fighters/gyro/config';
+import { poseValkyrieRiderLegs } from './fighters/gyro/model';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
 import { createAnimeComposer } from './techArt';
@@ -194,7 +197,6 @@ export class BattleGame {
   private labQueuedInputs: ({ code: string; held: Set<string> } | { releaseGuard: true })[] = [];
   private debugRefresh = 0;
   private trainingStartDistance = Math.sqrt(512);
-  private difficulty: MatchConfig['difficulty'] = 'normal';
   private aiAssistSeenHit = false;
   private ai: FighterAI | null = null;
   private net: NetManager | null = null;
@@ -330,7 +332,12 @@ export class BattleGame {
   private p1PedestalRing!: THREE.Mesh;
   private p2PedestalRing!: THREE.Mesh;
   private armoryFocusId: FighterId | null = null;
+  private armoryFocusSide: 'p1' | 'p2' = 'p1';
   private armorySpinYaw = 0;
+  private armoryZoom = false;
+  private armoryMountPreview = false;
+  private armoryBallPreview = false;
+  private armoryDetail?: 'hands' | 'face';
   private armoryDragging = false;
   private armoryLastMouseX = 0;
 
@@ -502,11 +509,60 @@ export class BattleGame {
     this.scene.add(this.showcaseGroup);
   }
 
-  public setArmoryFocus(fighterId: FighterId | null) {
-    if (this.armoryFocusId !== fighterId) {
+  public setArmoryFocus(fighterId: FighterId | null, side: 'p1' | 'p2' = 'p1') {
+    if (this.armoryFocusId !== fighterId || this.armoryFocusSide !== side) {
       this.armorySpinYaw = 0;
+      if (!this.running) this.vfx.clear();
     }
     this.armoryFocusId = fighterId;
+    this.armoryFocusSide = side;
+    if (!fighterId) this.setArmoryPreview(false, false);
+  }
+
+  public setArmoryPreview(zoom: boolean, mount: boolean, ball = false, detail?: 'hands' | 'face') {
+    this.armoryZoom = zoom;
+    this.armoryMountPreview = mount;
+    this.armoryBallPreview = ball;
+    this.armoryDetail = detail;
+  }
+
+  public playArmoryAwakeningEffect() {
+    if (this.running || !this.armoryFocusId) return;
+    const rig = this.armoryFocusSide === 'p1' ? this.showcaseP1Rig : this.showcaseP2Rig;
+    if (!rig) return;
+    const color = FIGHTER_CONFIGS[this.armoryFocusId].awakening.colorHex;
+    this.vfx.spawnShockwave(rig.root.position, color, 2.6, .36);
+    this.vfx.spawnHitSparks(rig.root.position.clone().add(new THREE.Vector3(0, 1.7, 0)), color, 13);
+    this.vfx.spawnPowerCue('awakening_power', rig.root.position, getRigPower(rig));
+  }
+
+  public playArmoryPowerPreview() {
+    if (this.running || !this.armoryFocusId) return;
+    const rig = this.armoryFocusSide === 'p1' ? this.showcaseP1Rig : this.showcaseP2Rig;
+    if (!rig) return;
+    this.vfx.clear();
+    const power = getRigPower(rig);
+    const origin = rig.root.position.clone().add(new THREE.Vector3(0, 1.6, 1.25));
+    this.vfx.withPower(power, () => {
+      switch (rig.fighterId) {
+        case 'whitebeard': this.vfx.spawnQuakeCrack(origin, 1.65); break;
+        case 'itadori':
+          if (rig.awakened) this.vfx.spawnCursedCuts(origin, .35, 1.9, 1);
+          else this.vfx.spawnDivergentEcho(origin, .35, .62);
+          break;
+        case 'gyro': this.vfx.spawnGyroSpinStrike(origin, .5, rig.awakened ? 0xfacb57 : 0x56d69a, 1.1); break;
+        case 'simon': this.vfx.spawnPowerSample(origin, .68, 0x55e7a3, power); break;
+        case 'gojo':
+          for (const [x, y, color] of [[-.66, -.30, 0x38bdf8], [.66, -.30, 0xf43f5e], [0, .42, 0xb67cff]]) {
+            this.vfx.spawnPowerSample(origin.clone().add(new THREE.Vector3(x, y, 0)), .46, color, power);
+          }
+          break;
+      }
+    });
+  }
+
+  public rotateArmoryPreview() {
+    this.armorySpinYaw += Math.PI / 2;
   }
 
   public setMenuShowcase(
@@ -561,15 +617,23 @@ export class BattleGame {
     }
 
     if (this.showcaseP1Rig) {
+      this.showcaseP1Rig.root.visible = !this.armoryFocusId || this.armoryFocusSide === 'p1';
       applyFighterLoadout(this.showcaseP1Rig, p1Loadout);
       this.showcaseP1Rig.setAwakened(awakenPreview);
     }
     if (this.showcaseP2Rig) {
+      this.showcaseP2Rig.root.visible = !this.armoryFocusId || this.armoryFocusSide === 'p2';
       applyFighterLoadout(this.showcaseP2Rig, p2Loadout);
       this.showcaseP2Rig.setAwakened(awakenPreview);
     }
+    for (const rig of [this.showcaseP1Rig, this.showcaseP2Rig]) {
+      const auraShell = rig?.auraGroup.getObjectByName('awakening-aura-shell');
+      if (auraShell) auraShell.visible = !this.armoryFocusId;
+    }
     (this.p1PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p1Id].accentHex);
     (this.p2PedestalRing.material as THREE.MeshBasicMaterial).color.setHex(FIGHTER_CONFIGS[p2Id].secondaryHex);
+    this.p1PedestalRing.visible = !this.armoryFocusId || this.armoryFocusSide === 'p1';
+    this.p2PedestalRing.visible = !this.armoryFocusId || this.armoryFocusSide === 'p2';
   }
   private updateShowcase(dt: number) {
     if (this.running || !this.showcaseGroup.visible) return;
@@ -617,6 +681,16 @@ export class BattleGame {
         rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, flash > 0.1 ? -1.55 : -0.32 - bob, lerp);
         rig.rightForearm.rotation.x = THREE.MathUtils.lerp(rig.rightForearm.rotation.x, flash > 0.1 ? -0.4 : -1.0, lerp);
       }
+      if (rig.mount && rig.riderPivot) {
+        rig.mount.visible = this.armoryMountPreview && this.armoryFocusId === id;
+        rig.riderPivot.position.y = rig.mount.visible ? gyroTuning.riderHeight : 0;
+        if (rig.mount.visible) poseValkyrieRiderLegs(rig);
+      }
+      const ballPreview = this.armoryFocusId === id && this.armoryBallPreview;
+      if (rig.handBall) rig.handBall.visible = ballPreview;
+      rig.holsteredSteelBalls?.forEach((ball, index) => { ball.visible = !ballPreview || index === 0; });
+      if (rig.breaker) rig.breaker.visible = this.armoryFocusId === id && rig.awakened &&
+        this.armoryBallPreview;
       rig.updateVisuals(dt, lt, this.showcaseAwaken);
     };
 
@@ -625,7 +699,7 @@ export class BattleGame {
 
     if (this.showcaseP1Rig) {
       const targetYaw1 =
-        this.armoryFocusId && this.showcaseP1Id === this.armoryFocusId ? 0.25 + this.armorySpinYaw : 0.42;
+        this.armoryFocusId && this.armoryFocusSide === 'p1' ? 0.25 + this.armorySpinYaw : 0.42;
       this.showcaseP1Rig.root.rotation.y = THREE.MathUtils.lerp(
         this.showcaseP1Rig.root.rotation.y,
         targetYaw1,
@@ -634,7 +708,7 @@ export class BattleGame {
     }
     if (this.showcaseP2Rig) {
       const targetYaw2 =
-        this.armoryFocusId && this.showcaseP2Id === this.armoryFocusId ? -0.25 + this.armorySpinYaw : -0.42;
+        this.armoryFocusId && this.armoryFocusSide === 'p2' ? -0.25 + this.armorySpinYaw : -0.42;
       this.showcaseP2Rig.root.rotation.y = THREE.MathUtils.lerp(
         this.showcaseP2Rig.root.rotation.y,
         targetYaw2,
@@ -1525,6 +1599,9 @@ export class BattleGame {
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteLockedOn = msg.lockedOn ?? true;
       this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
+      if (this.p2.isBlocking !== this.remoteBlocking && !this.assistRescue) {
+        this.p2.setBlocking(this.remoteBlocking);
+      }
       if (msg.action && !this.matchEnded && !this.assistRescue) {
         const cb = this.combatCallbacks;
         const a = msg.action;
@@ -1571,10 +1648,11 @@ export class BattleGame {
         }
         if (msg.assistCharges) this.assistCharges = [...msg.assistCharges];
         if (msg.assistRecharge) this.assistRecharge = [...msg.assistRecharge];
-        if (msg.p2ComboCount !== undefined && msg.p2ComboCount >= 2) {
+        if (msg.p2ComboCount !== undefined) {
           this.comboCount = msg.p2ComboCount;
           this.comboDamage = msg.p2ComboDamage ?? 0;
-          this.comboTimer = 2.0;
+          this.comboTimer = msg.p2ComboCount >= 2 ? 2.0 : 0;
+          if (this.comboTimer === 0) this.hud.comboDisplay?.classList.add('hidden');
         }
         this.syncGuestProjectiles(msg.projectiles ?? []);
         this.towerHazards.syncRemote(msg.towerOrbs ?? []);
@@ -1602,6 +1680,7 @@ export class BattleGame {
           this.hud.impactFrame?.classList.remove('hidden');
         }
         if (msg.finisherSlot !== undefined) {
+          sound.finisher((msg.finisherSlot === 0 ? this.p1 : this.p2).config.finisherTone);
           this.comboCameraHold = 0.32;
         }
       } else if (msg.type === 'event_cinematic') {
@@ -1623,44 +1702,50 @@ export class BattleGame {
         else if (msg.soundKind === 'tick') sound.select();
       } else if (msg.type === 'event_fx') {
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
-        if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, 0.4);
-        else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
-        else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
-        else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
-        else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
-        else if (msg.fx === 'shrine') this.vfx.spawnMalevolentShrine(pos, msg.yaw ?? 0, msg.scale ?? 0.9);
-        else if (msg.fx === 'quake') {
-          this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
-          sound.quake();
-        } else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
-        else if (msg.fx === 'rocks') {
-          this.vfx.spawnEarthquakeRocks(pos);
-          sound.quake();
-        } else if (msg.fx === 'tsunamis') this.vfx.spawnTwinTsunamis(pos, msg.scale ?? 32);
-        else if (msg.fx === 'pillars') {
-          this.vfx.spawnCataclysmPillars(pos);
-          sound.ultimateImpact('whitebeard');
-        } else if (msg.fx === 'haki') this.vfx.spawnConquerorHaki(pos, msg.scale ?? 15);
-        else if (msg.fx === 'stun') this.vfx.spawnStunHalo(pos, msg.scale ?? 1.2);
-        else if (msg.fx === 'domain') this.vfx.spawnUnlimitedVoid(pos, msg.scale ?? 4.5);
-        else if (msg.fx === 'drills') {
-          this.vfx.spawnGroundDrills(pos, msg.color ?? 0x10b981, msg.scale ?? 7);
-          sound.drill();
-        } else if (msg.fx === 'gigadrill') {
-          this.vfx.spawnGigaDrill(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 1.5, msg.tz ?? 0));
-        } else if (msg.fx === 'blackflash') {
-          this.vfx.spawnBlackFlashRays(pos, msg.scale ?? 1, false);
-          sound.blackFlash();
-        } else if (msg.fx === 'laser') this.vfx.spawnPurpleErasureTrail(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 0, msg.tz ?? 1), msg.scale ?? 55);
-        else if (msg.fx === 'purple') {
-          this.vfx.spawnHollowPurpleExplosion(pos);
-          sound.ultimateImpact('gojo');
-        } else if (msg.fx === 'wallsplat') {
-          this.vfx.spawnWallSplat(pos, msg.yaw ?? 0, msg.color ?? 0xf97316);
-          sound.wallSplat();
-        }
+        this.vfx.withPower(msg.power, () => {
+          if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, msg.duration ?? 0.4);
+          else if (msg.fx === 'divergent_echo') this.vfx.spawnDivergentEcho(pos, msg.yaw ?? 0, msg.scale ?? 1);
+          else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
+          else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
+          else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
+          else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
+          else if (msg.fx === 'shrine') this.vfx.spawnMalevolentShrine(pos, msg.yaw ?? 0, msg.scale ?? 0.9);
+          else if (msg.fx === 'awakening_power' || msg.fx === 'rotation_orbit') {
+            if (msg.power) this.vfx.renderPowerEvent(msg.power, msg);
+          } else if (msg.fx === 'quake') {
+            this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
+            sound.quake();
+          } else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
+          else if (msg.fx === 'rocks') {
+            this.vfx.spawnEarthquakeRocks(pos);
+            sound.quake();
+          } else if (msg.fx === 'tsunamis') this.vfx.spawnTwinTsunamis(pos, msg.scale ?? 32);
+          else if (msg.fx === 'pillars') {
+            this.vfx.spawnCataclysmPillars(pos);
+            sound.ultimateImpact('whitebeard');
+          } else if (msg.fx === 'haki') this.vfx.spawnConquerorHaki(pos, msg.scale ?? 15);
+          else if (msg.fx === 'stun') this.vfx.spawnStunHalo(pos, msg.scale ?? 1.2);
+          else if (msg.fx === 'domain') this.vfx.spawnUnlimitedVoid(pos, msg.scale ?? 4.5);
+          else if (msg.fx === 'drills') {
+            this.vfx.spawnGroundDrills(pos, msg.color ?? 0x10b981, msg.scale ?? 7);
+            sound.drill();
+          } else if (msg.fx === 'gigadrill') {
+            this.vfx.spawnGigaDrill(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 1.5, msg.tz ?? 0));
+          } else if (msg.fx === 'blackflash') {
+            this.vfx.spawnBlackFlashRays(pos, msg.scale ?? 1, false);
+            sound.blackFlash();
+          } else if (msg.fx === 'laser') this.vfx.spawnPurpleErasureTrail(pos, new THREE.Vector3(msg.tx ?? 0, msg.ty ?? 0, msg.tz ?? 1), msg.scale ?? 55);
+          else if (msg.fx === 'purple') {
+            this.vfx.spawnHollowPurpleExplosion(pos);
+            sound.ultimateImpact('gojo');
+          } else if (msg.fx === 'wallsplat') {
+            this.vfx.spawnWallSplat(pos, msg.yaw ?? 0, msg.color ?? 0xf97316);
+            sound.wallSplat();
+          }
+        });
       } else if (msg.type === 'event_ko') {
         this.matchEnded = true;
+        (msg.winnerSlot === 1 ? this.p1 : this.p2).rig.setAwakened(false);
         this.clearGyroNetworkEnd();
         sound.ko();
         this.onMatchEndCallback(msg.winner, msg.subtitle, msg.winnerSlot ?? 0);
@@ -1740,6 +1825,7 @@ export class BattleGame {
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
       projectiles: this.vfx.projectiles.map((p) => ({
+        power: p.power, powerCue: p.powerCue,
         x: p.position.x,
         y: p.position.y,
         z: p.position.z,
@@ -1778,18 +1864,31 @@ export class BattleGame {
         st.active = true;
         m.visible = true;
         const material = m.material as THREE.MeshBasicMaterial;
+        const powerKey = p.power && JSON.stringify([p.power.id, p.power.awakened, p.power.detail, p.powerCue, p.radius, p.color, p.visual]);
+        if (m.userData.powerKey !== powerKey) {
+          const previous = m.userData.powerMotif as THREE.Group | undefined;
+          if (previous) { previous.removeFromParent(); disposeObject3D(previous); }
+          const radius = p.visual ? p.radius : p.radius / Math.max(.5, p.radius);
+          const motif = p.power && createPowerMotif(p.power, radius, p.powerCue ? p.color : undefined);
+          m.userData.powerKey = powerKey;
+          m.userData.powerMotif = motif?.root;
+        }
         const visualKey = p.visual ? [p.visual, p.radius, p.color].join(':') : undefined;
         if (m.userData.visualKey !== visualKey) {
-          const previous = m.children[0];
+          const previous = m.userData.classicVisual as THREE.Object3D | undefined;
           if (previous) {
             previous.removeFromParent();
             disposeObject3D(previous);
           }
-          if (p.visual === 'slash') m.add(createCursedCut(p.radius * 3.2, p.color));
-          if (p.visual === 'arrow') m.add(createFlameArrow(p.radius, p.color));
+          const classic = p.visual === 'slash' ? createCursedCut(p.radius * 3.2, p.color)
+            : p.visual === 'arrow' ? createFlameArrow(p.radius, p.color) : undefined;
+          if (classic) m.add(classic);
+          m.userData.classicVisual = classic;
           m.userData.visualKey = visualKey;
         }
-        const visual = m.children[0];
+        const visual = m.userData.classicVisual as THREE.Object3D | undefined;
+        const motif = m.userData.powerMotif as THREE.Group | undefined;
+        if (motif && motif.parent !== m) m.add(motif);
         material.visible = !visual;
         material.color.setHex(p.color);
         m.scale.setScalar(visual ? 1 : Math.max(0.5, p.radius));
@@ -1834,10 +1933,8 @@ export class BattleGame {
     f.rollElapsed = s.rollElapsed ?? 0;
     f.onGround = s.onGround;
     f.guestBisentoSpinning = s.bisentoSpinning;
-    if (f.awakened !== s.awakened) {
-      f.awakened = s.awakened;
-      f.rig.setAwakened(s.awakened);
-    }
+    f.awakened = s.awakened;
+    f.syncAwakeningAppearance();
     f.awakeningTimer = s.awakeningTimer;
     f.gyroAging = s.gyroAging ?? 0;
     f.gyroUltimateName = s.gyroUltimateName ?? '';
@@ -2189,6 +2286,7 @@ export class BattleGame {
       },
       onMeleeFinisher: (attacker) => {
         if (attacker.comboStep < 2) return;
+        sound.finisher(attacker.config.finisherTone);
         this.comboCameraHold = 0.32;
         emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1 });
       },
@@ -2298,7 +2396,6 @@ export class BattleGame {
     this.assistActiveTimers = [0, 0];
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
     this.assistRecharge = [0, 0];
-    this.difficulty = config.difficulty;
     this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
@@ -2781,6 +2878,7 @@ export class BattleGame {
     winner.resetGyro();
     _loser.resetGyro();
     this.matchEnded = true;
+    _loser.rig.setAwakened(false);
     sound.ko();
     this.hitstopTimer = 0.25;
     this.shakeIntensity = 1.0;
@@ -2928,7 +3026,7 @@ export class BattleGame {
           }
 
           // Detonate Unlimited Hollow Purple!
-          this.vfx.spawnHollowPurpleExplosion(fusionPos);
+          this.vfx.withPower(p.power, () => this.vfx.spawnHollowPurpleExplosion(fusionPos));
           sound.ultimate();
           sound.quake();
           cb.onImpactFrame(0.08);
@@ -2996,7 +3094,7 @@ export class BattleGame {
           p.assist ? { ...ranged, guardDamage: p.assist.guardDamage, hitstun: p.assist.hitstun } : ranged
         );
         if (result === 'ignored') continue;
-        this.vfx.spawnShockwave(p.position, p.color, p.radius * 3.2, 0.35);
+        this.vfx.withPower(p.power, () => this.vfx.spawnShockwave(p.position, p.color, p.radius * 3.2, 0.35));
 
         if (p.piercing) {
           p.hitOnce = true;
@@ -3039,11 +3137,16 @@ export class BattleGame {
     if (!this.running || !this.p1 || !this.p2) {
       const t = performance.now() * 0.001;
       if (this.armoryFocusId) {
-        const focusX = this.showcaseP2Id === this.armoryFocusId && this.showcaseP1Id !== this.armoryFocusId ? 2.15 : -2.15;
-        // Desloca a câmera e o alvo 1.35m para a esquerda para o boneco aparecer centralizado no lado direito livre!
-        this._desiredPos.set(focusX - 2.3, 1.95, 9.7);
+        const focusX = this.armoryFocusSide === 'p2' ? 2.15 : -2.15;
+        const mobile = window.innerWidth <= 620;
+        const detail = this.armoryZoom ? this.armoryDetail : undefined;
+        const distance = detail ? (mobile ? 9.4 : 7.9) : mobile ? (this.armoryZoom ? 11.8 : 14.7) : (this.armoryZoom ? 8.8 : 10.5);
+        const offsetX = mobile ? 0 : detail ? -1.37 : -2.05;
+        const offsetY = mobile ? detail ? -1.52 : -2.65 : 0;
+        const targetY = detail === 'face' ? 2.52 : detail === 'hands' ? 1.62 : this.armoryMountPreview ? 2.1 : 1.55;
+        this._desiredPos.set(focusX + offsetX, 1.95, distance);
         this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-8 * dt));
-        this.camera.lookAt(focusX - 2.3, 1.55, 3.5);
+        this.camera.lookAt(focusX + offsetX, targetY + offsetY, 3.5);
         return;
       }
       this._desiredPos.set(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
@@ -3621,6 +3724,12 @@ export class BattleGame {
     if (!visible) return;
     const lines = Object.entries(this.labAnalysis.metrics)
       .filter(([metric]) => this.labSelectedMetrics.has(metric as LabMetric)).map(([, value]) => value);
+    if (this.labSelectedMetrics.has('timing') && this.p1 && this.p2) {
+      const fighter = this.p1;
+      const cancels = (['m1', 'skill', 'dash'] as const).filter(action => fighter.canComboCancel(action));
+      lines.push(`P1 ${fighter.state} · M1 ${fighter.comboStep} · distância ${fighter.position.distanceTo(this.p2.position).toFixed(1)}`,
+        `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'} · hitstop ${Math.round(this.hitstopTimer * 1000)} ms`);
+    }
     const summary = lines.join('\n') || 'Aguardando contato';
     if (element.textContent !== summary) element.textContent = summary;
   }
@@ -3785,10 +3894,9 @@ export class BattleGame {
         this.aiAssistSeenHit = false;
       } else if (!this.aiAssistSeenHit) {
         this.aiAssistSeenHit = true;
-        const assistChance = this.difficulty === 'hard' ? 0.65 : this.difficulty === 'normal' ? 0.48 : 0.12;
-        const reserveBreaker = this.difficulty === 'hard' && this.p2.hp < this.p2.maxHp * 0.35 &&
-          this.assistCharges[1] === ASSIST_BREAKER_COST;
-        if (!reserveBreaker && Math.random() < assistChance) this.summonAssist(1);
+        if (this.ai?.shouldCallAssist(this.p2, this.p1, this.assistCharges[1], ASSIST_BREAKER_COST)) {
+          this.summonAssist(1);
+        }
       }
     }
     this.rechargeAssists(dt);

@@ -77,7 +77,7 @@ export function executeReworkedSkill(context: SkillContext): boolean {
       }
       vfx.spawnShockwave(forwardPosition(1.05, 1.6), 0xd5f4ff, 3.4, 0.27);
       if (target.state !== 'hitstun' && (target.state !== 'knockdown' || target.onGround)) {
-        strike(damage, 17, 0.5, true, 0.53);
+        strike(damage, skill.knockback ?? 17, 0.5, true, skill.hitstun ?? 0.53);
       }
       fighter.velocity.x *= 0.32;
       fighter.velocity.z *= 0.32;
@@ -117,7 +117,8 @@ export function executeReworkedSkill(context: SkillContext): boolean {
     }));
     context.schedule(new AttackTimeline(contacts, 0, 0.87), (event) => {
       vfx.spawnSlashArc(forwardPosition(1.28, 1.45), fighter.yaw + (event.budgetStart % 0.3) * 1.8, skill.color, 1.12);
-      const result = strike(impactPortion(damage, event), event.dominant ? 11 : 1.2, 0, event.dominant, 0.25);
+      const result = strike(impactPortion(damage, event), event.dominant ? skill.knockback ?? 11 : 1.2,
+        0, event.dominant, event.dominant ? skill.hitstun ?? 0.25 : 0.25);
       return result !== 'parried';
     });
     return true;

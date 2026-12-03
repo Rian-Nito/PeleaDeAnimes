@@ -1,3 +1,4 @@
+import { createGyroCombo } from './combo';
 import type { FighterConfig, SkillDef } from '../../types';
 
 const green = 0x56d69a;
@@ -9,15 +10,23 @@ export const gyroTuning = {
   radius: 0.72, gravity: 24, friction: 5, pickup: 1.2,
   guideDuration: 4, guideSpeed: 17, guideTurn: 5,
   guidePassRadius: 3.2, guideHookSpeed: 13, guideHookTurn: 7,
-  recallSpeed: 23, recallRadiusMultiplier: 2, recallRiseMultiplier: 1.3, contactDamage: 18, contactInterval: 0.36,
-  groundContactRepeat: 0.9, groundSpinRadius: 1.12, groundSpinRise: 1.55,
+  recallSpeed: 23, recallRadiusMultiplier: 2, recallRiseMultiplier: 1.3, contactDamage: 30, contactInterval: 0.36,
+  groundContactRepeat: 0.36, groundSpinRadius: 1.12, groundSpinRise: 1.55,
+  groundedSpinRepeat: 0.24, groundedSpinEjectHits: 3, groundedSpinReset: 0.36, downHitRecovery: 0.32,
   ricochetTriggerRadius: 2.4, ricochetTriggerHeight: 3.6,
-  ricochetSpeed: 21, ricochetDuration: 1.25, ricochetTurn: 4, ricochetDamage: 35,
+  ricochetSpeed: 21, ricochetDuration: 1.25, ricochetTurn: 4, ricochetDamage: 52,
   refreshRicochet: true, goldenSpeed: 33, goldenRange: 30,
+  goldenKnockback: 44, goldenLift: 4.4, goldenHitstun: 0.78,
+  assistGoldenAimTime: 0.24, assistGoldenTracking: 5, assistGoldenCone: 0.65,
+  guidedKnockback: 24, guidedHitstun: 0.70,
+  recallKnockback: 16, recallHitstun: 0.68,
+  ricochetKnockback: 10, ricochetHitstun: 0.39,
   mountedSpeed: 1.35, mountedReach: 1.08, mountedHurtboxScale: 1.38, mountedSteering: 0.72, riderHeight: 1.28, dismountImpulse: 12,
+  mountStartup: 0.22, mountRushDuration: 0.36, mountRushSpeed: 34, mountRushEndSpeed: 10,
+  mountInvulnerability: 0.15,
   awakenedRadius: 1.25, awakenedSpeed: 1.18, agingDuration: 3, agingSpeed: 0.85,
   barrageBalls: 6, barrageInterval: 0.12,
-  goldenSetupDamage: 28, goldenSetupScale: 1.25, goldenBarrageSpeed: 24,
+  goldenSetupDamage: 38, goldenSetupScale: 1.25, goldenBarrageSpeed: 24,
   guideCeiling: 12, lessonSpeed: 38, lessonRange: 12,
 } as const;
 
@@ -28,14 +37,14 @@ export const gyroGoldenBarrage = {
 
 const skills: FighterConfig['skills'] = [
   { id: 'guided_spin', category: 'offense', tags: ['projectile', 'area-control'], name: 'Guided Spin',
-    cooldown: 8, damage: 58, range: 24, hitbox: sphere(0.72), color: green, startup: 0.22, recovery: 0.25,
-    description: 'Segure para guiar a Steel Ball. Ao passar perto do alvo, ela faz a curva de volta. Solte para deixá-la cair.' },
+    cooldown: 8, damage: 88, range: 24, hitbox: sphere(0.72), color: green, startup: 0.22, recovery: 0.25,
+    description: 'Segure para guiar a Steel Ball. Ao passar perto do alvo, ela faz a curva de volta. Solte para deixá-la cair. Acertar libera Gyro para perseguir.' },
   { id: 'resonant_recall', category: 'utility', tags: ['combo-extender', 'area-control'], name: 'Resonant Recall',
-    cooldown: 18, damage: 26, range: 24, hitbox: sphere(gyroTuning.groundSpinRadius * gyroTuning.recallRadiusMultiplier), color: green, startup: 0.28, recovery: 0.35,
-    description: 'Chame todas as bolas posicionadas. O retorno amplia o raio de contato.' },
+    cooldown: 18, damage: 62, range: 24, hitbox: sphere(gyroTuning.groundSpinRadius * gyroTuning.recallRadiusMultiplier), color: green, startup: 0.28, recovery: 0.35,
+    description: 'Chame todas as bolas posicionadas. Cada retorno que acerta puxa o adversário em sua direção.' },
   { id: 'valkyrie_ride', category: 'engage', tags: ['mobility'], name: 'Valkyrie Ride',
     cooldown: 15, damage: 0, range: 18, hitbox: sphere(1), color: green, startup: 0.32, recovery: 0.42,
-    skillCommitment: 'grounded', description: 'Monte Valkyrie para cavalgar mais rápido. Pressione novamente para desmontar.' },
+    skillCommitment: 'grounded', description: 'Monte e arranque na direção em que estava andando, com proteção breve ao subir. Pressione novamente para desmontar.' },
   { id: 'golden_spin', category: 'signature', tags: ['projectile', 'finisher'], name: 'Golden Spin',
     cooldown: 20, damage: 138, range: gyroTuning.goldenRange, hitbox: sphere(0.82), color: gold, startup: 0.34, recovery: 0.52,
     description: 'Lance uma bola dourada que rebate as Steel Balls no chão quando passa perto delas.' },
@@ -45,21 +54,25 @@ function golden(skill: SkillDef, name: string): SkillDef {
   return { ...skill, name, color: gold };
 }
 
-export function createGyroConfig(attackRoutes: FighterConfig['attackRoutes']): FighterConfig {
+export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): FighterConfig {
+  const attackRoutes = createGyroCombo(baseRoutes);
+  const [first, second, third, slam] = attackRoutes.down.steps;
   return {
     id: 'gyro', name: 'GYRO ZEPPELI', anime: 'Steel Ball Run', title: 'Mestre da Rotação',
+    finisherTone: { startHz: 325, endHz: 740, seconds: 0.21, wave: 'triangle' },
     tagline: 'Prepare a arena com Steel Balls e avance com Valkyrie.',
     primaryColor: '#56d69a', secondaryColor: '#412b57', accentHex: green, secondaryHex: 0x412b57,
     maxHp: 1900, moveSpeed: 12.1, scale: 1, attackDamage: 48,
     frameData: { lightStartup: 0.14, lightTotal: 0.37, heavyStartup: 0.24, heavyTotal: 0.57,
       hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.65 },
-    attackRoutes, m1ComboMode: 'finisherInput', skills,
+    attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
+    m1ComboMode: 'finisherInput', skills,
     awakenedSkills: [golden(skills[0], 'Golden Guided Spin'), golden(skills[1], 'Golden Resonant Recall'),
       skills[2], golden(skills[3], 'Ball Breaker')],
     awakening: { name: 'Ball Breaker', quote: 'A Rotação Áurea!', duration: 18,
       speedMult: 1, damageMult: 1.12, cooldownMult: 1, colorHex: gold },
     assistConfig: { action: 'golden_spin', arrival: 'hold', startup: 0.32, active: 0.1, recovery: 0.45,
-      damage: 66, guardDamage: 18, hitstun: 0.42, range: 24, hitboxRadius: 0.82, knockback: 12, knockbackY: 0, heavy: true },
+      damage: 66, guardDamage: 18, hitstun: 0.56, range: 24, hitboxRadius: 1.25, knockback: 25, knockbackY: 0, heavy: true },
     ultimate: { name: 'Spin Barrage', shortName: 'Spin Barrage', quote: 'Vamos, Valkyrie!',
       description: 'Barragem de Steel Balls. Montado, executa Lesson 5.', damage: 230, duration: 1.2, colorHex: green, hitbox: sphere(4) },
     awakenedUltimate: { name: 'Infinite Rotation', shortName: 'Infinite Rotation', quote: 'A rotação não termina.',
