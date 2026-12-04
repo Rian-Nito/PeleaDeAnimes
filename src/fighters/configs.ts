@@ -10,6 +10,7 @@ import { rosterGrabs } from './grabChoreography';
 import { SKILL_BEATS } from './itadori/skillChoreography';
 import { createGojoComboRoutes } from './gojo/combo';
 import { createWhitebeardComboRoutes } from './whitebeard/combo';
+import { seaquakeTiming } from './whitebeard/seaquake';
 import { createSimonComboRoutes } from './simon/combo';
 
 const sphereHitbox = (radius: number) => ({ shape: 'sphere' as const, radius });
@@ -303,7 +304,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakening: {
       name: 'SEIS OLHOS DESPERTOS',
       quote: '"Entre o céu e a terra, eu sou o único honrado."',
-      duration: 11,
+      duration: 15,
       speedMult: 1.15,
       damageMult: 1.12,
       cooldownMult: 0.82,
@@ -513,8 +514,9 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         hitbox: capsuleHitbox(2.7, 1.25),
         description: 'Dispare dois quakes para trás e cruze uma distância maior rente ao chão com uma cabeçada. Pressiona a recuperação do alvo e tem pouso comprometido.',
         color: 0x7dd3fc,
-        startup: 0.22,
-        recovery: 0.88,
+        startup: seaquakeTiming.startup,
+        firstContactDelay: seaquakeTiming.impact,
+        recovery: seaquakeTiming.impact + seaquakeTiming.landingRecovery,
         skillCommitment: 'grounded',
       },
       {
@@ -537,7 +539,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakening: {
       name: 'HAKI DO REI + GURA MÁXIMA',
       quote: '"GUARARARA! O ONE PIECE... EXISTE!"',
-      duration: 11,
+      duration: 16,
       speedMult: 1.12,
       damageMult: 1.08,
       cooldownMult: 0.84,
@@ -699,6 +701,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       {
         id: 'drill_rush',
         knockback: 23,
+        groundLungeSpeed: 46,
         category: 'offense',
         hudName: 'Avanço',
         tags: ['damage', 'mobility', 'projectile'],
@@ -708,7 +711,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         range: 18,
         hitbox: capsuleHitbox(18, 1.4),
         projectileRadius: 1.4,
-        description: 'Investida espiral em alta velocidade com broca gigante.',
+        description: 'Avance atrás da broca gigante. A investida para ao encontrar o corpo do adversário.',
         color: 0x10b981,
         startup: 0.14,
         recovery: 0.26,
@@ -762,7 +765,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakening: {
       name: 'ENERGIA ESPIRAL MÁXIMA',
       quote: '"A minha broca é a broca que vai perfurar os céus!"',
-      duration: 11,
+      duration: 16,
       speedMult: 1.16,
       damageMult: 1.13,
       cooldownMult: 0.82,
@@ -797,10 +800,10 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
         damage: 95,
         range: 4,
         hitbox: capsuleHitbox(2.75, 0.98),
-        description: 'Firme a broca à frente. Após a preparação lenta, destrua projéteis frontais, resista a interrupções e pressione com contatos sucessivos. Agarrões punem a postura.',
+        description: 'Firme a broca à frente para destruir projéteis frontais e pressionar com contatos sucessivos. Agarrões punem a postura.',
         color: 0xf43f5e,
-        startup: 0.38,
-        recovery: 1.22,
+        startup: 0.24,
+        recovery: 1.12,
         skillCommitment: 'grounded',
         projectileGuardDuration: 0.9,
       },
@@ -996,7 +999,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
     awakening: {
       name: 'REI DAS MALDIÇÕES: SUKUNA',
       quote: '"Conheça o seu lugar, seu tolo."',
-      duration: 11.5,
+      duration: 15,
       speedMult: 1.17,
       damageMult: 1.14,
       cooldownMult: 0.8,

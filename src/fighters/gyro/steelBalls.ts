@@ -95,6 +95,25 @@ export class SteelBalls {
   get guiding() { return this.balls.some(ball => ball.phase === 'guided'); }
   get speed() { return (this.mounted ? t.mountedSpeed : 1); }
 
+  hasIncomingShot(target: Fighter, horizon: number): boolean {
+    return this.balls.some(ball => {
+      const goldenShot = isGoldenSpin(ball.phase);
+      const activeFlight = ball.phase === 'guided' || (ball.phase === 'falling' && ball.damage > 0);
+      if (ball.hit || ball.contact > 0 || (!goldenShot && !activeFlight && ball.phase !== 'ricochet')) return false;
+      if (!goldenShot && this.contactLock > horizon) return false;
+      const time = goldenShot ? Math.min(horizon, (this.assistOwner
+        ? this.owner.config.assistConfig.range : t.goldenRange) / t.goldenSpeed - ball.phaseAge)
+        : ball.phase === 'ricochet' ? Math.min(horizon, t.ricochetDuration - ball.phaseAge) : horizon;
+      if (time <= 0) return false;
+      const start = ball.mesh.position;
+      const end = start.clone().addScaledVector(ball.velocity, time);
+      if (ball.phase === 'falling') end.y = Math.max(radius, end.y - 0.5 * t.gravity * time ** 2);
+      const scale = ball.goldenSetup ? t.goldenSetupScale : this.owner.awakened ? t.awakenedRadius : 1;
+      const radiusAtContact = (goldenShot ? this.owner.config.skills[3].hitbox.radius : t.radius) * scale;
+      return sweptHitboxIntersectsFighter(start, end, radiusAtContact, target.position, target.hurtboxScale);
+    });
+  }
+
   private remove(ball: Ball) {
     const index = this.balls.indexOf(ball);
     if (index < 0) return;

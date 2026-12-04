@@ -55,10 +55,10 @@ export const sasukeConfig: FighterConfig = {
   id: 'sasuke', name: 'SASUKE UCHIHA (HEBI)', anime: 'Naruto Shippuden',
   title: 'O Duelista Prodígio', tagline: 'Esgrima técnica, finalizadores direcionais e punição com Sharingan.',
   primaryColor: '#93c5fd', secondaryColor: '#79619b', accentHex: 0x93c5fd, secondaryHex: 0x798cff,
-  maxHp: 1900, moveSpeed: 13 * 1.05, attackDamage: 54, dashSpeedMult: 1.05, scale: 0.98,
+  maxHp: 1900, moveSpeed: 13 * 1.05, attackDamage: 62, dashSpeedMult: 1.05, scale: 0.98,
   frameData: sasukeFrameData, attackRoutes: sasukeRoutes, aerialCombo: sasukeAerial,
   m1ComboMode: 'finisherInput', restrictM1Assist: true, combatInsight: sasukeInsight,
-  splitStormUltimates: { standardCost: 50, maximumCost: 'awakening', gainWhileAwakened: true },
+  splitStormUltimates: { standardCost: 50, maximumCost: 'awakening' },
   awakenedAttackRoutes: sasukeAwakenedRoutes, awakenedAerialCombo: sasukeAwakenedAerial,
   cursedSeal: {
     threshold: 50, damageBonus: 0.08, moveBonus: 0.05,
@@ -80,7 +80,7 @@ export const sasukeConfig: FighterConfig = {
         insightMargin: 0.10, walkMult: 0.33, abortRecovery: 0.22, advanceDistance: 2.05, turnRate: 3.4,
         maxBufferedProgress: 0.32,
         strike: {
-          quick: { damageMult: 0.65, knockback: 2.8, hitstun: 0.41, hitstop: 0.043, recovery: 0.30, canExtend: true },
+          quick: { damageMult: 0.78, knockback: 2.8, hitstun: 0.41, hitstop: 0.043, recovery: 0.30, canExtend: true },
           perfect: { damageMult: 1, knockback: 7.6, hitstun: 0.47, hitstop: 0.064, recovery: 0.39, canExtend: true },
           full: { damageMult: 1.20, knockback: 22, hitstun: 0.69, hitstop: 0.092, recovery: 0.61, canExtend: false },
         },
@@ -89,7 +89,7 @@ export const sasukeConfig: FighterConfig = {
     {
       id: 'hebi_shuriken', name: 'Uchiha Shuriken Barrage', hudName: 'Shurikens',
       category: 'utility', tags: ['projectile', 'multi-hit', 'combo-extender'], cooldown: 8,
-      damage: 17, range: 22, hitbox: capsule(22, 0.23, 1.42), projectileRadius: 0.23,
+      damage: 21, range: 22, hitbox: capsule(22, 0.23, 1.42), projectileRadius: 0.23,
       color: 0xc6d5e8, startup: 0.25, recovery: 0.43, hitstun: 0.34, knockback: 0.7,
       recoveryCancel: 'hit-m1', resumeM1After: 2, ultimateOnHit: true,
       description: 'Lance dois leques de três shurikens. O segundo é mais fechado. Um acerto após Uchiha Flow permite retomar no terceiro M1.',
@@ -104,7 +104,7 @@ export const sasukeConfig: FighterConfig = {
     },
     dragonBarrage,
   ],
-  awakening: { name: 'Curse Mark Unleashed', quote: 'Vou decidir esta luta.', duration: 12, speedMult: 1.12,
+  awakening: { name: 'Curse Mark Unleashed', quote: 'Vou decidir esta luta.', duration: 16, speedMult: 1.12,
     damageMult: 1.10, cooldownMult: 1, colorHex: 0x79619b },
   awakenedSkills: [
     {

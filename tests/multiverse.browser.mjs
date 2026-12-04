@@ -196,6 +196,30 @@ try {
   await dialog.getByText('Ferramentas de desenvolvimento').click();
   await dialog.getByText('Desbloquear catálogo').click();
   await dialog.getByRole('button', { name: 'Fechar' }).click();
+  await selectFighter(/sasuke/i);
+  await page.locator('#mv-category-models').click();
+  for (const [key, name] of [
+    ['disciple', 'Discípulo de Orochimaru'],
+    ['taka', 'Taka — Akatsuki'],
+    ['dark', 'Dark Hebi'],
+    ['crimson', 'Hebi: Crimson'],
+  ]) {
+    await gear.getByRole('button', { name: new RegExp(name) }).click();
+    await page.waitForFunction(key => ['head', 'torso', 'body', 'weapon'].every(slot =>
+      window.testShowcase.showcaseP1Rig.mountedMeshIds?.[slot] === `mvx_sasuke_${key}_${slot}`), key, { timeout: 30000 });
+    await screenshot(`sasuke-${key}`);
+  }
+  await gear.getByRole('button', { name: 'Equipar conjunto' }).click();
+  const sasukeLook = await page.evaluate(() => JSON.parse(localStorage.ab3d_progression_v1).equipped.sasuke);
+  assert.equal(sasukeLook.weapon, 'mvx_sasuke_crimson_weapon');
+  await page.locator('#mv-awaken').click();
+  await page.waitForFunction(() => {
+    const rig = window.testShowcase.showcaseP1Rig;
+    return rig.awakened && rig.body.getObjectByName('hebi-wing-left').visible &&
+      rig.mountedGear.torso.awakening.roots[0].visible && rig.mountedGear.weapon.awakening.roots[0].visible;
+  }, undefined, { timeout: 30000 });
+  await screenshot('sasuke-crimson-awakening');
+  console.log('Sasuke no Multiverso: quatro conjuntos com prévia, salvamento do Crimson e Awakening com asas.');
   await selectFighter(/barba branca/i);
   await page.locator('#mv-category-models').click();
   await gear.getByRole('button', { name: /Imperador da Maré/ }).click();

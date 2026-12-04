@@ -54,7 +54,12 @@
 }
 
 .study-grid figcaption { padding: 10px 12px; font-weight: 650; }
+.study-grid figcaption small { display: block; color: #becddd; font-weight: 400; }
 .study-grid canvas { display: block; width: 100%; height: auto; }
+
+@media (min-width: 621px) and (max-width: 940px) {
+  .study-grid-all { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 @media (max-width: 620px) {
   .study-grid { grid-template-columns: 1fr; }

@@ -25,7 +25,11 @@ import {
   toonMat,
 } from './shared';
 import { buildGojoRig } from './gojo';
+import type { GojoGeometry } from './gojo/angularGeometry';
 import { buildFighterArcadeHair } from './shared/arcadeHair';
+import { blockyBoot, blockyGrip, blockySegments } from './shared/blockyLimbs';
+import type { ArticulatedLimbOptions } from './shared/builders';
+import { chamferedProfile } from './shared/chamferedProfile';
 import { createGojoImportedVisual } from './gojo/importedVisual';
 import { buildWhitebeardRig } from './whitebeard';
 
@@ -158,10 +162,9 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
     if (prev) {
       prev.onRemove?.();
       prev.replaced?.forEach((part) => { part.visible = true; });
-      for (const r of [...(prev.awakening?.roots ?? []), ...prev.roots]) {
-        r.parent?.remove(r);
-        disposeObject3D(r);
-      }
+      const detached = [...(prev.awakening?.roots ?? []), ...prev.roots];
+      for (const root of detached) root.removeFromParent();
+      disposeObject3D(detached);
       delete rig.mountedGear[slot];
     }
 
@@ -235,6 +238,7 @@ function buildTekkenLimb(
     endIsSkin?: boolean;
     endIsSecondary?: boolean;
     retro?: boolean;
+    geometry?: ArticulatedLimbOptions['geometry'];
   }
 ): {
   upperGroup: THREE.Group;
@@ -307,7 +311,8 @@ export function buildFighterRig(
   id: FighterId,
   scale = 1.0,
   skin: FighterSkin = 'default',
-  legacyVisual = false
+  legacyVisual = false,
+  gojoGeometry?: GojoGeometry,
 ): FighterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -398,7 +403,7 @@ export function buildFighterRig(
     ({ head, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin, weapon, insightEyes, updateHebiForm } =
       buildSasuke(body));
   } else if (id === 'gojo') {
-    const gojo = buildGojoRig(1.0, legacyVisual || skin === 'gojo_glb' ? undefined : 'arcade-v2');
+    const gojo = buildGojoRig(1.0, legacyVisual || skin === 'gojo_glb' ? undefined : 'arcade-v2', gojoGeometry);
     head = gojo.head;
     leftArm = gojo.leftArm;
     leftForearm = gojo.leftForearm;
@@ -432,7 +437,8 @@ export function buildFighterRig(
   auraGroup = wb.awakening.auraGroup;
   body.add(wb.body);
   } else if (id === 'itadori') {
-    const hoodieMat = toonMat(legacyVisual ? 0x1b1d24 : 0x343946, 0x090a0f, 0.08, THREE.FrontSide, true);
+    const hoodieMat = legacyVisual ? toonMat(0x1b1d24, 0x090a0f, .08, THREE.FrontSide, true)
+      : new THREE.MeshStandardMaterial({ color: 0x343946, roughness: .94 });
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
     const zipperMat = toonMat(0x9ca3af, 0x374151, 0.15, THREE.FrontSide, true);
     const redAccentMat = toonMat(0xdc2626, 0x7f1d1d, 0.25, THREE.FrontSide, true);
@@ -458,20 +464,32 @@ export function buildFighterRig(
       new THREE.Vector2(0.22, 2.08),
       new THREE.Vector2(0.0, 2.08),
     ];
-    const hoodieGeo = new THREE.LatheGeometry(hoodiePts, 8);
-    hoodieGeo.scale(1.06, 1.0, 0.66);
+    const hoodieGeo = legacyVisual ? new THREE.LatheGeometry(hoodiePts, 8).scale(1.06, 1, .66) : chamferedProfile([
+      [1.02, .327, .201, .069], [1.10, .369, .219, .068], [1.33, .346, .224, .067],
+      [1.62, .428, .261, .099], [1.89, .480, .295, .103], [2.005, .416, .229, .083],
+      [2.08, .229, .176, .068],
+    ]);
     const hoodieMesh = new THREE.Mesh(hoodieGeo, hoodieMat);
     hoodieMesh.castShadow = true;
     tagPart(hoodieMesh, 'torso', { isDefaultMesh: true });
     itadoriTorsoGroup.add(addNormalOutline(hoodieMesh, 0.02));
 
-    const zipper = new THREE.Mesh(new THREE.BoxGeometry(legacyVisual ? 0.04 : 0.018, 0.96, legacyVisual ? 0.04 : 0.022), zipperMat);
-    zipper.position.set(0, 1.54, 0.295);
+    const zipperGeo = legacyVisual ? new THREE.BoxGeometry(.04, .96, .04)
+      : chamferedProfile([
+        [1.10, .010, .006, .004, .221], [1.33, .010, .006, .004, .227],
+        [1.62, .010, .006, .004, .264], [1.89, .010, .006, .004, .298],
+        [2.005, .010, .006, .004, .233],
+      ]);
+    const zipper = new THREE.Mesh(zipperGeo, zipperMat);
+    if (legacyVisual) zipper.position.set(0, 1.54, .295);
     tagPart(zipper, 'torso', { isSecondary: true, isDefaultMesh: true });
     itadoriTorsoGroup.add(zipper);
 
-    const hoodOuterGeo = new THREE.CylinderGeometry(0.36, 0.3, legacyVisual ? 0.28 : 0.19, 8, 1, true);
-    hoodOuterGeo.scale(1.12, 1.0, 0.92);
+    const hoodOuterGeo = legacyVisual ? new THREE.CylinderGeometry(.36, .3, .28, 8, 1, true).scale(1.12, 1, .92)
+      : chamferedProfile([
+        [-.105, .307, .265, .108], [-.061, .352, .288, .107], [.078, .392, .314, .114, -.027],
+        [.115, .354, .288, .105, -.029], [.079, .315, .261, .097, -.031], [-.105, .286, .238, .094],
+      ], false);
     if (!legacyVisual) {
       const vertices = hoodOuterGeo.getAttribute('position');
       for (let i = 0; i < vertices.count; i++) {
@@ -497,8 +515,10 @@ export function buildFighterRig(
     body.add(itadoriTorsoGroup);
 
     const sukunaTorsoGroup = new THREE.Group();
-    const kimonoGeo = new THREE.LatheGeometry(hoodiePts, 8);
-    kimonoGeo.scale(1.09, 1.0, 0.68);
+    const kimonoGeo = legacyVisual ? new THREE.LatheGeometry(hoodiePts, 8).scale(1.09, 1, .68) : chamferedProfile([
+      [1.02, .388, .225, .091], [1.25, .378, .236, .102], [1.54, .405, .258, .090],
+      [1.94, .497, .287, .095], [2.05, .367, .239, .088], [2.09, .241, .201, .068],
+    ]);
     const kimonoMesh = new THREE.Mesh(kimonoGeo, kimonoMat);
     kimonoMesh.castShadow = true;
     tagPart(kimonoMesh, 'torso');
@@ -546,7 +566,13 @@ export function buildFighterRig(
     const fittedWrists = { slot: 'weapon' as const, base: [], awakened: [] as THREE.Object3D[] };
     fittedForms.push(fittedTorso, fittedWrists);
 
-    const { headGroup } = buildAnimeHead('itadori', skinMat, 0x92400e, 0.295, true);
+    const { headGroup } = buildAnimeHead('itadori', skinMat, 0x92400e, 0.295, true, !legacyVisual,
+      legacyVisual ? undefined : chamferedProfile([
+        [-.274, .093, .104, .039, .042], [-.212, .181, .182, .062, .025],
+        [-.114, .227, .217, .077, .012], [.027, .268, .245, .095],
+        [.144, .265, .235, .104, -.009], [.254, .180, .158, .073, -.018],
+        [.293, .080, .071, .042, -.017],
+      ]));
     head = headGroup;
     head.position.set(0, 2.44, 0);
     body.add(head);
@@ -617,14 +643,18 @@ export function buildFighterRig(
     head.add(sukunaHeadGroup);
     awakenedFormParts.push(sukunaHeadGroup);
 
+    const strikerArm = legacyVisual ? undefined : blockySegments(.47, .149, .113, .096, .90, .047,
+      { upper: 1.03, lower: 1.24, offset: .012 });
     const lA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, false, 'body', {
       retro: !legacyVisual,
+      geometry: strikerArm && { ...strikerArm, end: blockyGrip(.103, .148, .070, false) },
       upperSlot: 'torso',
       lowerIsSkin: true,
       endIsSkin: true,
     });
     const rA = buildTekkenLimb(hoodieMat, skinMat, skinMat, 0.14, 0.11, 0.09, 0.94, false, true, 'body', {
       retro: !legacyVisual,
+      geometry: strikerArm && { ...strikerArm, end: blockyGrip(.103, .148, .070, true) },
       upperSlot: 'torso',
       lowerIsSkin: true,
       endIsSkin: true,
@@ -651,7 +681,9 @@ export function buildFighterRig(
     }
 
     const makeSukunaSleeve = (armGroup: THREE.Group, forearmGroup: THREE.Group) => {
-      const upperRaw = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 0.48, 6), kimonoMat);
+      const upperRaw = new THREE.Mesh(legacyVisual ? new THREE.CylinderGeometry(.16, .23, .48, 6) : chamferedProfile([
+        [-.24, .216, .199, .066], [-.192, .233, .212, .071], [.097, .192, .171, .069], [.24, .145, .136, .063],
+      ]), kimonoMat);
       tagPart(upperRaw, 'torso');
       const upperSleeve = addNormalOutline(upperRaw, 0.018);
       upperSleeve.position.y = -0.23;
@@ -660,7 +692,8 @@ export function buildFighterRig(
       armGroup.add(upperSleeve);
       fittedTorso.awakened.push(upperSleeve);
 
-      const cuffRaw = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.3, 6, 1, true), kimonoMat);
+      const cuffRaw = new THREE.Mesh(legacyVisual ? new THREE.CylinderGeometry(.22, .28, .3, 6, 1, true)
+        : chamferedProfile([[-.15, .262, .233, .082], [-.103, .273, .235, .080], [.15, .211, .191, .075]], false), kimonoMat);
       tagPart(cuffRaw, 'torso');
       const wideCuff = addNormalOutline(cuffRaw, 0.016);
       wideCuff.position.y = -0.14;
@@ -689,12 +722,18 @@ export function buildFighterRig(
     makeSukunaSleeve(leftArm, leftForearm);
     makeSukunaSleeve(rightArm, rightForearm);
 
+    const strikerLeg = legacyVisual ? undefined : {
+      ...blockySegments(.48, .162, .129, .114, .92, .047, { upper: 1.07, lower: 1.10, offset: .016 }),
+      end: blockyBoot(-.482, .119, .191, .178, .087, .101),
+    };
     const lL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, false, 'body', {
       retro: !legacyVisual,
+      geometry: strikerLeg,
       endIsSecondary: true,
     });
     const rL = buildTekkenLimb(pantsMat, pantsMat, sneakerMat, 0.155, 0.125, 0.105, 0.96, true, true, 'body', {
       retro: !legacyVisual,
+      geometry: strikerLeg,
       endIsSecondary: true,
     });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;
@@ -759,14 +798,23 @@ export function buildFighterRig(
       new THREE.Vector2(0.24, 2.04),
       new THREE.Vector2(0.0, 2.04),
     ];
-    const torsoGeo = new THREE.LatheGeometry(torsoPts, 16);
-    torsoGeo.scale(1.04, 1.0, 0.65);
+    const torsoGeo = legacyVisual ? new THREE.LatheGeometry(torsoPts, 16).scale(1.04, 1, .65) : chamferedProfile([
+      [1.0, .348, .198, .085, -.021], [1.10, .357, .222, .085, -.014],
+      [1.35, .300, .210, .066, -.012], [1.60, .373, .254, .076],
+      [1.87, .479, .274, .070, -.009], [1.97, .423, .224, .065, -.018],
+      [2.04, .232, .176, .074, -.020],
+    ]);
     const torsoMesh = new THREE.Mesh(torsoGeo, jacketMat);
     torsoMesh.castShadow = true;
     tagPart(torsoMesh, 'torso', { isDefaultMesh: true });
     body.add(addNormalOutline(torsoMesh, 0.02));
 
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.16, 14, 1, true), capeMat);
+    const collar = new THREE.Mesh(legacyVisual ? new THREE.CylinderGeometry(.28, .25, .16, 14, 1, true)
+      : chamferedProfile([
+        [-.080, .244, .195, .073], [-.026, .267, .222, .082],
+        [.081, .286, .235, .074, -.012], [.093, .265, .213, .068, -.012],
+        [.068, .226, .188, .062, -.012], [-.080, .211, .164, .067],
+      ], false), capeMat);
     collar.position.y = 2.06;
     tagPart(collar, 'torso', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'collar.primary' });
     body.add(collar);
@@ -779,14 +827,15 @@ export function buildFighterRig(
 
     const capePivot = new THREE.Group();
     capePivot.position.set(0, 2.02, -0.18);
-    const capeGeo = new THREE.CylinderGeometry(0.42, 0.86, 1.56, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
+    const capeSections = legacyVisual ? 16 : 6;
+    const capeGeo = new THREE.CylinderGeometry(0.42, 0.86, 1.56, capeSections, 1, true, Math.PI * 0.66, Math.PI * 0.68);
     const capeMesh = new THREE.Mesh(capeGeo, capeMat);
     capeMesh.position.set(0, -0.78, 0.16);
     capeMesh.castShadow = true;
     tagPart(capeMesh, 'torso', { isSecondary: true, isDefaultMesh: true, paletteChannel: 'upperBody.secondary' });
     capePivot.add(addNormalOutline(capeMesh, 0.02));
 
-    const trimGeo = new THREE.CylinderGeometry(0.855, 0.875, 0.09, 16, 1, true, Math.PI * 0.66, Math.PI * 0.68);
+    const trimGeo = new THREE.CylinderGeometry(0.855, 0.875, 0.09, capeSections, 1, true, Math.PI * 0.66, Math.PI * 0.68);
     const trimMesh = new THREE.Mesh(trimGeo, goldMat);
     trimMesh.position.set(0, -1.52, 0.16);
     tagPart(trimMesh, 'torso', { isSecondary: true, isDefaultMesh: true });
@@ -795,7 +844,13 @@ export function buildFighterRig(
     body.add(capePivot);
     springs.push(new SpringBone(capePivot, { axis: 'x', restAngle: 0.1, stiffness: 52, damping: 7.5, minAngle: -0.1, maxAngle: 0.72 }));
 
-    const { headGroup } = buildAnimeHead('simon', skinMat, 0x10b981, 0.29, !legacyVisual, !legacyVisual);
+    const { headGroup } = buildAnimeHead('simon', skinMat, 0x10b981, .29, !legacyVisual, !legacyVisual,
+      legacyVisual ? undefined : chamferedProfile([
+        [-.278, .081, .092, .034, .040], [-.221, .154, .170, .061, .033],
+        [-.122, .220, .220, .076, .014], [.023, .270, .242, .095],
+        [.135, .268, .225, .088, -.021], [.251, .161, .152, .066, -.022],
+        [.290, .071, .081, .036, -.019],
+      ]));
     head = headGroup;
     head.position.set(0, 2.38, 0);
     body.add(head);
@@ -838,12 +893,16 @@ export function buildFighterRig(
     tagPart(hairMesh, 'head', { isDefaultMesh: true, paletteChannel: 'hair.primary' });
     head.add(legacyVisual ? addNormalOutline(hairMesh, 0.018) : hairMesh);
 
+    const pilotArm = legacyVisual ? undefined : blockySegments(.45, .139, .111, .092, .83, .037,
+      { upper: 1.14, lower: 1.05, offset: -.012 });
     const lA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, false, 'body', {
       sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
+      geometry: pilotArm && { ...pilotArm, end: blockyGrip(.085, .128, .06, false) },
       endIsSecondary: true,
     });
     const rA = buildArticulatedLimb(jacketMat, jacketMat, bootMat, 0.135, 0.11, 0.09, 0.9, false, true, 'body', {
       sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
+      geometry: pilotArm && { ...pilotArm, end: blockyGrip(.085, .128, .06, true) },
       endIsSecondary: true,
     });
     leftArm = lA.upperGroup; leftForearm = lA.lowerGroup;
@@ -854,7 +913,7 @@ export function buildFighterRig(
 
     const drillGroup = new THREE.Group();
     tagPart(drillGroup, 'weapon', { isDefaultMesh: true });
-    const drillCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, 10), drillMat);
+    const drillCone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, legacyVisual ? 10 : 6), drillMat);
     drillCone.rotation.x = Math.PI;
     drillCone.position.y = -0.39;
     tagPart(drillCone, 'weapon', { paletteChannel: 'weapon.blade' });
@@ -893,12 +952,19 @@ export function buildFighterRig(
       awakeningExtras.push(ring);
     }
 
-    const lL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, false, 'body', {
+    const pilotLeg = legacyVisual ? undefined : {
+      ...blockySegments(.48, .151, .117, .097, .87, .038, { upper: 1.04, lower: 1.12, offset: .006 }),
+      end: blockyBoot(-.481, .112, .181, .186, .083, .091),
+    };
+    const pilotPants = toonMat(0x111827);
+    const lL = buildArticulatedLimb(pilotPants, pilotPants, capeMat, 0.145, 0.12, 0.1, 0.96, true, false, 'body', {
       sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
+      geometry: pilotLeg,
       endIsSecondary: true,
     });
-    const rL = buildArticulatedLimb(toonMat(0x111827), toonMat(0x111827), capeMat, 0.145, 0.12, 0.1, 0.96, true, true, 'body', {
+    const rL = buildArticulatedLimb(pilotPants, pilotPants, capeMat, 0.145, 0.12, 0.1, 0.96, true, true, 'body', {
       sculptedProfileSegments: legacyVisual ? undefined : 10, arcadeShape: !legacyVisual,
+      geometry: pilotLeg,
       endIsSecondary: true,
     });
     leftLeg = lL.upperGroup; leftShin = lL.lowerGroup;

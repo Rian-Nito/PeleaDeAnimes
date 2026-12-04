@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { chamferedBand, chamferedBlock } from './shared/chamferedProfile';
 import type { FighterId, GearItem, GearSlot } from '../types';
 import type { MountedGearHandle } from './gearMeshes';
 import type { FighterRig } from './models';
@@ -127,10 +128,10 @@ function createAttachment(rig: FighterRig, id: string, primary: number, trim: nu
       const y = headHeight - .24;
       const cloth: PaletteChannel = id === 'gojo_crimson_head' ? 'mask.primary' : 'blindfold.fabric';
       const knot: PaletteChannel = id === 'gojo_crimson_head' ? 'mask.details' : 'blindfold.details';
-      add(new THREE.TorusGeometry(.191, .052, 5, 10), cloth, 0, y, -.016, false, primary).rotation.x = Math.PI / 2;
+      add(chamferedBand(.238, .197, .105, .062, .93), cloth, 0, y, -.016, false, primary);
       add(new THREE.OctahedronGeometry(.088), knot, -.185, y - .012, .033).scale.y = .67;
-      add(new THREE.BoxGeometry(.093, .27, .032), cloth, -.21, y - .135, .04, false, primary).rotation.z = -.24;
-      add(new THREE.BoxGeometry(.07, .21, .033), knot, -.165, y - .131, .063).rotation.z = .34;
+      add(chamferedBlock(.093, .27, .032), cloth, -.21, y - .135, .04, false, primary).rotation.z = -.24;
+      add(chamferedBlock(.07, .21, .033), knot, -.165, y - .131, .063).rotation.z = .34;
       break;
     }
     case 'temples': {
@@ -161,7 +162,7 @@ function createAttachment(rig: FighterRig, id: string, primary: number, trim: nu
       for (const arm of [rig.leftArm, rig.rightArm]) {
         const add = socket(arm);
         for (let i = -1; i <= 1; i++) {
-          add(new THREE.BoxGeometry(.051, .22 - Math.abs(i) * .047, .052), 'awakening.trim',
+          add(chamferedBlock(.051, .22 - Math.abs(i) * .047, .052), 'awakening.trim',
             i * .065, .07, .173, true).rotation.x = -.3;
         }
       }
@@ -175,7 +176,7 @@ function createAttachment(rig: FighterRig, id: string, primary: number, trim: nu
       break;
     case 'sukuna-band': {
       const add = socket(rig.leftArm);
-      add(new THREE.CylinderGeometry(.163, .148, .097, 9, 1, true), 'headAccessory.primary',
+      add(chamferedBand(.166, .141, .097, .042, 1.06), 'headAccessory.primary',
         0, -.13, 0, false, primary);
       for (let i = 0; i < (id === 'itadori_heian_head' ? 4 : 2); i++) {
         add(new THREE.OctahedronGeometry(.041), 'headAccessory.details', -.117 + i * .055, -.145, .149).scale.y = 1.4;

@@ -4,9 +4,9 @@ import { sound } from '../audio';
 import type { ItadoriSkillContext as SkillContext } from './itadori/skills';
 import { hitboxIntersectsFighter } from '../hitboxes';
 import { pose } from './itadori/comboAuthoring';
+import { seaquakeTiming } from './whitebeard/seaquake';
 
-const quakeLaunch = 0.14;
-const quakeImpact = 0.48;
+const { launch: quakeLaunch, impact: quakeImpact } = seaquakeTiming;
 const risingContact = 0.05;
 const screenContact = 0.11;
 
@@ -16,7 +16,8 @@ export const reworkedSkillPoses = {
     pose(0, { pitch: 0.46, twist: 0.76, rightArm: 1.37, rightElbow: -0.09, leftArm: -0.65 }),
     pose(quakeLaunch, { pitch: 0.63, twist: -0.76, leftArm: 1.38, leftElbow: -0.08, rightArm: 0.48 }),
     pose(quakeImpact, { lift: 0.12, pitch: 0.93, twist: 0, leftArm: 0.77, rightArm: 0.65, leftKnee: 1.2, rightKnee: 0.74 }),
-    pose(0.62, { lift: -0.39, pitch: 0.44, leftKnee: 1.0, rightKnee: 0.8 }), pose(0.87),
+    pose(0.58, { lift: -0.39, pitch: 0.44, leftKnee: 1.0, rightKnee: 0.8 }),
+    pose(quakeImpact + seaquakeTiming.landingRecovery),
   ],
   core_throw: [
     pose(-1), pose(0, { lift: -0.36, pitch: 0.36, twist: -0.82, rightArm: 0.24, rightElbow: -1.6, rightKnee: 1.13 }),

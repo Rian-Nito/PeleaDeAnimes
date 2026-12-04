@@ -5,8 +5,10 @@ import { MULTIVERSE_PIECES } from './multiverseCatalog';
 import { ARMILLARY_BALL_ID } from './gyro/steelBallVisual';
 import { getExpansionItem } from './expansionCatalog';
 import { SLOT_CHANNELS, type PaletteChannel } from './paletteChannels';
+import { footwearFloor } from './appearance/outfitFit';
+import { chamferedBand, chamferedBlock } from './shared/chamferedProfile';
 
-const material = (color: number) => new THREE.MeshPhongMaterial({ color, flatShading: true, shininess: 18 });
+const material = (color: number) => new THREE.MeshPhongMaterial({ color, flatShading: true, shininess: 14, specular: 0x171717 });
 const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
 const tube = (top: number, bottom: number, length: number, sides = 8) =>
   new THREE.CylinderGeometry(top, bottom, length, sides);
@@ -55,7 +57,7 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
     }
     case 'mv_gojo_wrap': {
       const add = at(rig.head);
-      add(tube(0.267, 0.272, 0.118, 12), 0, 0.035, 0.003, false, 'blindfold.fabric').scale.z = 0.94;
+      add(chamferedBand(.274, .251, .118, .085, .98), 0, .035, .009, false, 'blindfold.fabric');
       add(new THREE.OctahedronGeometry(0.08), -0.263, 0.026, -0.037, true, 'blindfold.details');
       add(box(0.045, 0.22, 0.027), -0.291, -0.055, -0.09, false, 'blindfold.fabric').rotation.z = -0.23;
       add(box(0.034, 0.18, 0.019), -0.276, -0.07, -0.056, true, 'blindfold.details').rotation.z = 0.21;
@@ -83,11 +85,12 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
     case 'mv_gojo_collar':
     case 'mv_gyro_coat': {
       const gojo = id === 'mv_gojo_collar';
+      const baseCollar = gojo && rig.body.getObjectByName('gojo-base-collar');
+      if (baseCollar) replaced.push(baseCollar);
       const add = at(rig.body);
       const y = gojo ? 2.04 : 1.82;
       const front = gojo ? 0.323 : 0.274;
-      const collar = add(tube(0.21, 0.32, 0.235, 8), 0, y + 0.16, -0.032, false, 'collar.primary');
-      collar.scale.z = 0.75;
+      add(chamferedBand(.308, .229, .235, .071, .73), 0, y + .16, -.032, false, 'collar.primary');
       for (const side of [-1, 1]) {
         add(box(0.17, 0.49, 0.052), side * 0.17, y - 0.11, front, true).rotation.z = side * 0.43;
         add(box(0.29, 0.81, 0.093), side * 0.19, gojo ? 1.2 : 1.06, -0.235).rotation.z = side * 0.18;
@@ -99,7 +102,7 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
       const cyber = id === 'mv_gojo_cyber';
       const add = at(rig.body);
       const y = cyber ? 1.82 : 1.73;
-      const front = cyber ? 0.35 : 0.335;
+      const front = cyber ? .328 : .326;
       for (const side of [-1, 1]) {
         const plate = add(new THREE.CylinderGeometry(0.235, 0.167, 0.44, 6), side * 0.195, y, front - 0.04);
         plate.scale.z = 0.36;
@@ -122,12 +125,14 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
       const simon = id === 'mv_simon_boots';
       for (const shin of [rig.leftShin, rig.rightShin]) {
         const add = at(shin);
-        const y = knee ? -0.045 : captain ? -0.32 : -0.26;
+        const floor = footwearFloor(rig, shin);
+        const y = knee ? -.045 : floor + (captain ? .17 : .23);
         const r = captain ? 0.235 : 0.15;
-        add(tube(r * 1.16, r, knee ? 0.16 : 0.29), 0, y, 0, false, knee ? 'lowerBody.primary' : 'footwear.primary');
+        add(chamferedBand(r, r * .91, knee ? .16 : .29, r * .34, 1.16),
+          0, y, 0, false, knee ? 'lowerBody.primary' : 'footwear.primary');
         const plate = add(new THREE.OctahedronGeometry(r), 0, y, r * 0.94, true, knee ? 'lowerBody.details' : 'footwear.details');
         plate.scale.set(1, knee ? 0.68 : 1.45, 0.39);
-        if (captain) add(box(0.43, 0.12, 0.24), 0, -0.49, 0.21, true);
+        if (captain) add(chamferedBlock(.43, .12, .24), 0, floor + .06, .16, true, 'footwear.details');
         if (simon) for (const side of [-1, 1]) {
           add(tube(0.033, 0.033, 0.37, 6), side * 0.139, y, 0.06, true);
         }
@@ -141,8 +146,9 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
       const armor = id === 'mv_itadori_gauntlet';
       for (const forearm of gyro ? [rig.leftForearm] : [rig.leftForearm, rig.rightForearm]) {
         const add = at(forearm);
-        add(tube(0.127, 0.114, armor ? 0.29 : 0.16), 0, -0.33, 0, false, armor ? 'gloves.primary' : 'accessory.primary');
-        add(tube(0.134, 0.134, 0.037), 0, -0.39, 0, true, armor ? 'gloves.details' : 'accessory.details');
+        add(chamferedBand(armor ? .136 : .116, armor ? .119 : .107, armor ? .252 : .16, .039, 1.16),
+          0, -.33, 0, false, armor ? 'gloves.primary' : 'accessory.primary');
+        add(chamferedBand(.135, .119, .037, .043), 0, -.39, 0, true, armor ? 'gloves.details' : 'accessory.details');
         if (armor) for (const x of [-0.062, 0, 0.062]) {
           add(new THREE.OctahedronGeometry(0.071), x, -0.355, 0.107, true).scale.y = 1.55;
         }
@@ -175,7 +181,7 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
           add(box(0.092, 0.099, 0.49), side * 0.375, 0.47, -0.018, false, 'hat.primary').rotation.y = side * 0.19;
         }
       } else if (id === 'mv_wb_crown') {
-        add(tube(0.337, 0.344, 0.095, 12), 0, 0.132, 0, false, 'hat.primary');
+        add(chamferedBand(.345, .286, .095, .109, .98), 0, .152, 0, false, 'hat.primary');
         for (const x of [-0.22, 0, 0.22]) {
           add(new THREE.OctahedronGeometry(0.087), x, 0.194, x === 0 ? 0.331 : 0.249, true, 'hat.details').scale.y = 1.46;
         }
@@ -251,11 +257,13 @@ function mount(rig: FighterRig, id: string): MountedGearHandle {
       break;
     }
     case 'mv_gyro_saddle': {
+      const base = rig.mount!.getObjectByName('valkyrie-base-saddle');
+      if (base) replaced.push(base);
       const add = at(rig.mount!);
-      add(box(0.78, 0.2, 0.79), 0, 1.58, -0.202);
+      add(chamferedBlock(.78, .20, .79), 0, 1.58, -.202);
       for (const side of [-1, 1]) {
-        add(box(0.114, 0.35, 0.481), side * 0.442, 1.4, -0.333).rotation.z = side * 0.25;
-        add(box(0.134, 0.078, 0.487), side * 0.439, 1.55, -0.333, true);
+        add(chamferedBlock(.114, .35, .481), side * .442, 1.4, -.333).rotation.z = side * .25;
+        add(chamferedBlock(.134, .078, .487), side * .439, 1.55, -.333, true);
       }
       break;
     }

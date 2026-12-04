@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { chamferedBlock } from './shared/chamferedProfile';
 import type { FxEventPayload } from '../net';
 import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerShape, type PowerVisualSelection } from './powerCatalog';
 
@@ -48,7 +49,7 @@ export function createPowerMotif(selection: PowerVisualSelection, radius: number
     ring.scale.y = recipe.aspect;
     root.add(ring);
   }
-  const geometry = recipe.fragment === 'plate' ? new THREE.BoxGeometry(.105, .24, .048)
+  const geometry = recipe.fragment === 'plate' ? chamferedBlock(.105, .24, .048)
     : recipe.fragment === 'point' ? new THREE.ConeGeometry(.074, .28, 3) : new THREE.OctahedronGeometry(.107);
   for (let index = 0; index < recipe.count; index++) {
     const angle = index * Math.PI * 2 / recipe.count;

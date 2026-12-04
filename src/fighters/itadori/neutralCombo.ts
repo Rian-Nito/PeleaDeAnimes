@@ -2,7 +2,7 @@ import type { ComboRouteData, ComboStepData } from '../../types';
 import { applyChoreography, kickLanding, pose } from './comboAuthoring';
 
 const kneeContact = 0.48;
-const echoContact = 0.46;
+const echoContact = 0.54;
 
 const choreography: readonly Partial<ComboStepData>[] = [
   {
@@ -58,10 +58,10 @@ const choreography: readonly Partial<ComboStepData>[] = [
   },
   {
     startupMultiplier: 1.7,
-    totalMultiplier: 2.1,
-    hitstunMultiplier: 1.29,
-    bufferTime: 0.4,
-    cancelWindow: { afterStartup: 0.195, duration: 0.1, toM1: true, requiresHit: true },
+    totalMultiplier: 2.32,
+    hitstunMultiplier: 1.43,
+    bufferTime: 0.47,
+    cancelWindow: { afterStartup: 0.25, duration: 0.1, toM1: true, requiresHit: true },
     hits: [
       { id: 'roundhouse', at: 0, weight: 1, swingScale: 0.76, impactSparks: 6, impactEffect: 'cursedPulse', hitstop: 0.07,
         hitbox: { shape: 'capsule', range: 2.78, radius: 1.04, offsetY: 1.23 } },
@@ -87,7 +87,7 @@ const choreography: readonly Partial<ComboStepData>[] = [
   },
   {
     startupMultiplier: 1.1,
-    totalMultiplier: 1.5,
+    totalMultiplier: 1.73,
     hitstunMultiplier: 1.15,
     hits: [
       { id: 'divergentPunch', at: 0, weight: 0.55, knockbackScale: 0.08, swingScale: 0.56, impactSparks: 5,

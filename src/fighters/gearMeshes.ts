@@ -7,6 +7,7 @@ import { REWORK_MESHES } from './legacyMeshes';
 import { EXPANSION_MESHES, mountSteelBall } from './expansionMeshes';
 import { ARMILLARY_BALL_ID } from './gyro/steelBallVisual';
 import type { AwakeningAttachment } from './awakeningAppearance';
+import { chamferedBlock, chamferedProfile } from './shared/chamferedProfile';
 
 export interface MountedGearHandle {
   /** Objetos raiz adicionados ao rig para remoção/dispose automático ao desequipar */
@@ -64,8 +65,8 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     glassesMesh.userData.isSecondary = true;
 
     const goateeGeo = mergeParts([
-      { geo: new THREE.BoxGeometry(0.16, 0.028, 0.04), pos: [0, -0.085, 0.285] },
-      { geo: new THREE.BoxGeometry(0.13, 0.075, 0.05), pos: [0, -0.21, 0.245] },
+      { geo: chamferedBlock(.16, .028, .04), pos: [0, -.085, .285] },
+      { geo: chamferedBlock(.13, .075, .05), pos: [0, -.21, .245] },
     ]);
     const goateeMesh = new THREE.Mesh(goateeGeo, flatMat(0x271c19));
     goateeMesh.userData.paletteChannel = 'facialHair.primary';
@@ -91,20 +92,24 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
       new THREE.Vector2(0.25, 2.22),
       new THREE.Vector2(0.0, 2.22),
     ];
-    const torsoGeo = new THREE.LatheGeometry(pts, 12);
-    torsoGeo.scale(1.1, 1.0, 0.66);
+    const torsoGeo = rig.legacyVisual ? new THREE.LatheGeometry(pts, 12).scale(1.1, 1, .66) : chamferedProfile([
+      [1.04, .506, .312, .112], [1.12, .534, .338, .119],
+      [1.44, .571, .346, .112, -.013], [1.97, .747, .418, .131, -.015],
+      [2.13, .677, .363, .125, -.016], [2.255, .267, .203, .075, -.022],
+    ]);
     const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
+    torsoMesh.userData.paletteChannel = 'upperBody.primary';
     torsoMesh.castShadow = true;
     torsoGroup.add(rig.legacyVisual ? addNormalOutline(torsoMesh, 0.02) : torsoMesh);
     rig.body.add(torsoGroup);
 
     const roots: THREE.Object3D[] = [torsoGroup];
     for (const arm of [rig.leftArm, rig.rightArm]) {
-      const sleeveGeo = rig.legacyVisual ? new THREE.CylinderGeometry(0.228, 0.21, 0.44, 12) : new THREE.LatheGeometry([
-        new THREE.Vector2(0.215, -0.206), new THREE.Vector2(0.231, -0.166),
-        new THREE.Vector2(0.254, -0.062), new THREE.Vector2(0.241, 0.152),
-        new THREE.Vector2(0.178, 0.263), new THREE.Vector2(0, 0.292),
-      ], 12);
+      const sleeveGeo = rig.legacyVisual ? new THREE.CylinderGeometry(.228, .21, .44, 12) : chamferedProfile([
+        [-.206, .211, .193, .060], [-.171, .239, .223, .065],
+        [-.046, .279, .244, .069], [.157, .248, .237, .065],
+        [.282, .215, .201, .062], [.355, .155, .149, .054],
+      ]);
       const sleeve = new THREE.Mesh(sleeveGeo, shirtMat);
       if (rig.legacyVisual) addNormalOutline(sleeve, 0.018);
       sleeve.position.y = -0.2;
@@ -119,6 +124,8 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
 
   // Arma Magalhães: Barra Olímpica de Supino
   wb_magal_weapon: (rig) => {
+    const pivot = rig.weapon!;
+    const replaced = [...pivot.children];
     const barbell = new THREE.Group();
     barbell.userData.gearSlot = 'weapon';
 
@@ -137,12 +144,11 @@ export const GEAR_MESH_FACTORIES: Record<string, GearMeshFactory> = {
     ]);
     const platesMesh = new THREE.Mesh(platesGeo, flatMat(0x1f2937));
     platesMesh.userData.isSecondary = true;
+    platesMesh.userData.paletteChannel = 'weapon.details';
 
     barbell.add(addNormalOutline(barMesh, 0.014), addNormalOutline(platesMesh, 0.018));
-    barbell.position.set(0, -0.48, 0.1);
-    barbell.rotation.set(0.95, 0, -0.22);
-    rig.rightForearm.add(barbell);
+    pivot.add(barbell);
 
-    return { roots: [barbell] };
+    return { roots: [barbell], replaced };
   },
 };

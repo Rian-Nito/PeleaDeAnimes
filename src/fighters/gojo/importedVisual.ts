@@ -23,17 +23,17 @@ const segments = [
 
 type Asset = { root: THREE.Group; hasAwakening: boolean; clothingMask?: THREE.Texture };
 let asset: Asset | undefined;
-let requested = false;
+let assetRequest: Promise<boolean> | undefined;
 
 function getBone(root: THREE.Object3D, name: string) {
   const node = root.getObjectByName(BONE_PREFIX + name);
   return node instanceof THREE.Bone ? node : undefined;
 }
 
-function requestAsset() {
-  if (requested || typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) return;
-  requested = true;
-  void new GltfModelProvider().loadAsset(GOJO_GLB_URL).then(async gltf => {
+export function loadGojoImportedVisual(): Promise<boolean> {
+  if (assetRequest) return assetRequest;
+  if (typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) return Promise.resolve(false);
+  assetRequest = new GltfModelProvider().loadAsset(GOJO_GLB_URL).then(async gltf => {
     const root = gltf.scene;
     root.traverse(node => {
       if (!(node instanceof THREE.SkinnedMesh)) return;
@@ -78,7 +78,12 @@ function requestAsset() {
       clothingMask.userData.__sharedAsset = true;
     }
     asset = { root: normalized, hasAwakening, clothingMask };
-  }).catch(error => console.warn('Gojo GLB indisponível, usando o modelo procedural.', error));
+    return true;
+  }).catch(error => {
+    console.warn('Gojo GLB indisponível, usando o modelo procedural.', error);
+    return false;
+  });
+  return assetRequest;
 }
 
 export function createGojoImportedVisual(rig: FighterRig) {
@@ -95,7 +100,7 @@ export function createGojoImportedVisual(rig: FighterRig) {
   let updateAppearance: ((awakened: boolean, palette?: PaletteChannels) => void) | undefined;
   let visible = false;
   return (_dt: number, awakened: boolean) => {
-    requestAsset();
+    void loadGojoImportedVisual();
     const show = !!asset && (!awakened || asset.hasAwakening) && !Object.values(rig.mountedGear ?? {}).some(Boolean);
     if (show && !root && asset) {
       root = clone(asset.root);
@@ -127,6 +132,8 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
     body: { value: new THREE.Color() },
     boots: { value: new THREE.Color() },
     hair: { value: new THREE.Color() },
+    skin: { value: new THREE.Color() },
+    skinEnabled: { value: 0 },
     enabled: { value: new THREE.Vector4() },
   };
   const iris: THREE.MeshStandardMaterial[] = [];
@@ -151,8 +158,8 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
     channel: material.name === 'Gojo_Blindfold_Fabric' ? 'blindfold.fabric' : 'blindfold.details',
   }), material => material.name === 'Gojo_Blindfold_Fabric' || material.name === 'Gojo_Blindfold_Edge');
   cloneMaterials(eyes, material => paletteMaterials.push({
-    material, color: material.color.clone(), channel: 'face.brows',
-  }), material => material.name === 'Gojo_Brows');
+    material, color: material.color.clone(), channel: material.name === 'Gojo_Eyelid' ? 'skin.base' : 'face.brows',
+  }), material => material.name === 'Gojo_Brows' || material.name === 'Gojo_Eyelid');
 
   if (clothingMask) {
     cloneMaterials(root.getObjectByName('Gojo'), dyed => {
@@ -160,12 +167,15 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
         Object.assign(shader.uniforms, {
           gojoMask: { value: clothingMask }, gojoTorso: tint.torso, gojoBody: tint.body,
           gojoBoots: tint.boots, gojoHair: tint.hair, gojoGear: tint.enabled,
+          gojoSkin: tint.skin, gojoSkinEnabled: tint.skinEnabled,
         });
         shader.vertexShader = 'varying float vGojoHeight;\n' + shader.vertexShader.replace(
           '#include <begin_vertex>', '#include <begin_vertex>\nvGojoHeight = position.y;');
         shader.fragmentShader = [
           'uniform sampler2D gojoMask;',
           'uniform vec3 gojoTorso, gojoBody, gojoBoots, gojoHair;',
+          'uniform vec3 gojoSkin;',
+          'uniform float gojoSkinEnabled;',
           'uniform vec4 gojoGear;',
           'varying float vGojoHeight;',
         ].join('\n') + '\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
@@ -182,7 +192,11 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
           diffuseColor.rgb = mix(diffuseColor.rgb, gojoBoots * shade, boots * 0.76);
           float neutral = 1.0 - smoothstep(0.04, 0.16, abs(original.r - original.b));
           float hair = smoothstep(1.57, 1.62, vGojoHeight) * smoothstep(0.13, 0.42, luma) * neutral;
-          diffuseColor.rgb = mix(diffuseColor.rgb, gojoHair * (0.52 + 0.48 * luma), hair * gojoGear.w);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, gojoHair * (0.52 + 0.48 * luma), hair * gojoGear.w);
+          float warmSkin = smoothstep(0.035, 0.12, original.r - original.b)
+            * smoothstep(0.004, 0.04, original.g - original.b);
+          float skin = warmSkin * (1.0 - cloth) * smoothstep(0.42, 0.60, vGojoHeight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, gojoSkin * (0.35 + 0.65 * sqrt(max(0.0, luma))), skin * gojoSkinEnabled);`);
       };
     }, material => material instanceof THREE.MeshStandardMaterial && !!material.map);
   }
@@ -200,12 +214,15 @@ function bindAppearance(root: THREE.Object3D, clothingMask?: THREE.Texture) {
     const legs = readTint(palette, 'lowerBody.primary')?.color;
     const boots = readTint(palette, 'footwear.primary')?.color;
     const hair = readTint(palette, 'hair.primary')?.color;
+    const skin = readTint(palette, 'skin.base')?.color;
     tint.enabled.value.set(Number(torso !== undefined), Number(legs !== undefined),
       Number(boots !== undefined), Number(hair !== undefined));
     tint.torso.value.setHex(torso ?? 0);
     tint.body.value.setHex(legs ?? 0);
     tint.boots.value.setHex(boots ?? 0);
     tint.hair.value.setHex(hair ?? 0);
+    tint.skin.value.setHex(skin ?? 0);
+    tint.skinEnabled.value = Number(skin !== undefined);
     for (const material of iris) {
       material.emissive.setHex(0x258eff);
       material.emissiveIntensity = 1.35;

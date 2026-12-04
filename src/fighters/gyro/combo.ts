@@ -15,9 +15,9 @@ const move = (at: number, forward: number, side = 0) => ({ at, forward, side, ea
 const opening: Partial<ComboStepData>[] = [
   {
     totalMultiplier: 1.86, hitstunMultiplier: 1.30, bufferTime: 0.5,
-    hits: [{ id: 'wristCheck', at: 0, weight: 0.42, swingScale: 0, knockbackScale: 0.25, hitstop: 0.034 },
+    hits: [{ id: 'wristCheck', at: 0, weight: 0.42, swingScale: 0, knockbackScale: 0.25, hitstop: 0.034, reachBonus: 0.24 },
       { id: 'rollingKnuckle', at: 0.40, weight: 0.58, requiresPriorHit: true, swingScale: 0.83, hitstop: 0.055 }],
-    motion: [move(0.20, 0.84, 0.12), move(0.44, 0.84, 0.12), move(0.57, 1.27, 0.19)],
+    motion: [move(0.20, 1.05, 0.12), move(0.44, 1.05, 0.12), move(0.57, 1.48, 0.19)],
     poseKeys: [pose(-1), pose(-0.45, cup), pose(0, brush), pose(0.22, cup), pose(0.40, release), pose(0.68, release), pose(1)],
   },
   {

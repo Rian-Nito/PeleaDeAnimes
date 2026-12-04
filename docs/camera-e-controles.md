@@ -28,6 +28,10 @@ Use **ATALHOS** no menu para reatribuir as ações a qualquer tecla ou botão do
 
 ## 2. Regras da Câmera Dinâmica (`src/game.ts`)
 
+O HUD exibe impactos e dano a partir do segundo acerto do combo. A contagem encerra quando o defensor volta a agir após a reação ou a levantada. Chip de guarda fica fora da contagem. Em partidas online, o Host envia a contagem ao Guest.
+
+O retrato do Assist mostra os segundos de combate ativo para a próxima carga. Com uma carga disponível, `+1 em Ns` indica quando a segunda chega. Os dois marcadores mostram o saldo usado por Assist e Breaker.
+
 - **Combo M1:** com Lock-On, o primeiro M1 mantém o enquadramento normal. Ao iniciar a segunda etapa confirmada da sequência, a câmera orbita progressivamente até cerca de 60° e mira entre os lutadores. O enquadramento acompanha a separação e a altura do alvo. Após confirmar o finalizador, a câmera conserva o ângulo lateral por 0,32 s, inclusive no Guest. Perto da borda, prefere o lado voltado para dentro da arena.
 
 - **Base de movimento:** com Lock-On, frente e trás seguem o eixo entre lutadores e esquerda e direita usam a tangente. Em câmera livre, os comandos seguem a orientação base da câmera. O dash em câmera livre segue a projeção horizontal da câmera renderizada. Shift sem direção usa a frente da câmera e Shift com movimento usa a direção pressionada. O Dash Cancel confirmado ainda persegue o alvo. O Blue guiado também usa a direção da câmera renderizada. No P2P, o Guest envia o estado do próprio Lock-On para a simulação do Host.

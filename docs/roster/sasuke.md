@@ -14,7 +14,7 @@
 | Vida | 1.900 | 95% de 2.000 |
 | Movimento | 13,65 | 105% de 13,0 |
 | Dash | 105% | Sidestep, dash livre e aproximação |
-| Dano nominal de M1 | 54 | Ajuste posterior ao playtest |
+| Dano nominal de M1 | 62 | Ajuste posterior ao playtest |
 | Alcance da cápsula do Quick Draw | 2,15 | O raio de 0,53, a hurtbox do alvo e a passada entram no alcance efetivo |
 | Escala | 0,98 | Entre Simon e Itadori |
 
@@ -40,7 +40,7 @@ Na prática, use quatro comandos de M1 e escolha frente, trás ou neutro no quar
 
 ## Combat Insight
 
-Parry perfeito contra um ataque concede uma carga por três segundos de simulação. Um novo parry durante a janela mantém o prazo original. Um M1.1 terrestre aceito troca Quick Draw por Predictive Slash, gasta a carga no início e conserva o dano nominal de 54. O golpe amplia o alcance da cápsula de 2,15 para 2,41 unidades e acrescenta um passo diagonal e um corte vermelho. Guarda, parry e erro continuam possíveis. Brilho nos olhos, faíscas, som e o selo Insight no HUD indicam ativação.
+Parry perfeito contra um ataque concede uma carga por três segundos de simulação. Um novo parry durante a janela mantém o prazo original. Um M1.1 terrestre aceito troca Quick Draw por Predictive Slash, gasta a carga no início e conserva o dano nominal de 62. O golpe amplia o alcance da cápsula de 2,15 para 2,41 unidades e acrescenta um passo diagonal e um corte vermelho. Guarda, parry e erro continuam possíveis. Brilho nos olhos, faíscas, som e o selo Insight no HUD indicam ativação.
 
 Esquiva precisa depende de um sinal universal de esquiva por timing. Chidori consome a carga ao soltar em uma janela válida se Insight ainda estiver ativo. Isso amplia Perfect de 0,75–1,05 s para 0,65–1,15 s.
 
@@ -57,8 +57,8 @@ Esquiva precisa depende de um sinal universal de esquiva por timing. Chidori con
 
 | Habilidade | Preparação e recuperação | Dano antes de scaling | Contato e contramedida |
 | --- | --- | --- | --- |
-| Chidori | Toque libera Quick em 0,23 s. A investida avança 2,05 unidades em 0,15 s. Recuperação de 0,30/0,39/0,61 s. | Quick 73, Perfect 112, Full 134 | Cápsula 2,55 × 0,72. Aceita guarda e parry. Quick e Perfect abrem M1 após acerto. |
-| Shuriken Barrage | 0,25 s, segunda onda +0,12 s, fim total em 0,68 s | 17 por shuriken, até 51 por execução | Os dois leques usam o mesmo eixo e o segundo é mais fechado. Até três contatos e 0,53 s de hitstun. Shurikens que tocam o alvo após esse limite se desfazem em faíscas. |
+| Chidori | Toque libera Quick em 0,23 s. A investida avança 2,05 unidades em 0,15 s. Recuperação de 0,30/0,39/0,61 s. | Quick 87, Perfect 112, Full 134 | Cápsula 2,55 × 0,72. Aceita guarda e parry. Quick e Perfect abrem M1 após acerto. |
+| Shuriken Barrage | 0,25 s, segunda onda +0,12 s, fim total em 0,68 s | 21 por shuriken, até 63 por execução | Os dois leques usam o mesmo eixo e o segundo é mais fechado. Até três contatos e 0,53 s de hitstun. Shurikens que tocam o alvo após esse limite se desfazem em faíscas. |
 | Serpent Rush | 0,65 s e até 1,20 s de investida. A mordida final termina o avanço. Recuperação de 0,52 s no acerto final. | 56/34/22 | Hitbox varrida, direção limitada e contatos separados por pelo menos 0,19 s. Guarda, parry, interrupção e parede. |
 | Great Dragon Barrage | 0,90 s, três disparos a cada 0,18 s e recuperação de 0,60 s | 60 por dragão | Projéteis sem rastreamento, hitstop de 45 ms e scaling universal. O assist custa uma carga e usa os três disparos. |
 
@@ -72,7 +72,7 @@ Soltar cedo executa Quick. Segurar até 1,90 s dispara Full automaticamente. Dur
 
 ## Fase 3 — Curse Mark Unleashed
 
-**Nível 1.** Aos 50% de Storm surgem marcas no pescoço. Os limiares 65%, 80%, 90% e 100% adicionam marcas ao rosto, ombros, braços, torso e pernas no mesmo rig. Dano e movimento interpolam entre 0 e +8%/+5%. **Nível 2.** Ativação a 100%, duração inicial de 12 s, +10% de dano, +12% de movimento e multiplicador 1,0 nas recargas do kit. Usa reset de cooldowns e guarda do Awakening universal. A preparação atmosférica permanece válida.
+**Nível 1.** Aos 50% de Storm surgem marcas no pescoço. Os limiares 65%, 80%, 90% e 100% adicionam marcas ao rosto, ombros, braços, torso e pernas no mesmo rig. Dano e movimento interpolam entre 0 e +8%/+5%. **Nível 2.** Ativação a 100%, duração de 16 s após a pose de ativação, +10% de dano, +12% de movimento e multiplicador 1,0 nas recargas do kit. Usa reset de cooldowns e guarda do Awakening universal. A preparação atmosférica permanece válida.
 
 **M1 desperto.** Cursed Quick Draw, Predatory Flow e Dark Lightning Dance fazem 2, 3 e 5 contatos. Dark Thunder Execution encerra com 2, Cursed Ascension lança com 1, e Fallen Angel derruba com 2. As durações nominais são 0,65, 1,00, 1,50 e 0,95 s. As janelas das etapas 1–3 seguem o modelo base. A terceira etapa usa cerca de 1,69 s de orçamento de hitstun para suportar as aberturas de Onyx e Predator a partir da janela confirmada.
 
@@ -168,3 +168,9 @@ Para reproduzir o cenário de reconexão em duas máquinas, abra o jogo com `?la
 Os limites competitivos de alcance e dano, o comportamento sob latência em uma partida entre máquinas e o polimento audiovisual definitivo seguem para revisão posterior. Esquiva precisa permanece condicionada a suporte universal.
 
 Na revisão, `tsc --noEmit`, `npm run build`, `npm test` (176 testes) e `npm run test:browser` passaram. O Chrome verificou também a exibição e o consumo do selo Insight no HUD e a prévia sem aura de Awakening.
+
+## Equipamentos cosméticos
+
+O Multiverso oferece Discípulo de Orochimaru, Taka — Akatsuki, Dark Hebi e Hebi: Crimson na aba **Modelos**. Cada conjunto tem quatro peças, disponíveis também na aba **Equipamentos**, para cabeça, torso, corpo e Kusanagi. A Trilha do Hebi libera as quatro peças Crimson na última vitória. As peças também integram o catálogo de recompensas das caixas.
+
+A prévia de Awakening conserva a Marca da Maldição e as asas do Hebi. Os equipamentos acrescentam detalhes visuais, com ornamentos carmesim no peito e na Kusanagi do conjunto Crimson. Todas as peças usam os atributos, habilidades e hitboxes do Hebi Original.

@@ -61,7 +61,7 @@ const params = new URLSearchParams(window.location.search);
 const previewModel = params.get('model') as FighterId | null;
 const previewVfx = params.get('vfx') as PreviewVfx | null;
 const visualStudy = params.get('study');
-if (visualStudy && ['gojo', 'itadori', 'sukuna', 'simon', 'whitebeard', 'magalhaes'].includes(visualStudy)) {
+if (visualStudy && ['gojo-all', 'gojo-v3', 'gojo', 'itadori', 'sukuna', 'simon', 'whitebeard', 'magalhaes'].includes(visualStudy)) {
   void import('./gojoStudyPreview').then(({ runGojoStudyPreview }) => runGojoStudyPreview(visualStudy));
 } else if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;

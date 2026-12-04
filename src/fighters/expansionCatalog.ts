@@ -5,7 +5,8 @@ export type HeadPattern = 'scrub' | 'desert' | 'winter' | 'racer' | 'tricorn' | 
   | 'goggles' | 'ring' | 'slick' | 'scar' | 'tactical' | 'oni' | 'heian' | 'seal' | 'monocle' | 'worn' | 'pilot';
 export type CoatPattern = 'apron' | 'poncho' | 'parka' | 'racing' | 'asymmetric' | 'duster'
   | 'ceremony' | 'plate' | 'panels' | 'tattered' | 'sunburst' | 'hoodie' | 'jersey' | 'bomber'
-  | 'zipper' | 'yukata' | 'oversized' | 'ring' | 'gakuran' | 'shibuya' | 'tactical' | 'oni' | 'heian' | 'bound';
+  | 'zipper' | 'yukata' | 'oversized' | 'ring' | 'gakuran' | 'shibuya' | 'tactical' | 'oni' | 'heian' | 'bound'
+  | 'hebi_disciple' | 'hebi_taka' | 'hebi_dark' | 'hebi_crimson';
 export type LegPattern = 'medical' | 'travel' | 'winter' | 'race' | 'flared' | 'chaps' | 'ceremony' | 'plate'
   | 'servo' | 'ragged' | 'golden' | 'denim' | 'track' | 'casual' | 'jogger' | 'sandals'
   | 'cargo' | 'shorts' | 'school' | 'torn' | 'tactical' | 'hakama' | 'wrap';
@@ -14,7 +15,8 @@ export type MountPattern = 'traveler' | 'racing' | 'hunter' | 'royal' | 'cyber' 
 export type FistPattern = 'training' | 'mma' | 'reinforced' | 'exorcist' | 'talismans' | 'cyber' | 'calamity' | 'chains';
 export type AccessoryPattern = 'loose' | 'tail' | 'braids' | 'swept' | 'tied' | 'relaxed' | 'spiked' | 'slick' | 'undercut' | 'messy'
   | 'sheriff' | 'longbrim' | 'worn' | 'topper' | 'slit' | 'pilot' | 'monocle' | 'cowboy' | 'traveler' | 'scar';
-export type WeaponPattern = 'twin' | 'imperial' | 'anchor' | 'piston' | 'segmented' | 'helix';
+export type WeaponPattern = 'twin' | 'imperial' | 'anchor' | 'piston' | 'segmented' | 'helix'
+  | 'kusanagi_disciple' | 'kusanagi_taka' | 'kusanagi_dark' | 'kusanagi_crimson';
 
 export type ExpansionAppearance =
   | { kind: 'head'; pattern: HeadPattern }
@@ -49,6 +51,7 @@ const COL = {
 function outfit(fighterId: ThemeFighter, key: string, name: string, rarity: GearRarity, collection: string,
   base: number, trim: number, description: string,
   head: [HeadPattern, string, string], coat: [CoatPattern, string, string], legs: [LegPattern, string, string],
+  weapon?: [WeaponPattern, string, string],
 ): OutfitTheme {
   const id = `${fighterId}_${key}`;
   const create = (slot: GearSlot, label: string, details: string, appearance: ExpansionAppearance): ExpansionItem => {
@@ -60,6 +63,7 @@ function outfit(fighterId: ThemeFighter, key: string, name: string, rarity: Gear
     create('head', head[1], head[2], { kind: 'head', pattern: head[0] }),
     create('torso', coat[1], coat[2], { kind: 'coat', pattern: coat[0] }),
     create('body', legs[1], legs[2], { kind: 'legs', pattern: legs[0] }),
+    ...(weapon ? [create('weapon', weapon[1], weapon[2], { kind: 'weapon', pattern: weapon[0] })] : []),
   ] };
 }
 
@@ -200,7 +204,38 @@ export const ROSTER_OUTFITS: readonly OutfitTheme[] = [
     ['festival', 'Diadema Celeste', 'Diadema baixo com ornamentos facetados.'], ['sunburst', 'Manto do Comandante', 'Capa radial com medalhões.'], ['plate', 'Grevas do Comandante', 'Grevas com placas sobrepostas.']),
 ];
 
-export const EXPANSION_OUTFITS = [...GYRO_OUTFITS, ...ITADORI_OUTFITS, ...ROSTER_OUTFITS];
+const SASUKE_CRIMSON = outfit('sasuke', 'crimson', 'Hebi: Crimson', 'mythic', 'Hebi', 0x542234, 0xf47168,
+  'Traje vinho com lapelas angulares e ferragens carmesim. Recompensa da Trilha do Hebi.',
+  ['heian', 'Faixa Carmesim', 'Faixa escura com fecho carmesim.'],
+  ['hebi_crimson', 'Casaco Carmesim', 'Casaco vinho com lapelas e fecho angulares.'],
+  ['wrap', 'Perneiras Carmesim', 'Faixas de combate com acabamento vermelho.'],
+  ['kusanagi_crimson', 'Kusanagi Carmesim', 'Espada com guarda facetada e fio carmesim.']);
+
+export const SASUKE_CRIMSON_REWARD_IDS = SASUKE_CRIMSON.pieces.map(piece => piece.id);
+
+export const SASUKE_OUTFITS: readonly OutfitTheme[] = [
+  outfit('sasuke', 'disciple', 'Discípulo de Orochimaru', 'rare', 'Hebi', 0xd6cfce, 0x79549d,
+    'Túnica clara, lapelas abertas e obi de corda roxa.',
+    ['festival', 'Faixa do Discípulo', 'Faixa clara com ornamento roxo.'],
+    ['hebi_disciple', 'Túnica do Discípulo', 'Túnica clara com gola aberta.'],
+    ['sandals', 'Sandálias do Discípulo', 'Calças claras, sandálias e obi de corda.'],
+    ['kusanagi_disciple', 'Kusanagi do Discípulo', 'Espada prateada com guarda estreita.']),
+  outfit('sasuke', 'taka', 'Taka — Akatsuki', 'epic', 'Hebi', 0x201e2b, 0xe34a54,
+    'Manto longo de gola alta com nuvens vermelhas.',
+    ['street', 'Faixa da Taka', 'Faixa escura com placa vermelha.'],
+    ['hebi_taka', 'Manto Akatsuki', 'Manto com gola alta, fenda e emblemas em nuvem.'],
+    ['jogger', 'Calças da Taka', 'Peças escuras de corte estreito.'],
+    ['kusanagi_taka', 'Kusanagi da Taka', 'Espada de aço com guarda octogonal.']),
+  outfit('sasuke', 'dark', 'Dark Hebi', 'epic', 'Hebi', 0x29263c, 0xa281e5,
+    'Casaco assimétrico escuro com bainha irregular e detalhes violeta.',
+    ['tactical', 'Máscara Dark Hebi', 'Meia-máscara escura com presilhas violeta.'],
+    ['hebi_dark', 'Casaco Dark Hebi', 'Casaco assimétrico com reforço no ombro.'],
+    ['tactical', 'Botas Dark Hebi', 'Botas escuras e bolsos de combate.'],
+    ['kusanagi_dark', 'Kusanagi Dark Hebi', 'Espada escurecida com guarda diagonal.']),
+  SASUKE_CRIMSON,
+];
+
+export const EXPANSION_OUTFITS = [...GYRO_OUTFITS, ...ITADORI_OUTFITS, ...ROSTER_OUTFITS, ...SASUKE_OUTFITS];
 
 export function applyOutfitPieces(loadout: FighterLoadout, outfit: OutfitTheme): FighterLoadout {
   const next = { ...loadout };

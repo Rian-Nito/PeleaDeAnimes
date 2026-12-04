@@ -20,6 +20,7 @@ import { gojoSkillChoreography } from './fighters/gojo/combo';
 import { createSimonDrillSpiral } from './fighters/simonDrillSpiral';
 import { simonComboSpiral } from './fighters/simon/combo';
 import { executeReworkedSkill, reworkedPose } from './fighters/reworkedSkills';
+import { seaquakeTiming } from './fighters/whitebeard/seaquake';
 import { executeItadoriSkill } from './fighters/itadori/skills';
 import { selectChargeTier } from './fighters/sasuke/charge';
 import { executeHebiSkill, fireHebiDragon, hebiDragonCount } from './fighters/sasuke/skills';
@@ -41,6 +42,7 @@ export interface CombatCallbacks {
     environmental?: boolean,
     throwRelease?: boolean
   ) => void;
+  onComboEnd?: (defender: Fighter) => void;
   onLabContact?: (attacker: Fighter, defender: Fighter, contact: LabContact) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate', duration?: number) => void;
   onMeleeFinisher: (attacker: Fighter) => void;
@@ -61,6 +63,8 @@ export interface ExternalCombatModifiers {
 }
 
 const GRAVITY = -34;
+const M1_EXTRA_CONTACT_SCALING_WEIGHT = 0.5;
+const ULTIMATE_SCALING_FLOOR = 0.65;
 const M1_GUARD_DAMAGE_SCALE = 0.55;
 const COMBO_RECOVERY_HIT_LIMIT = 20;
 const BOSS_CONTROL_KNOCKBACK_MULT = 0.25;
@@ -329,7 +333,7 @@ export class Fighter {
     return this.state === 'ultimate' ? this.pendingMandaMark ?? this.guestMandaMark : undefined;
   }
   public get earnsStorm() {
-    return (!this.awakened || !!this.config.splitStormUltimates?.gainWhileAwakened) && this.stormExhaustionTimer <= 0;
+    return !this.awakened && this.stormExhaustionTimer <= 0;
   }
 
   public get preparedKirin() {
@@ -1165,7 +1169,7 @@ export class Fighter {
     const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
     const tracks = isCancel || wantsApproach;
     const chasesAir = tracks && distToOpp < AIR_CHASE_RANGE &&
-      (launcherCancel || opponentLaunched || (!this.onGround && !opponent.onGround && opponent.position.y > 0.35));
+      (launcherCancel || opponentLaunched || !this.onGround);
     const wings = this.awakened && this.hebi && (!this.onGround || chasesAir) ? this.hebi : undefined;
     if (wings?.wingDashSpent) return;
     const meterCost = isCancel && !wings ? 10 : 0;
@@ -1190,7 +1194,7 @@ export class Fighter {
     this.dashTracksTarget = tracks;
     this.dashRequiresAirborneTarget = launcherCancel;
     this.dashChasesAir = chasesAir;
-    this.dashContactPending = (this.dashTracksTarget || freeForward) && this.onGround && !this.dashChasesAir && !isCancel;
+    this.dashContactPending = (this.dashTracksTarget || freeForward) && !isCancel;
     if (!this.dashContactPending && !wings) this.invulnTimer = 0.14;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
@@ -1499,6 +1503,7 @@ export class Fighter {
           impactBudget: timeline.authored ? {
             damage: damageBudget, share: event.share, heavy: finisherStep,
             chip: impactPortion(Math.round(damageBudget * 0.12), event),
+            priorContacts: timeline.confirmedContacts,
           } : undefined,
           labTiming: cb.onLabContact ? {
             startup: Math.ceil(event.start * 60 - 1e-8),
@@ -1519,7 +1524,7 @@ export class Fighter {
       if (hitResult === 'hit' && this.towerBlackFlashFinisher && isFinisher) {
         vfx.spawnBlackFlashRays(opponent.position.clone().add(new THREE.Vector3(0, 1.8, 0)));
         sound.blackFlash();
-        this.stormGauge = Math.min(100, this.stormGauge + 12);
+        if (this.earnsStorm) this.stormGauge = Math.min(100, this.stormGauge + 12);
         cb.onImpactFrame(0.055);
         cb.onShake(0.5);
         cb.onHitstop(0.08);
@@ -1528,6 +1533,7 @@ export class Fighter {
       timeline.blocked ||= hitResult === 'blocked';
       this.attackConnected ||= hitResult === 'hit';
       if (hitResult === 'hit') {
+        timeline.confirmedContacts++;
         timeline.lastConfirmedEvent = event.definition.id;
         timeline.hitstunUntil ??= hitstunUntil;
         if (stepData.hitRecoveryCap !== undefined) {
@@ -2128,8 +2134,9 @@ export class Fighter {
       }
       case 'drill_rush': {
         sound.drill();
-        this.velocity.x = forward.x * 38;
-        this.velocity.z = forward.z * 38;
+        const speed = skill.groundLungeSpeed ?? 38;
+        this.velocity.x = forward.x * speed;
+        this.velocity.z = forward.z * speed;
         this.invulnTimer = 0.12;
         vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
         vfx.spawnProjectile({
@@ -2443,7 +2450,7 @@ export class Fighter {
       vfx,
       cb,
       false,
-      { hitstun: sequence.cinematicHitstun, ultimateHit: this.gyro || kirin ? true : undefined,
+      { hitstun: sequence.cinematicHitstun, ultimateHit: true,
         groundEnder: kirin, hitstop: kirin ? hebiUltTuning.kirin.hitstop : undefined }
     );
     if (result === 'hit' && this.gyro) target.applyGyroAging();
@@ -2532,7 +2539,7 @@ export class Fighter {
       false,
       {
         guardDamage: mark ? hebiUltTuning.manda.guardDamage : sequence.guardDamage,
-        ultimateHit: this.gyro || hebi ? true : !isTrueUlt && !!sequence.baseFollowup,
+        ultimateHit: true,
         hitstun: isTrueUlt ? sequence.awakenedOpeningHitstun : sequence.baseHitstun,
         hitstop: mark ? hebiUltTuning.manda.hitstop : undefined,
       }
@@ -2716,7 +2723,7 @@ export class Fighter {
       detached?: boolean;
       preserveGroundKnockdown?: boolean;
       forceRecovery?: boolean;
-      impactBudget?: { damage: number; share: number; heavy: boolean; chip: number };
+      impactBudget?: { damage: number; share: number; heavy: boolean; chip: number; priorContacts?: number };
       feelScale?: number;
       hitstop?: number;
       impactSparks?: number;
@@ -2855,10 +2862,12 @@ export class Fighter {
       this.comboRecoveryResetTimer = 1.6;
     }
 
-    const isUltHit = hitProperties?.ultimateHit || (!budget && rawDamage >= 240);
-    const rawScale = 1 - Math.max(0, this.hitsTakenInCombo - 4) * 0.12;
+    const isUltHit = hitProperties?.ultimateHit === true;
+    const scalingDepth = this.hitsTakenInCombo -
+      (budget?.priorContacts ?? 0) * (1 - M1_EXTRA_CONTACT_SCALING_WEIGHT);
+    const rawScale = 1 - Math.max(0, scalingDepth - 4) * 0.12;
     const scaleMult = hitProperties?.throwRelease ? 1 : isUltHit
-      ? Math.max(0.75, rawScale) // Garante pelo menos 75% do dano da Ult mesmo no fim de combos longos
+      ? Math.max(ULTIMATE_SCALING_FLOOR, rawScale)
       : Math.max(0.35, rawScale);
     const nominalDamage = Math.max(
       budget ? 0 : 8,
@@ -3330,11 +3339,9 @@ export class Fighter {
       this.launchCeilingTimer = Math.max(0, this.launchCeilingTimer - dt);
       if (this.launchCeilingTimer === 0) this.launchCeilingY = Number.POSITIVE_INFINITY;
     }
-    if (!heldByHebi && this.comboRecoveryResetTimer > 0) {
-      this.comboRecoveryResetTimer -= dt;
-      if (this.comboRecoveryResetTimer <= 0 && this.state !== 'hitstun' && this.state !== 'knockdown') {
-        this.hitsTakenInCombo = 0;
-      }
+    if (!heldByHebi) {
+      this.comboRecoveryResetTimer = Math.max(0, this.comboRecoveryResetTimer - dt);
+      if (this.comboRecoveryResetTimer === 0 && this.canAct()) this.hitsTakenInCombo = 0;
     }
     if (this.hitsTakenInCombo > 0 && (heldByHebi || this.state === 'hitstun' || this.state === 'knockdown')) {
       this.comboLockElapsed += dt;
@@ -3368,10 +3375,10 @@ export class Fighter {
       this.stormExhaustionTimer = Math.max(0, this.stormExhaustionTimer - dt);
     }
 
-    // Awakening countdown
-    if (this.awakened) {
+    // The empowered kit gets its full duration once the activation recovery ends.
+    if (this.awakened && this.state !== 'awakening') {
       this.awakeningTimer -= dt;
-      if (this.awakeningTimer <= 0) {
+      if (this.awakeningTimer <= 1e-8) {
         this.awakened = false;
         this.awakeningTimer = 0;
         this.stormExhaustionTimer = 4.0;
@@ -3624,6 +3631,7 @@ export class Fighter {
       this.getupElapsed = 0;
     }
     const canCollideWithBody = !!this.committedSkill || !!this.chargeStatus ||
+      (this.state === 'skill' && this.onGround && !!this.activeSkillCast?.definition.groundLungeSpeed) ||
       this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
       this.state === 'jump' || (this.state === 'ultimate' && this.gyro?.mounted) || this.appliedGroundBrake;
     if (this.stateTimer > 0) {
@@ -3635,6 +3643,8 @@ export class Fighter {
         }
         if (this.state === 'knockdown') {
           this.hitsTakenInCombo = 0;
+          this.comboRecoveryResetTimer = 0;
+          this.comboLockElapsed = 0;
           if (this.pendingGetupAfterKnockdown) {
             this.pendingGetupAfterKnockdown = false;
             this.state = 'getup';
@@ -3644,8 +3654,15 @@ export class Fighter {
           } else {
             this.invulnTimer = 0;
             this.state = this.onGround ? 'idle' : 'jump';
+            cb.onComboEnd?.(this);
           }
         } else if (this.state !== 'block') {
+          if (this.state === 'hitstun' || this.state === 'getup' || this.state === 'roll') {
+            this.hitsTakenInCombo = 0;
+            this.comboRecoveryResetTimer = 0;
+            this.comboLockElapsed = 0;
+            cb.onComboEnd?.(this);
+          }
           if (this.state === 'getup') this.invulnTimer = 0;
           this.state = this.onGround ? 'idle' : 'jump';
         }
@@ -4012,8 +4029,8 @@ export class Fighter {
       animatePoseAt(this.rig, reworked, phase, dt);
       const fists = this.rig.quakeFists;
       if (fists && this.activeSkillId === 'seaquake') {
-        fists[1].visible = phase >= -0.4 && phase < 0.08;
-        fists[0].visible = phase >= 0.08 && phase < 0.24;
+        fists[1].visible = phase >= -0.4 && phase < seaquakeTiming.launch;
+        fists[0].visible = phase >= seaquakeTiming.launch && phase < seaquakeTiming.launch + 0.14;
       }
       return;
     }

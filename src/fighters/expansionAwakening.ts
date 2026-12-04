@@ -5,6 +5,8 @@ import type { MountedGearHandle } from './gearMeshes';
 import type { FighterRig } from './models';
 import type { PaletteChannel } from './paletteChannels';
 import { createBallAwakening } from './gyro/steelBallVisual';
+import { faceOutfitFit, fitOutfitSocket } from './appearance/outfitFit';
+import { chamferedBlock } from './shared/chamferedProfile';
 
 const OPEN_FACE = new Set(['scrub', 'tracker', 'visor', 'tactical', 'sport', 'goggles', 'slit', 'pilot', 'monocle']);
 const MASKS = new Set(['hood', 'oni', 'specter', 'seal']);
@@ -66,7 +68,7 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
     const group = new THREE.Group();
     group.name = `${item.id}-awakened`;
     group.visible = false;
-    if (rig.fighterId === 'whitebeard' && kind === 'coat' && parent === rig.body) group.scale.set(1.57, 1, 1.46);
+    fitOutfitSocket(rig, parent, group, kind);
     parent.add(group);
     roots.push(group);
     return (geometry: THREE.BufferGeometry, channel: PaletteChannel, x: number, y: number, z: number,
@@ -91,12 +93,12 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
     const add = at(rig.body);
     const y = rig.leftArm.position.y + .11;
     const channel: PaletteChannel = ['scrub', 'tracker', 'tactical'].includes(pattern) ? 'mask.primary' : 'glasses.frame';
-    for (const side of [-1, 1]) add(new THREE.BoxGeometry(.154, .075, .05), channel,
+    for (const side of [-1, 1]) add(chamferedBlock(.154, .075, .05), channel,
       side * .127, y, .196, false, true).rotation.z = side * .23;
     add(diamond(.049), 'awakening.trim', 0, y, .223, true);
   } else if ((kind === 'head' || kind === 'accessory') && action === 'transform' && pattern !== 'slick') {
     const add = at(rig.head);
-    const y = rig.fighterId === 'gyro' ? .201 : -.047;
+    const y = faceOutfitFit(rig).eyes - .073;
     for (const side of [-1, 1]) {
       const fragment = add(diamond(pattern === 'hood' ? .126 : .085), 'mask.primary',
         side * .273, y + .028, -.057, false, true);
@@ -109,8 +111,16 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
     const add = at(rig.body);
     const y = rig.leftArm.position.y;
     const gyro = rig.fighterId === 'gyro';
-    const depth = gyro ? .323 : .367;
-    if (pattern === 'bound' || pattern === 'tattered') {
+    const depth = rig.fighterId === 'sasuke' ? .268 : gyro ? .323 : .367;
+    if (pattern === 'hebi_crimson') {
+      for (const side of [-1, 1]) for (let index = 0; index < 3; index++) {
+        const shard = add(diamond(.057 - index * .009), 'awakening.trim',
+          side * (.147 + index * .048), y - .28 + index * .09, depth - index * .011, true);
+        shard.scale.set(.62, 1.64, .35);
+        shard.rotation.z = -side * .45;
+        remember(shard, side);
+      }
+    } else if (pattern === 'bound' || pattern === 'tattered') {
       for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
         const shard = add(pattern === 'bound' ? arch(.072 - i * .009, 2.1) : diamond(.069 - i * .01),
           'awakening.trim', side * (.342 + i * .065), y - .18 - i * .093, -.229 - i * .082, true);
@@ -144,7 +154,7 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
           shard.userData.keepFormColor = true;
         }
         if (pattern === 'panels' || pattern === 'zipper' || pattern === 'shibuya') {
-          add(new THREE.BoxGeometry(.037, .247, .025), 'awakening.trim', side * .293, y -.268, depth -.021, true)
+          add(chamferedBlock(.037, .247, .025), 'awakening.trim', side * .293, y -.268, depth -.021, true)
             .rotation.z = side * .27;
         }
       }
@@ -163,10 +173,12 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
   } else if (kind === 'weapon' && rig.weapon) {
     const add = at(rig.weapon);
     const bisento = rig.fighterId === 'whitebeard';
-    const count = pattern === 'anchor' || pattern === 'helix' ? 3 : 2;
+    const kusanagi = rig.fighterId === 'sasuke';
+    const count = ['anchor', 'helix', 'kusanagi_crimson'].includes(pattern) ? 3 : 2;
     for (let index = 0; index < count; index++) {
-      const flare = add(arch(bisento ? .14 + index * .037 : .2 - index * .039, 3.8), 'awakening.weapon',
-        0, bisento ? 1.49 + index * .164 : -.12 - index * .154, 0, true);
+      const radius = kusanagi ? .083 - index * .012 : bisento ? .14 + index * .037 : .2 - index * .039;
+      const height = kusanagi ? -.23 - index * .31 : bisento ? 1.49 + index * .164 : -.12 - index * .154;
+      const flare = add(arch(radius, 3.8), 'awakening.weapon', 0, height, 0, true);
       flare.rotation.set(bisento ? .16 : Math.PI * .5, .38 * index, 1.15 * index);
     }
   } else if (item.appearance.kind === 'ball') {
@@ -202,7 +214,11 @@ export function mountExpansionAwakening(rig: FighterRig, item: ExpansionItem, ha
         if ((kind === 'hair' || pattern === 'slick') && awakened) root.scale.y *= 1.17;
         if (kind === 'head' && pattern === 'slick') root.visible = !rig.mountedMeshIds?.hair;
         if ((kind === 'head' || kind === 'accessory') && MASKS.has(pattern)) root.visible = !awakened;
-        if (kind === 'fists' && action === 'transform' && awakened) root.scale.set(1.10, .88, 1.10);
+        if (kind === 'fists' && action === 'transform' && awakened) {
+          root.scale.x *= 1.10;
+          root.scale.y *= .88;
+          root.scale.z *= 1.10;
+        }
       });
     },
     update(dt, elapsed) {

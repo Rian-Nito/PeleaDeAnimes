@@ -1,4 +1,5 @@
 import { TowerDefinition, TowerModifier, TowerModifierId } from './types';
+import { SASUKE_CRIMSON_REWARD_IDS } from '../fighters/expansionCatalog';
 
 export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   none: {
@@ -113,7 +114,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   {
     id: 'tower_hebi', name: 'TRILHA DO HEBI', subtitle: 'Duelos de conversão, defesa e resistência a controle',
     permanent: true, themeColor: '#a78bfa', rotationSeconds: 3600, recommendedFighter: 'sasuke',
-    rewardGearIds: [], bonusXpOnClear: 200,
+    rewardGearIds: SASUKE_CRIMSON_REWARD_IDS, bonusXpOnClear: 200,
     stages: [
       { stageNumber: 1, title: 'O desafio do feiticeiro', opponentId: 'itadori', difficulty: 'normal', modifierId: 'none' },
       { stageNumber: 2, title: 'O peso do impacto', opponentId: 'whitebeard', difficulty: 'hard', modifierId: 'heavy_impact' },

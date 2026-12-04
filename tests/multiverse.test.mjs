@@ -21,7 +21,7 @@ const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
 const { getAwakeningRule } = await vite.ssrLoadModule('/src/fighters/awakeningAppearance.ts');
-const { EXPANSION_OUTFITS, EXPANSION_PIECES } = await vite.ssrLoadModule('/src/fighters/expansionCatalog.ts');
+const { EXPANSION_OUTFITS, EXPANSION_PIECES, SASUKE_OUTFITS } = await vite.ssrLoadModule('/src/fighters/expansionCatalog.ts');
 const { getSteelBallStyle, createBallSurface } = await vite.ssrLoadModule('/src/fighters/gyro/steelBallVisual.ts');
 const { POWER_PROFILES, getPowerProfile, resolvePowerAppearance } = await vite.ssrLoadModule('/src/fighters/powerCatalog.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
@@ -218,8 +218,8 @@ test('each catalog piece mounts renderable geometry on the existing fighter rig 
 });
 
 test('all expansion outfit recipes form distinct coats and never equip locked pieces', () => {
-  assert.equal(EXPANSION_OUTFITS.length, 40);
-  assert.equal(EXPANSION_PIECES.length, 170);
+  assert.equal(EXPANSION_OUTFITS.length, 44);
+  assert.equal(EXPANSION_PIECES.length, 186);
   assert.ok(EXPANSION_PIECES.every(piece => MULTIVERSE_REWARDS.some(item => item.id === piece.id)));
   const signatures = new Set();
   for (const outfit of EXPANSION_OUTFITS) {
@@ -247,6 +247,55 @@ test('all expansion outfit recipes form distinct coats and never equip locked pi
   for (const piece of profile.pieces) assert.equal(look[piece.slot], piece.id);
 });
 
+test('V3 costume soles meet the ground on each fitted rig and release shared materials once', () => {
+  const seen = new Set();
+  for (const outfit of EXPANSION_OUTFITS) {
+    const legs = outfit.pieces.find(piece => piece.slot === 'body');
+    if (!legs) continue;
+    const rig = buildFighterRig(outfit.fighterId);
+    applyFighterLoadout(rig, { ...empty, body: legs.id });
+    rig.root.updateMatrixWorld(true);
+    const handle = rig.mountedGear.body;
+    const shins = handle.roots.filter(root => root.parent === rig.leftShin || root.parent === rig.rightShin);
+    assert.equal(shins.length, 2, legs.id);
+    const releases = new Map();
+    for (const shin of shins) {
+      const sole = shin.children.find(part => part.userData.paletteChannel === 'footwear.details');
+      assert.ok(sole, legs.id);
+      const bounds = new Box3().setFromObject(sole, true);
+      assert.ok(Math.abs(bounds.min.y) < .001 && bounds.max.z > .15,
+        `${legs.id} has sole floor ${bounds.min.y} and toe ${bounds.max.z}`);
+      if (!releases.has(sole.material)) {
+        releases.set(sole.material, 0);
+        sole.material.addEventListener('dispose', () => releases.set(sole.material, releases.get(sole.material) + 1));
+      }
+    }
+    assert.equal(releases.size, 1, legs.id);
+    applyFighterLoadout(rig);
+    assert.ok(shins.every(root => root.parent === null), legs.id);
+    assert.ok([...releases.values()].every(count => count === 1), legs.id);
+    disposeObject3D(rig.root);
+    seen.add(outfit.fighterId);
+  }
+  assert.ok(seen.has('gojo') && seen.has('whitebeard') && seen.has('gyro') && seen.has('sasuke'));
+});
+
+test('Magalhães follows the animated weapon socket and restores the bisento on removal', () => {
+  const rig = buildFighterRig('whitebeard');
+  const originals = [...rig.weapon.children];
+  applyFighterLoadout(rig, { ...empty, weapon: 'wb_magal_weapon' });
+  const barbell = rig.mountedGear.weapon.roots[0];
+  assert.equal(barbell.parent, rig.weapon);
+  assert.equal(rig.weapon.visible, true);
+  assert.ok(originals.every(child => !child.visible));
+  rig.setAwakened(true);
+  assert.equal(rig.mountedGear.weapon.awakening.roots[0].parent, barbell);
+  applyFighterLoadout(rig);
+  assert.equal(barbell.parent, null);
+  assert.ok(originals.every(child => child.visible));
+  disposeObject3D(rig.root);
+});
+
 test('eight Steel Ball silhouettes keep the reference radius and run the original phase presentation', () => {
   const ids = GEAR_CATALOG.filter(item => item.slot === 'steelBall').map(item => item.id);
   assert.equal(ids.length, 8);
@@ -269,6 +318,8 @@ test('eight Steel Ball silhouettes keep the reference radius and run the origina
     assert.equal(fighter.rig.mountedMeshIds.steelBall, id);
     assert.equal(fighter.rig.holsteredSteelBalls.length, 2);
     assert.ok(fighter.rig.handBall.getObjectByName(id));
+    const stockBelt = fighter.rig.body.getObjectByName('gyro-base-belt-balls');
+    assert.equal(stockBelt.visible, false);
     for (const phase of ['guided', 'falling', 'rolling', 'setup', 'recall', 'return', 'golden', 'breaker']) {
       fighter.gyro.applySnapshot({ stock: 1, mounted: true, balls: [{ id: 1, phase, position: [0, 1, 1], velocity: [0, 0, 0], warning: false }] });
       assert.equal(fighter.gyro.stock, 1);
@@ -456,6 +507,45 @@ test('a tower only grants a box on final clear and records it with existing rewa
   assert.ok(saved.xp > 240);
   assert.ok(saved.unlockedGearIds.includes('gojo_cyber_torso'));
   assert.ok(saved.unlockedGearIds.includes('mv_legacy_palette_gojo_cyber_torso'));
+});
+
+test('Hebi tower unlocks Crimson on final clear and its four pieces survive a save reload', () => {
+  storageWith();
+  const progress = loadProgression();
+  const crimson = SASUKE_OUTFITS.find(outfit => outfit.id === 'sasuke_crimson');
+  const tower = new TowerManager();
+  tower.startRun('tower_hebi');
+  while (tower.getCurrentStage().stageNumber < tower.getCurrentTower().stages.length) {
+    assert.ok(tower.completeCurrentStage(progress).nextStage);
+    assert.equal(equipExpansionOutfit('sasuke', crimson.id, progress), false);
+  }
+  assert.equal(tower.completeCurrentStage(progress).rewardSummary.box, 'silver');
+  assert.equal(equipExpansionOutfit('sasuke', crimson.id, loadProgression()), true);
+  const look = getFighterLoadout('sasuke', loadProgression());
+  for (const piece of crimson.pieces) assert.equal(look[piece.slot], piece.id);
+
+  const scene = new Scene();
+  const classic = new Fighter(0, FIGHTER_CONFIGS.sasuke, scene, new Vector3());
+  const equipped = new Fighter(1, FIGHTER_CONFIGS.sasuke, scene, new Vector3(), 'default', look);
+  const { rig } = equipped;
+  for (const awakened of [false, true]) {
+    for (const fighter of [classic, equipped]) {
+      fighter.awakened = awakened;
+      fighter.rig.setAwakened(awakened);
+    }
+    assert.equal(equipped.maxHp, classic.maxHp);
+    assert.equal(equipped.hurtboxScale, classic.hurtboxScale);
+    assert.equal(equipped.activeSkills, classic.activeSkills);
+    assert.equal(rig.body.getObjectByName('hebi-wing-left').visible, awakened);
+    assert.equal(rig.mountedGear.weapon.roots[0].parent, rig.weapon);
+    assert.equal(rig.mountedGear.weapon.awakening.roots[0].visible, awakened);
+    assert.equal(rig.body.getObjectByName('sasuke-base-torso').visible, false);
+  }
+  applyFighterLoadout(rig);
+  assert.equal(rig.body.getObjectByName('sasuke-base-torso').visible, true);
+  assert.ok(rig.weapon.children.every(part => part.visible));
+  disposeObject3D(rig.root);
+  disposeObject3D(classic.rig.root);
 });
 
 test('old saves, wrong-character IDs and full skins use compatible appearance after reload', () => {

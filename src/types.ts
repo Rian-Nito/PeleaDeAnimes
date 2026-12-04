@@ -279,6 +279,7 @@ export interface SkillDef {
   projectileGuardDuration?: number;
   hitstun?: number;
   knockback?: number;
+  groundLungeSpeed?: number;
   description: string;
   color: number;
   startup: number;
@@ -393,7 +394,7 @@ export interface FighterConfig {
   dashSpeedMult?: number;
   formsPending?: boolean;
   ultimatesPending?: boolean;
-  splitStormUltimates?: { standardCost: number; maximumCost: number | 'awakening'; gainWhileAwakened: boolean };
+  splitStormUltimates?: { standardCost: number; maximumCost: number | 'awakening' };
   atmosphericPreparationDuration?: number;
   restrictM1Assist?: boolean;
   combatInsight?: {

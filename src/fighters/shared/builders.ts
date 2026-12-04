@@ -24,6 +24,7 @@ export interface ArticulatedLimbOptions {
   endIsSecondary?: boolean;
   sculptedProfileSegments?: number;
   arcadeShape?: boolean;
+  geometry?: { upper: THREE.BufferGeometry; lower: THREE.BufferGeometry; end: THREE.BufferGeometry };
 }
 
 export function toonMat(
@@ -92,7 +93,7 @@ export function buildArticulatedLimb(
   const half = len * 0.5;
 
   const profileSegments = opts?.sculptedProfileSegments;
-  const upperGeo = profileSegments ? new THREE.LatheGeometry([
+  const upperGeo = opts?.geometry?.upper ?? (profileSegments ? new THREE.LatheGeometry([
     new THREE.Vector2(0, -half - rMid * 0.4),
     new THREE.Vector2(rMid * (opts?.arcadeShape ? 0.92 : 0.78), -half - rMid * 0.18),
     new THREE.Vector2(rMid, -half * 0.82),
@@ -103,7 +104,7 @@ export function buildArticulatedLimb(
   ], profileSegments) : mergeParts([
     { geo: new THREE.SphereGeometry(rTop * 1.06, 10, 8), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rTop, rMid, half, 12), pos: [0, -half * 0.5, 0] },
-  ]);
+  ]));
   const upperMesh = new THREE.Mesh(upperGeo, upperMat);
   upperMesh.castShadow = true;
   tagPart(upperMesh, opts?.upperSlot ?? slot, { isSkin: opts?.upperIsSkin,
@@ -114,7 +115,7 @@ export function buildArticulatedLimb(
   lowerGroup.position.y = -half;
   upperGroup.add(lowerGroup);
 
-  const lowerGeo = profileSegments ? new THREE.LatheGeometry([
+  const lowerGeo = opts?.geometry?.lower ?? (profileSegments ? new THREE.LatheGeometry([
     new THREE.Vector2(0, -half * 0.95),
     new THREE.Vector2(rBot, -half * 0.87),
     new THREE.Vector2(rBot * 0.96, -half * 0.68),
@@ -125,7 +126,7 @@ export function buildArticulatedLimb(
   ], profileSegments) : mergeParts([
     { geo: new THREE.SphereGeometry(rMid * 1.02, 10, 8), pos: [0, 0, 0] },
     { geo: new THREE.CylinderGeometry(rMid, rBot, half * 0.88, 12), pos: [0, -half * 0.44, 0] },
-  ]);
+  ]));
   const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
   lowerMesh.castShadow = true;
   tagPart(lowerMesh, slot, { isSkin: opts?.lowerIsSkin,
@@ -133,10 +134,10 @@ export function buildArticulatedLimb(
   lowerGroup.add(opts?.arcadeShape ? lowerMesh : addNormalOutline(lowerMesh, profileSegments ? 0.009 : 0.02));
 
   if (isLeg) {
-    const bootGeo = opts?.arcadeShape ? createArcadeBoot(half, rBot) : mergeParts([
+    const bootGeo = opts?.geometry?.end ?? (opts?.arcadeShape ? createArcadeBoot(half, rBot) : mergeParts([
       { geo: new THREE.CylinderGeometry(rBot * 1.22, rBot * 1.1, 0.14, 10), pos: [0, -half * 0.72, 0] },
       { geo: new THREE.CapsuleGeometry(rBot * 1.12, 0.22, 6, 10), pos: [0, -half * 0.92, 0.11], rot: [Math.PI / 2, 0, 0] },
-    ]);
+    ]));
     const bootMesh = new THREE.Mesh(bootGeo, endMat);
     bootMesh.castShadow = true;
     tagPart(bootMesh, slot, { isSkin: opts?.endIsSkin, isSecondary: opts?.endIsSecondary, paletteChannel: 'footwear.primary' });
@@ -144,7 +145,7 @@ export function buildArticulatedLimb(
     return { upperGroup, lowerGroup, upperMesh, lowerMesh, endMesh: bootMesh };
   } else {
     const handScale = rBot / 0.095;
-    const handGeo = createSculptedHandGeometry(handScale, isRight);
+    const handGeo = opts?.geometry?.end ?? createSculptedHandGeometry(handScale, isRight);
     const handMesh = new THREE.Mesh(handGeo, endMat);
     handMesh.position.y = -half * 0.88;
     handMesh.castShadow = true;
@@ -178,6 +179,7 @@ export function buildAnimeHead(
   radius = 0.3,
   angular = false,
   definedJaw = false,
+  skullGeometry?: THREE.BufferGeometry,
 ): { headGroup: THREE.Group; eyesGroup: THREE.Group } {
   const headGroup = new THREE.Group();
 
@@ -190,7 +192,7 @@ export function buildAnimeHead(
     new THREE.Vector2(radius * 0.65, radius * 0.92),
     new THREE.Vector2(0.0, radius * 1.02),
   ];
-  const skullGeo = new THREE.LatheGeometry(headPts, angular ? 10 : 18);
+  const skullGeo = skullGeometry ?? new THREE.LatheGeometry(headPts, angular ? 10 : 18);
   const skull = new THREE.Mesh(skullGeo, skinMat);
   skull.castShadow = true;
   tagPart(skull, 'head', { isSkin: true });

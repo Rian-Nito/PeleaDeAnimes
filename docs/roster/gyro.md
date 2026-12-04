@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | Guided Spin | 0,22 / 0,25 s | 8 s ao assentar | 88 em voo |
 | 2 | Resonant Recall | 0,28 / 0,35 s | 18 s | 62 por bola |
-| 3 | Valkyrie Ride | 0,22 s para montar ou 0,32 s para desmontar / 0,42 s de recuperação | 15 s após desmontar | 0 |
+| 3 | Valkyrie Ride | 0,18 s para montar ou 0,32 s para desmontar / 0,42 s de recuperação | 15 s após desmontar | 0 |
 | 4 | Golden Spin | 0,34 / 0,52 s | 20 s | 138 direto, 52 por ricochete |
 
 O estoque tem duas unidades e a arena aceita oito bolas persistentes por Gyro. A bola causa 30 de dano nominal assim que começa a rolar no chão e continua perigosa quando assentada. O vento sinaliza um volume com raio de 1,12 e alcance vertical de cerca de 3 unidades a partir do piso. O contato passivo usa intervalo compartilhado de 0,36 s, ou 0,24 s contra um defensor caído. Os primeiros pulsos preservam a queda. O terceiro pulso consecutivo ejeta o alvo com a proteção normal de recuperação, antecipada se a sequência atingir o limite universal. O defensor pode rolar para sair. Bolas assentadas piscam nos 5 s finais da permanência de 30 s. O retorno automático é inofensivo. Durante o Recall, o vórtice dobra o raio para 2,24 e alcança cerca de 4,6 unidades acima do chão. Golden Spin ativa bolas rolando ou assentadas a até 2,4 unidades da sua trajetória horizontal, com tolerância vertical de 3,6 unidades acima da bola. As bolas passam a perseguir o alvo sem consumir estoque.
@@ -25,7 +25,7 @@ O finisher para baixo dá ao Gyro até 0,32 s de recuperação após confirmar. 
 
 Valkyrie aumenta a velocidade em 35% e a hurtbox em 38%, com resposta direcional mais lenta. Atingir Gyro com lançamento forte, queda ou captura remove a montaria. O cavalo usa o HP do lutador.
 
-Ao montar, Valkyrie arranca por 0,36 s na direção da velocidade horizontal ao apertar a skill. Em neutro, usa a direção em que Gyro está virado. A velocidade cai de 34 para 10 unidades/s. Os primeiros 0,15 s da arrancada protegem Gyro de impactos. A preparação de 0,22 s e o fim da arrancada podem ser punidos. O movimento respeita a colisão corporal e a borda da arena.
+Ao montar, Valkyrie arranca por 0,36 s na direção da velocidade horizontal ao apertar a skill. Em neutro, usa a direção em que Gyro está virado. A velocidade cai de 34 para 10 unidades/s. Os primeiros 0,18 s da arrancada protegem Gyro de impactos. A preparação de 0,18 s e o fim da arrancada podem ser punidos. O movimento respeita a colisão corporal e a borda da arena.
 
 ## Awakening e Ultimates
 

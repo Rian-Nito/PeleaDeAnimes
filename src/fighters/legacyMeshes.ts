@@ -3,6 +3,8 @@ import type { GearMeshFactory, MountedGearHandle } from './gearMeshes';
 import type { FighterRig } from './models';
 import { RECOLOR_MIGRATIONS, type RecolorId } from './legacyAppearance';
 import type { PaletteChannel } from './paletteChannels';
+import { footwearFloor } from './appearance/outfitFit';
+import { chamferedBand, chamferedBlock, chamferedProfile } from './shared/chamferedProfile';
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const tube = (top: number, base: number, h: number, sides = 8) => new THREE.CylinderGeometry(top, base, h, sides);
@@ -31,7 +33,8 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
       let material = materials.get(channel);
       if (!material) {
         const color = channel === 'skin.base' ? 0xdca781 : trim ? detail : base;
-        material = new THREE.MeshPhongMaterial({ color, flatShading: true, shininess: trim ? 22 : 7 });
+        material = new THREE.MeshPhongMaterial({ color, flatShading: true, specular: trim ? 0x222222 : 0x0d0d0d,
+          shininess: trim ? 19 : 8 });
         materials.set(channel, material);
       }
       const mesh = new THREE.Mesh(geometry, material);
@@ -55,15 +58,18 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
 
   function cuffs(r: number, length: number, build: (add: Add, side: number) => void) {
     both([rig.leftForearm, rig.rightForearm], (add, side) => {
-      add(tube(r * 1.04, r, length, 6), 'gloves.primary', 0, -0.33, 0);
+      add(chamferedBand(r, r * .90, length, r * .29, 1.08), 'gloves.primary', 0, -.33, 0);
       build(add, side);
     });
   }
 
   function legCovers(r: number, y: number, h: number, sides: number, build: (add: Add, side: number) => void) {
     both([rig.leftShin, rig.rightShin], (add, side) => {
-      add(tube(r * 1.08, r, h, sides), 'footwear.primary', 0, y, 0);
-      build(add, side);
+      const floor = footwearFloor(rig, side < 0 ? rig.leftShin : rig.rightShin);
+      const anchored: Add = (geometry, channel, x, height, z, trim) =>
+        add(geometry, channel, x, height + floor + .48, z, trim);
+      anchored(chamferedBand(r, r * .89, h, r * (sides === 6 ? .29 : .36), 1.08), 'footwear.primary', 0, y, 0);
+      build(anchored, side);
     });
   }
 
@@ -73,18 +79,21 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
         replaced.push(...limb.children.filter(part => part instanceof THREE.Mesh));
       }
       both([rig.leftLeg, rig.rightLeg], (add) => {
-        add(tube(.200, .145, .32, 8), 'skin.base', 0, -.36, 0);
-        add(tube(.239, .225, .37, 8), 'lowerBody.primary', 0, -.14, 0).scale.z = .85;
-        add(tube(.227, .218, .047, 8), 'lowerBody.details', 0, -.335, 0, true).scale.z = .85;
+        add(tube(.190, .145, .32, 8), 'skin.base', 0, -.36, 0).scale.z = .88;
+        add(chamferedProfile([[-.185, .224, .195, .065], [-.071, .234, .197, .067],
+          [.098, .239, .200, .069], [.185, .216, .182, .063]]), 'lowerBody.primary', 0, -.14, 0);
+        add(chamferedBand(.229, .201, .047, .063, 1.03), 'lowerBody.details', 0, -.335, 0, true);
       });
       both([rig.leftShin, rig.rightShin], (add) => {
         add(tube(.155, .116, .423, 8), 'skin.base', 0, -.181, 0);
-        add(box(.31, .073, .359), 'footwear.details', 0, -.441, .081, true);
+        add(chamferedBlock(.31, .073, .359), 'footwear.details', 0, footwearFloor(rig) + .0365, .081, true);
         add(plate([[-.142, -.04], [.142, -.04], [.11, .072], [-.098, .11]], .168), 'footwear.primary', 0, -.389, .082);
       });
       break;
     }
     case 'wb_admiral_head': {
+      const cap = rig.head.getObjectByName('whitebeard-base-bandana');
+      if (cap) replaced.push(cap);
       const add = socket(rig.head);
       add(tube(0.293, 0.347, 0.205, 9), 'hat.primary', 0, 0.26, 0);
       add(tube(0.347, 0.347, 0.055, 9), 'hat.details', 0, 0.185, 0, true);
@@ -93,6 +102,8 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
       break;
     }
     case 'wb_magma_head': {
+      const cap = rig.head.getObjectByName('whitebeard-base-bandana');
+      if (cap) replaced.push(cap);
       const add = socket(rig.head);
       add(tube(.32, .36, .19, 6), 'hat.primary', 0, .24, -.02);
       for (const side of [-1, 1]) {
@@ -172,9 +183,11 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
       const shoulderY = rig.leftArm.position.y;
       const whitebeard = rig.fighterId === 'whitebeard';
       const front = whitebeard ? .47 : .355;
-      const collar = add(tube(whitebeard ? .31 : .216, whitebeard ? .44 : .30, id === 'gojo_cyber_torso' ? .28 : .18, 8),
+      const baseCollar = rig.body.getObjectByName('gojo-base-collar');
+      if (baseCollar) replaced.push(baseCollar);
+      add(chamferedBand(whitebeard ? .44 : .30, whitebeard ? .33 : .229,
+        id === 'gojo_cyber_torso' ? .28 : .18, whitebeard ? .112 : .080, .73),
         'collar.primary', 0, shoulderY + .22, -.05);
-      collar.scale.z = .77;
       for (const side of [-1, 1]) {
         const panel = add(plate([[-.15, .22], [.17, .19], [.13, -.27], [-.12, -.34]]),
           'upperBody.primary', side * (whitebeard ? .28 : .172), shoulderY - .25, front - .04);
@@ -209,7 +222,7 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
         }
       } else if (id === 'gojo_cyber_torso') {
         for (let i = 0; i < 4; i++) {
-          add(box(.50 - i * .044, .126, .117), 'armor.primary', 0, shoulderY - .026 - i * .142, -.302 - i * .011);
+          add(chamferedBlock(.50 - i * .044, .126, .117), 'armor.primary', 0, shoulderY - .026 - i * .142, -.302 - i * .011);
           add(box(.27 - i * .022, .036, .036), 'armor.details', 0, shoulderY - .026 - i * .142, -.373 - i * .012, true);
         }
         for (const side of [-1, 1]) add(box(.23, .69, .08), 'upperBody.secondary', side * .19, shoulderY - .87, -.249, true).rotation.z = side * .2;
@@ -274,7 +287,7 @@ function mount(rig: FighterRig, id: RecolorId, base: number, detail: number): Mo
         } else if (heavy) {
           const toe = add(diamond(r * 1.035), 'footwear.details', side * .022, -.37, r * .86, true);
           toe.scale.set(1.05, 1.3, .55);
-          add(box(r * 1.8, .083, .22), 'footwear.details', 0, -.483, .156, true);
+          add(chamferedBlock(r * 1.8, .083, .22), 'footwear.details', 0, -.4385, .156, true);
         } else {
           add(ring(r * 1.04, .022, 10), 'footwear.details', 0, -.096, 0, true).rotation.x = horizontal;
           add(plate([[-r * .49, .105], [r * .49, .105], [r * .38, -.053], [0, -.101], [-r * .38, -.053]]),

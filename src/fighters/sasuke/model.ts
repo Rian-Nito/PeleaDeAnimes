@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { buildAnimeHead, buildArticulatedLimb, tagPart, toonMat } from '../shared';
 import { buildArcadeHair } from '../shared/arcadeHair';
+import { blockyBoot, blockyGrip, blockySegments } from '../shared/blockyLimbs';
+import { chamferedProfile } from '../shared/chamferedProfile';
 
 export function buildSasuke(body: THREE.Group) {
   const skin = toonMat(0xcfa78e);
-  const cloth = toonMat(0xe2e2df, 0, 0, THREE.FrontSide, true);
+  const cloth = new THREE.MeshStandardMaterial({ color: 0xe2e2df, roughness: .96 });
   const pants = toonMat(0x30374c);
   const rope = toonMat(0x79619b);
   const hair = toonMat(0x202330, 0, 0, THREE.FrontSide, true);
@@ -19,21 +21,43 @@ export function buildSasuke(body: THREE.Group) {
     return mesh;
   }
 
-  tagPart(part(body, new THREE.CylinderGeometry(0.355, 0.28, 0.71, 8), cloth, 0, 1.55, 0), 'torso').scale.z = 0.63;
-  tagPart(part(body, new THREE.SphereGeometry(0.27, 8, 6), skin, 0, 1.78, 0.14), 'torso', { isSkin: true })
-    .scale.set(0.62, 0.9, 0.45);
-  tagPart(part(body, new THREE.CylinderGeometry(0.29, 0.32, 0.25, 8), pants, 0, 1.06, 0), 'body').scale.z = 0.74;
-  const belt = part(body, new THREE.TorusGeometry(0.31, 0.07, 6, 20), rope, 0, 1.18, 0);
+  tagPart(part(body, chamferedProfile([
+    [-.355, .277, .154, .064, -.012], [-.285, .300, .177, .060, -.011],
+    [-.090, .291, .172, .073, -.012], [.130, .354, .205, .071, -.016],
+    [.293, .368, .210, .066, -.019], [.370, .219, .173, .052, -.020],
+  ]), cloth, 0, 1.55, 0), 'torso').name = 'sasuke-base-torso';
+  tagPart(part(body, chamferedProfile([
+    [-.200, .030, .042, .013, .018], [-.091, .091, .075, .029, .028],
+    [.067, .131, .085, .041, .017], [.189, .133, .073, .043, .006],
+    [.247, .094, .048, .034, -.015],
+  ]), skin, 0, 1.78, .14), 'torso', { isSkin: true }).name = 'sasuke-base-shirt-opening';
+  tagPart(part(body, chamferedProfile([
+    [-.127, .305, .184, .078], [-.062, .321, .219, .078], [.122, .292, .199, .069],
+  ]), pants, 0, 1.06, 0), 'body').name = 'sasuke-base-pelvis';
+  const belt = tagPart(part(body, new THREE.TorusGeometry(.31, .07, 6, 20), rope, 0, 1.18, 0),
+    'body', { paletteChannel: 'belt.primary' });
   belt.rotation.x = Math.PI / 2;
   belt.scale.y = 0.81;
+  belt.name = 'sasuke-base-belt';
   for (const side of [-1, 1]) {
-    const collar = part(body, new THREE.BoxGeometry(0.11, 0.46, 0.11), cloth, side * 0.18, 1.82, 0.19);
+    const collar = tagPart(part(body, chamferedProfile([
+      [-.229, .043, .035, .015], [-.113, .052, .051, .017],
+      [.136, .064, .056, .014, -.012], [.227, .047, .037, .013, -.027],
+    ]), cloth, side * .18, 1.82, .19), 'torso', { paletteChannel: 'collar.primary' });
     collar.rotation.z = -side * 0.39;
-    const knot = part(body, new THREE.TorusGeometry(0.13, 0.055, 6, 12), rope, side * 0.12, 1.15, -0.27);
+    collar.name = 'sasuke-base-lapel';
+    const knot = tagPart(part(body, new THREE.TorusGeometry(.13, .055, 6, 12), rope, side * .12, 1.15, -.27),
+      'body', { paletteChannel: 'belt.primary' });
     knot.rotation.z = side * 0.43;
+    knot.name = 'sasuke-base-belt';
   }
 
-  const { headGroup: head, eyesGroup } = buildAnimeHead('sasuke', skin, 0xb91c1c, 0.275, true);
+  const { headGroup: head, eyesGroup } = buildAnimeHead('sasuke', skin, 0xb91c1c, .275, true, true,
+    chamferedProfile([
+      [-.269, .067, .086, .034, .042], [-.216, .139, .157, .047, .037], [-.115, .204, .205, .069, .016],
+      [.026, .246, .224, .076, .003], [.154, .234, .209, .086, -.014], [.245, .154, .151, .065, -.016],
+      [.271, .067, .077, .034, -.019],
+    ]));
   head.position.y = 2.14;
   body.add(head);
   const hairShape = buildArcadeHair([
@@ -49,16 +73,24 @@ export function buildSasuke(body: THREE.Group) {
   const baseHair = tagPart(part(head, hairShape, hair, 0, 0, 0), 'hair', { isDefaultMesh: true });
   baseHair.name = 'hebi-base-hair';
 
+  const hebiArm = blockySegments(.35, .138, .106, .077, .85, .035,
+    { upper: 1.09, lower: 1.04, offset: -.013 });
   const arm = (side: number) => {
     const limb = buildArticulatedLimb(cloth, wrap, skin, 0.145, 0.108, 0.081, 0.7, false, side > 0,
-      'torso', { endIsSkin: true, sculptedProfileSegments: 8 });
+      'torso', { endIsSkin: true, arcadeShape: true,
+        geometry: { ...hebiArm, end: blockyGrip(.073, .116, .050, side > 0) } });
     limb.upperGroup.position.set(side * 0.38, 1.83, 0);
+    limb.upperMesh.name = 'base-outfit-sleeve';
     body.add(limb.upperGroup);
     return limb;
   };
+  const hebiLeg = {
+    ...blockySegments(.47, .154, .110, .094, .89, .042, { upper: 1.10, lower: 1.01, offset: -.009 }),
+    end: blockyBoot(-.468, .098, .161, .160, .081, .087),
+  };
   const leg = (side: number) => {
     const limb = buildArticulatedLimb(pants, pants, wrap, 0.153, 0.117, 0.094, 0.94, true, side > 0,
-      'body', { sculptedProfileSegments: 8 });
+      'body', { arcadeShape: true, geometry: hebiLeg });
     limb.upperGroup.position.set(side * 0.17, 0.94, 0);
     body.add(limb.upperGroup);
     return limb;
@@ -68,10 +100,16 @@ export function buildSasuke(body: THREE.Group) {
   tagPart(weapon, 'weapon', { isDefaultMesh: true });
   weapon.position.set(0, -0.32, 0.075);
   right.lowerGroup.add(weapon);
-  part(weapon, new THREE.BoxGeometry(0.12, 0.24, 0.105), wrap, 0, -0.05, 0);
-  part(weapon, new THREE.BoxGeometry(0.18, 0.046, 0.13), steel, 0, -0.17, 0);
-  part(weapon, new THREE.CylinderGeometry(0.055, 0.035, 0.97, 4), steel, 0, -0.68, 0).scale.z = 0.42;
-  const tip = part(weapon, new THREE.ConeGeometry(0.035, 0.11, 4), steel, 0, -1.22, 0);
+  tagPart(part(weapon, new THREE.BoxGeometry(.12, .24, .105), wrap, 0, -.05, 0),
+    'weapon', { paletteChannel: 'weapon.handle' });
+  tagPart(part(weapon, new THREE.BoxGeometry(.18, .046, .13), steel, 0, -.17, 0),
+    'weapon', { paletteChannel: 'weapon.details' });
+  tagPart(part(weapon, chamferedProfile([
+    [-.487, .031, .012, .006, -.007], [-.291, .037, .016, .007, -.004],
+    [.403, .053, .020, .009], [.488, .045, .020, .008],
+  ]), steel, 0, -.68, 0), 'weapon', { paletteChannel: 'weapon.blade' });
+  const tip = tagPart(part(weapon, new THREE.ConeGeometry(.035, .11, 4), steel, 0, -1.22, 0),
+    'weapon', { paletteChannel: 'weapon.blade' });
   tip.rotation.x = Math.PI;
   tip.scale.z = 0.42;
 
@@ -121,7 +159,10 @@ export function buildSasuke(body: THREE.Group) {
 
   const wingMaterial = toonMat(0x726469, 0, 0, THREE.FrontSide, true);
   const palmGeo = new THREE.IcosahedronGeometry(0.54, 0);
-  const fingerGeo = new THREE.CapsuleGeometry(0.095, 0.67, 3, 6);
+  const fingerGeo = chamferedProfile([
+    [-.421, .042, .039, .018], [-.272, .080, .066, .029],
+    [.054, .094, .075, .031], [.273, .081, .071, .033], [.418, .045, .047, .019],
+  ]);
   const nails = toonMat(0x453841);
   const nailGeo = new THREE.ConeGeometry(0.081, 0.31, 4);
   const wings = [-1, 1].map(side => {
@@ -129,7 +170,10 @@ export function buildSasuke(body: THREE.Group) {
     wing.name = side < 0 ? 'hebi-wing-left' : 'hebi-wing-right';
     wing.userData.keepFormColor = true;
     wing.position.set(side * 0.33, 1.68, -0.26);
-    const joint = part(wing, new THREE.CapsuleGeometry(0.22, 0.62, 3, 6), wingMaterial, side * 0.35, 0.23, -0.10);
+    const joint = part(wing, chamferedProfile([
+      [-.52, .076, .084, .040], [-.34, .159, .138, .064],
+      [.077, .223, .173, .068], [.31, .191, .156, .065], [.51, .075, .075, .034],
+    ]), wingMaterial, side * .35, .23, -.10);
     joint.rotation.z = -side * 1.04;
     const palm = part(wing, palmGeo, wingMaterial, side * 0.77, 0.46, -0.10);
     palm.scale.set(1.38, 0.9, 0.42);

@@ -202,7 +202,6 @@ export class BattleGame {
   private labQueuedInputs: ({ code: string; held: Set<string> } | { releaseGuard: true } | { releaseSkill: number })[] = [];
   private debugRefresh = 0;
   private trainingStartDistance = Math.sqrt(512);
-  private aiAssistSeenHit = false;
   private ai: FighterAI | null = null;
   private net: NetManager | null = null;
   private matchMode: MatchMode = 'ai';
@@ -227,7 +226,6 @@ export class BattleGame {
   // P2 combo tracking (for Online Guest HUD)
   private p2ComboCount = 0;
   private p2ComboDamage = 0;
-  private p2ComboTimer = 0;
 
   // Training Mode state
   private dummyMode: TrainingDummyMode = 'stand';
@@ -1209,7 +1207,6 @@ export class BattleGame {
     this.assistRecharge = [0, 0];
     this.p2ComboCount = 0;
     this.p2ComboDamage = 0;
-    this.p2ComboTimer = 0;
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
@@ -1349,10 +1346,11 @@ export class BattleGame {
       breaker: document.getElementById(side === 0 ? 'p1-breaker' : 'p2-breaker'),
     };
     const { status, image: img, breaker } = view;
-    const statusText = assistActive ? 'Em campo' : this.assistCharges[side] <= 0 && !this.unlimitedAssistCharges
-      ? 'Recarga ' + progress + '%' : 'Pronto';
-    if (status && status.textContent !== statusText) status.textContent = statusText;
     const count = this.assistCharges[side];
+    const nextChargeSeconds = Math.max(1, Math.ceil(ASSIST_RECHARGE_SECONDS - this.assistRecharge[side]));
+    const statusText = assistActive ? 'Em campo' : this.unlimitedAssistCharges || count >= ASSIST_CHARGE_LIMIT
+      ? 'Pronto' : count === 0 ? `Recarga ${nextChargeSeconds}s` : `+1 em ${nextChargeSeconds}s`;
+    if (status && status.textContent !== statusText) status.textContent = statusText;
     const chargeText = this.unlimitedAssistCharges ? 'Assistência e breaker com uso ilimitado' : count + ' de 2 cargas de assistência';
     const visibleCharges = this.unlimitedAssistCharges ? '2' : String(count);
     if (breaker?.dataset.charges !== visibleCharges || breaker?.getAttribute('aria-label') !== chargeText) {
@@ -1536,15 +1534,15 @@ export class BattleGame {
     return true;
   }
 
-  private rechargeAssists(dt: number) {
+  private rechargeAssists(dt: number, secondsPerCharge = ASSIST_RECHARGE_SECONDS) {
     if (this.roundTransitionTimer > 0 || this.cinematicTimer > 0 || this.unlimitedAssistCharges) return;
     for (const side of [0, 1] as const) {
       if (this.assistCharges[side] >= ASSIST_CHARGE_LIMIT) continue;
       this.assistRecharge[side] += dt;
-      if (this.assistRecharge[side] + 1e-8 < ASSIST_RECHARGE_SECONDS) continue;
+      if (this.assistRecharge[side] + 1e-8 < secondsPerCharge) continue;
       this.assistCharges[side]++;
       this.assistRecharge[side] = this.assistCharges[side] === ASSIST_CHARGE_LIMIT ? 0 :
-        Math.max(0, this.assistRecharge[side] - ASSIST_RECHARGE_SECONDS);
+        Math.max(0, this.assistRecharge[side] - secondsPerCharge);
     }
   }
 
@@ -2352,17 +2350,17 @@ export class BattleGame {
     defender.hp = Math.max(0, defender.hp - bonus);
   }
 }
-        if (!environmental && !throwRelease && attacker.slotIndex === 0 && !parried && damage > 0) {
+        const comboHit = !environmental && !throwRelease && !blocked && !parried && damage > 0;
+        if (comboHit && attacker.slotIndex === 0 && defender === this.p2) {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
           if (this.comboDamage > this.trainingMaxComboDmg) {
             this.trainingMaxComboDmg = this.comboDamage;
           }
-        } else if (!environmental && !throwRelease && attacker.slotIndex === 1 && !parried && damage > 0) {
+        } else if (comboHit && attacker.slotIndex === 1 && defender === this.p1) {
           this.p2ComboCount++;
           this.p2ComboDamage += damage;
-          this.p2ComboTimer = 2.6;
         }
         if (!environmental && this.matchMode === 'training' && attacker.slotIndex === 0) {
           if (!parried && defender === this.p2 && (blocked || damage > 0)) this.combatLab.observeContact(blocked);
@@ -2380,6 +2378,17 @@ export class BattleGame {
               this.handleRoundEnd(winningFighter, defender, blocked ? 'Nocaute na defesa!' : 'Nocaute Devastador!');
             }
           }
+        }
+      },
+      onComboEnd: (defender) => {
+        if (defender === this.p2) {
+          this.comboCount = 0;
+          this.comboDamage = 0;
+          this.comboTimer = 0;
+          this.hud.comboDisplay?.classList.add('hidden');
+        } else if (defender === this.p1) {
+          this.p2ComboCount = 0;
+          this.p2ComboDamage = 0;
         }
       },
       onCinematic: (fighter, mode, duration) => {
@@ -2536,7 +2545,6 @@ export class BattleGame {
     this.assistActiveTimers = [0, 0];
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
     this.assistRecharge = [0, 0];
-    this.aiAssistSeenHit = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);
@@ -2580,7 +2588,6 @@ export class BattleGame {
     this.comboTimer = 0;
     this.p2ComboCount = 0;
     this.p2ComboDamage = 0;
-    this.p2ComboTimer = 0;
     this.trainingMaxComboDmg = 0;
     this.trainingLastHitText = '—';
     this.dummyActionTimer = 0.5;
@@ -2964,7 +2971,6 @@ export class BattleGame {
     this.comboTimer = 0;
     this.p2ComboCount = 0;
     this.p2ComboDamage = 0;
-    this.p2ComboTimer = 0;
     this.hud.comboDisplay?.classList.add('hidden');
 
     this.broadcastRoundEvent(
@@ -3684,8 +3690,8 @@ export class BattleGame {
     };
 
     this.p1LastBarCount = this.updateMultiBarHp('p1', this.p1.hp, this.p1.maxHp, this.p1HpTrail, this.p1LastBarCount);
-    const p1ShowTimer = this.p1.awakened && !this.p1.config.splitStormUltimates;
-    const p2ShowTimer = this.p2.awakened && !this.p2.config.splitStormUltimates;
+    const p1ShowTimer = this.p1.awakened;
+    const p2ShowTimer = this.p2.awakened;
     setWidth(this.hud.p1GuardFill, (this.p1.guard / this.p1.maxGuard) * 100);
     setWidth(this.hud.p1StormFill, p1ShowTimer ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
     const p1StormTxt = p1ShowTimer
@@ -3713,10 +3719,6 @@ export class BattleGame {
 
     this.hud.p1AwakenBadge?.classList.toggle('hidden', !this.p1.awakened);
     this.hud.p2AwakenBadge?.classList.toggle('hidden', !this.p2.awakened);
-    if (this.hud.p1AwakenBadge) this.hud.p1AwakenBadge.textContent = this.p1.config.splitStormUltimates && this.p1.awakened
-      ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s` : 'AWAKENING';
-    if (this.hud.p2AwakenBadge) this.hud.p2AwakenBadge.textContent = this.p2.config.splitStormUltimates && this.p2.awakened
-      ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s` : 'AWAKENING';
     this.hud.p1InsightBadge?.classList.toggle('hidden', this.p1.insightRemaining <= 0 || this.p1.hp <= 0);
     this.hud.p2InsightBadge?.classList.toggle('hidden', this.p2.insightRemaining <= 0 || this.p2.hp <= 0);
     this.hud.p1AtmosphereBadge?.classList.toggle('hidden', this.p1.atmosphericPreparation <= 0 || this.p1.hp <= 0);
@@ -3794,8 +3796,6 @@ export class BattleGame {
         if (this.hud.comboDmg) this.hud.comboDmg.textContent = `${this.comboDamage} DMG`;
       }
       if (this.comboTimer <= 0) {
-        this.comboCount = 0;
-        this.comboDamage = 0;
         comboEl?.classList.add('hidden');
       }
     }
@@ -4025,13 +4025,6 @@ export class BattleGame {
 
   private updateSimulation(dt: number) {
     if (!this.p1 || !this.p2) return;
-    if (this.p2ComboTimer > 0) {
-      this.p2ComboTimer -= dt;
-      if (this.p2ComboTimer <= 0) {
-        this.p2ComboCount = 0;
-        this.p2ComboDamage = 0;
-      }
-    }
     const cb = this.combatCallbacks;
     const fighterP1 = this.p1;
     const fighterP2 = this.p2;
@@ -4133,16 +4126,9 @@ export class BattleGame {
     this.p1.update(dt, this.vfx, cb, this.p2, this.assistActiveTimers[1] > 0 ? this.assistFighters[1] ?? undefined : undefined);
     this.p2.update(dt, this.vfx, cb, this.p1, this.assistActiveTimers[0] > 0 ? this.assistFighters[0] ?? undefined : undefined);
     this.updateAcademyLifts();
-    if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID) {
-      if (!this.p2.attackConnected) {
-        this.aiAssistSeenHit = false;
-      } else if (!this.aiAssistSeenHit &&
-        (!this.p2.config.restrictM1Assist || this.p2.canComboCancel('assist'))) {
-        this.aiAssistSeenHit = true;
-        if (this.ai?.shouldCallAssist(this.p2, this.p1, this.assistCharges[1], ASSIST_BREAKER_COST)) {
-          this.summonAssist(1);
-        }
-      }
+    if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID &&
+      this.ai?.shouldCallAssist(this.p2, this.p1, this.assistCharges[1], ASSIST_BREAKER_COST)) {
+      this.summonAssist(1);
     }
     this.rechargeAssists(dt);
     this.updateAssists(dt);

@@ -8,13 +8,14 @@ function markShared<T extends { userData: Record<string, unknown> }>(obj: T): T 
   return obj;
 }
 
-/** Releases resources owned by the subtree, including material textures. */
-export function disposeObject3D(root: THREE.Object3D) {
+/** Releases the unique resources owned by one subtree or a set of detached subtrees. */
+export function disposeObject3D(root: THREE.Object3D | THREE.Object3D[]) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   const skeletons = new Set<THREE.Skeleton>();
-  root.traverse((obj) => {
+  const roots = Array.isArray(root) ? root : [root];
+  for (const subtree of roots) subtree.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if ((obj as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((obj as THREE.SkinnedMesh).skeleton);
     if (mesh.geometry && !mesh.geometry.userData?.[SHARED_TAG]) {
