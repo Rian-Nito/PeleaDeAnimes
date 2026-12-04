@@ -22,6 +22,7 @@ const schools = {
   gojo: ['Ilimitado', 'Ilimitado Clássico'], whitebeard: ['Gura Gura', 'Gura Clássica'],
   itadori: ['Energia Amaldiçoada', 'Energia Clássica'], simon: ['Energia Espiral', 'Espiral Clássica'],
   gyro: ['Rotação', 'Rotação Clássica'],
+  sasuke: ['Chakra', 'Chakra Clássico'],
 } satisfies Record<FighterId, [string, string]>;
 
 export const classicPowerName = (fighter: FighterId) => schools[fighter][1];
@@ -85,4 +86,5 @@ export const POWER_EVENTS: Record<FighterId, readonly FxEventPayload['fx'][]> = 
   itadori: ['divergent_echo', 'cursed_cuts', 'shrine', 'shockwave', 'awakening_power'],
   simon: ['drills', 'gigadrill', 'shockwave', 'awakening_power'],
   gyro: ['gyro_spin', 'rotation_orbit', 'shockwave', 'afterimage', 'awakening_power'],
+  sasuke: [],
 };

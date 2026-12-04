@@ -64,6 +64,19 @@
 }
 #hud .fighter-title { display: none; }
 #hud .awaken-badge { font-size: .56rem; white-space: nowrap; }
+#hud .insight-badge {
+  padding: 2px 4px;
+  border: 1px solid #f87171;
+  border-radius: var(--hud-radius);
+  color: #fecaca;
+  background: #451a24;
+  font: 700 .56rem/1.1 var(--hud-font);
+}
+#hud .atmosphere-badge {
+  border-color: #90a9d2;
+  color: #dbeafe;
+  background: #243654;
+}
 
 #hud .hp-bar-outer,
 #hud .storm-bar-outer,

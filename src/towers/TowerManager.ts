@@ -1,4 +1,4 @@
-import { Difficulty, FighterId } from '../types';
+import { Difficulty, FighterId, TowerModifierId } from '../types';
 import {
   expandLegacyRewards,
   getLevelInfo,
@@ -31,6 +31,7 @@ const TOWER_BOXES: Readonly<Record<string, BoxId>> = {
   tower_simon_gold: 'silver',
   tower_itadori_grade: 'epic',
   tower_magal_iron: 'legendary',
+  tower_hebi: 'silver',
 };
 
 export const getTowerCompletionBox = (towerId: string): BoxId => TOWER_BOXES[towerId] ?? 'bronze';
@@ -65,7 +66,7 @@ export class TowerManager {
     return TOWER_MODIFIERS[stage.modifierId] ?? TOWER_MODIFIERS.none;
   }
 
-  public startRun(towerId: string, rotationXpMultiplier = 1): {
+  public startRun(towerId: string, rotationXpMultiplier = 1, playerModifierId?: TowerModifierId): {
     run: TowerRunState;
     stage: TowerStage;
     modifier: TowerModifier;
@@ -79,6 +80,7 @@ export class TowerManager {
       towerId: tower.id,
       currentStageIndex: 0,
       activeModifierId: this.rollModifier(tower, tower.stages[0]),
+      playerModifierId,
       winsInRun: 0,
       attemptsUsed: 1,
       completed: false,

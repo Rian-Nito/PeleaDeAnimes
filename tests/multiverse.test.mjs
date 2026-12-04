@@ -153,6 +153,29 @@ test('guest projectile presentation decodes a power theme and drops it on pooled
   disposeObject3D(mesh);
 });
 
+test('Guest projectile pool snaps to a new Hebi projectile and releases owned assets after the match', () => {
+  const geo = new SphereGeometry(1);
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    scene: new Scene(), guestProjMeshes: [], guestProjStates: [], guestProjGeo: geo, _v1: new Vector3(),
+  });
+  const dragon = { x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 1, radius: 0.73, color: 0xff8833, visual: 'hebi_dragon' };
+  game.syncGuestProjectiles([{ ...dragon, id: 1 }, { ...dragon, id: 2, z: 4 }]);
+  game.syncGuestProjectiles([{ ...dragon, id: 2, z: 5 }]);
+  const [mesh] = game.guestProjMeshes;
+  assert.equal(mesh.position.z, 5);
+  const head = mesh.userData.classicVisual.children[0];
+  const releases = { head: 0, shell: 0, shared: 0 };
+  head.geometry.addEventListener('dispose', () => releases.head++);
+  mesh.material.addEventListener('dispose', () => releases.shell++);
+  geo.addEventListener('dispose', () => releases.shared++);
+  game.clearGuestProjectiles();
+  game.clearGuestProjectiles();
+  assert.deepEqual(releases, { head: 1, shell: 1, shared: 0 });
+  assert.equal(game.scene.children.length, 0);
+  assert.equal(game.guestProjStates.length, 0);
+  geo.dispose();
+});
+
 test('each catalog piece mounts renderable geometry on the existing fighter rig and can be removed', () => {
   for (const item of GEAR_CATALOG.filter(item => item.meshId)) {
     const rig = buildFighterRig(item.fighterId);

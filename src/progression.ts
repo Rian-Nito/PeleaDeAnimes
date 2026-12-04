@@ -90,6 +90,7 @@ const createDefaultEquipped = (): Record<FighterId, FighterLoadout> => ({
   simon: createEmptyLoadout(),
   itadori: createEmptyLoadout(),
   gyro: createEmptyLoadout(),
+  sasuke: createEmptyLoadout(),
 });
 
 const EMPTY_MULTIVERSE = (): MultiverseProgress => ({
@@ -206,6 +207,7 @@ export function loadProgression(): PlayerProgression {
           simon: parsed.fighterWins?.simon ?? 0,
           itadori: parsed.fighterWins?.itadori ?? 0,
           gyro: parsed.fighterWins?.gyro ?? 0,
+          sasuke: parsed.fighterWins?.sasuke ?? 0,
         },
         unlockedGearIds: unlocked,
         unlockedSkins: Array.isArray(parsed.unlockedSkins) ? parsed.unlockedSkins : [],
@@ -227,7 +229,7 @@ export function loadProgression(): PlayerProgression {
     totalWins: 0,
     totalMatches: 0,
     bestStreak: 0,
-    fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0, gyro: 0 },
+    fighterWins: { gojo: 0, whitebeard: 0, simon: 0, itadori: 0, gyro: 0, sasuke: 0 },
     unlockedGearIds: [], // Tudo começa bloqueado
     unlockedSkins: [],
     equipped: defaultEquipped,
@@ -321,6 +323,7 @@ export function recordMatchOutcome(
     prog.fighterWins[localFighter] = (prog.fighterWins[localFighter] ?? 0) + 1;
     xpGained = 120;
     if (opts.mode === 'ai' && opts.difficulty === 'hard') xpGained += 40;
+    if (opts.mode === 'ai' && opts.difficulty === 'expert') xpGained += 60;
     else if (opts.mode === 'online_host' || opts.mode === 'online_guest') xpGained += 35;
     if (session.currentStreak >= 2) {
       xpGained += Math.min(75, (session.currentStreak - 1) * 20);

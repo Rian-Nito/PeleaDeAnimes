@@ -2107,6 +2107,24 @@ kbd {
   letter-spacing: 0.08em;
 }
 
+.tower-modifier-field {
+  display: grid;
+  gap: 0.3rem;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+}
+
+.tower-player-modifier {
+  width: 100%;
+  min-width: 0;
+  padding: 0.45rem;
+  border: 1px solid #475569;
+  border-radius: 7px;
+  background: #101827;
+  color: #f1f5f9;
+  font: inherit;
+}
+
 .tower-start-btn:hover {
   filter: brightness(1.12);
 }

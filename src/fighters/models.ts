@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { buildGyro } from './gyro/model';
+import { buildSasuke } from './sasuke/model';
+import { attachHebiSkillVisuals, attachMandaMarker } from './sasuke/visuals';
 import { FighterId, FighterLoadout, FighterSkin, GearSlot, GearItem } from '../types';
 import { SpringBone } from '../techArt';
 import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
@@ -56,6 +58,10 @@ export interface FighterRig {
   riderPivot?: THREE.Group;
   blindfold?: THREE.Object3D;
   sixEyes?: THREE.Object3D;
+  insightEyes?: THREE.Object3D;
+  updateHebiForm?: ReturnType<typeof buildSasuke>['updateHebiForm'];
+  updateHebiSkillVisuals?: ReturnType<typeof attachHebiSkillVisuals>;
+  updateMandaMarker?: ReturnType<typeof attachMandaMarker>;
   quakeFists?: THREE.Object3D[];
   spiralDrill?: THREE.Object3D;
   awakeningExtras: THREE.Object3D[];
@@ -377,6 +383,8 @@ export function buildFighterRig(
 
   let blindfold: THREE.Object3D | undefined;
   let sixEyes: THREE.Object3D | undefined;
+  let insightEyes: THREE.Object3D | undefined;
+  let updateHebiForm: FighterRig['updateHebiForm'];
   let quakeFists: THREE.Object3D[] | undefined;
   let spiralDrill: THREE.Object3D | undefined;
   let weapon: THREE.Object3D | undefined;
@@ -386,6 +394,9 @@ export function buildFighterRig(
     ({ head, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin } = gyro);
     root.add(gyro.mount, gyro.riderPivot);
     gyro.riderPivot.add(body);
+  } else if (id === 'sasuke') {
+    ({ head, leftArm, leftForearm, rightArm, rightForearm, leftLeg, leftShin, rightLeg, rightShin, weapon, insightEyes, updateHebiForm } =
+      buildSasuke(body));
   } else if (id === 'gojo') {
     const gojo = buildGojoRig(1.0, legacyVisual || skin === 'gojo_glb' ? undefined : 'arcade-v2');
     head = gojo.head;
@@ -922,6 +933,10 @@ export function buildFighterRig(
     weapon,
     blindfold,
     sixEyes,
+    insightEyes,
+    updateHebiForm,
+    updateHebiSkillVisuals: id === 'sasuke' ? attachHebiSkillVisuals(root, rightForearm) : undefined,
+    updateMandaMarker: id === 'sasuke' ? attachMandaMarker(root) : undefined,
     quakeFists,
     spiralDrill,
     awakeningExtras,
@@ -936,6 +951,7 @@ export function buildFighterRig(
     setAwakened(active: boolean) {
       const changed = rig.awakened !== active;
       rig.awakened = active;
+      rig.updateHebiForm?.(0, active, 0, false);
       for (const attachment of rig.powerAttachments ?? []) attachment.visible = attachment.userData.powerForm === active;
       auraGroup.visible = active;
       const usesBaseBlindfold = !mountedMeshIds.head || mountedGear.head?.keepsBlindfold;

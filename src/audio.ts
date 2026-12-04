@@ -318,6 +318,11 @@ class SoundEngine {
   }
 
   /** Sekiro / Storm 4 Golden Harmonic Deflect Bell + Sub-Impact! */
+  public combatInsight() {
+    this.playTone({ freqStart: 490, freqEnd: 840, duration: 0.13, type: 'triangle', volume: 0.12 });
+    this.playTone({ freqStart: 980, freqEnd: 1240, duration: 0.09, type: 'sine', volume: 0.10, delay: 0.06 });
+  }
+
   public parry() {
     // Crisp sub-impact
     this.playTone({ freqStart: 180, freqEnd: 42, duration: 0.18, type: 'triangle', volume: 0.28, drive: true });
@@ -595,6 +600,21 @@ class SoundEngine {
     const fn = fighterId ? strategies[fighterId] : undefined;
     if (fn) fn();
     else this.ultimate();
+  }
+
+  public hebiUltimateCue(cue: 'manda' | 'eiso' | 'kirin') {
+    if (cue === 'manda') {
+      this.playFilteredNoise({ duration: 0.55, volume: 0.21, filterType: 'lowpass',
+        freqStart: 480, freqEnd: 100, pink: true });
+      this.playTone({ freqStart: 100, freqEnd: 37, duration: 0.45, type: 'sawtooth', volume: 0.19 });
+    } else if (cue === 'eiso') {
+      this.playTone({ freqStart: 970, freqEnd: 190, duration: 0.19, type: 'triangle', volume: 0.17 });
+      this.playFilteredNoise({ duration: 0.17, volume: 0.20, filterType: 'bandpass', freqStart: 4700, freqEnd: 1100, q: 2 });
+    } else {
+      this.playFilteredNoise({ duration: 0.78, volume: 0.26, filterType: 'lowpass',
+        freqStart: 2300, freqEnd: 140, pink: true });
+      this.playTone({ freqStart: 240, freqEnd: 38, duration: 0.62, type: 'triangle', volume: 0.25 });
+    }
   }
 
   public ultimate() {

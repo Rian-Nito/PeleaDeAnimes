@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCursedCut, createFlameArrow } from './fighters/itadori/effectModels';
+import { createHebiProjectile } from './fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from './types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './arena';
@@ -9,7 +10,7 @@ import { createPowerMotif } from './fighters/powerVisual';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from './assistRescue';
-import { VfxManager } from './vfx';
+import { VfxManager, type Projectile } from './vfx';
 import { LabRecording, type DummyInput } from './labRecording';
 import { LabInputHistory } from './labInputHistory';
 import { LabAnalysis, type LabMetric } from './labAnalysis';
@@ -19,11 +20,11 @@ import { disposeObject3D } from './vfxShaders';
 import { gyroTuning } from './fighters/gyro/config';
 import { poseValkyrieRiderLegs } from './fighters/gyro/model';
 import { sound } from './audio';
-import { FighterSnapshot, GuestAction, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
+import { FighterSnapshot, GuestAction, KirinCinematicSnapshot, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
 import { createAnimeComposer } from './techArt';
 import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
 import { getPortraitUrl } from './ui/portraits';
-import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from './hitboxes';
+import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptFighterContact, sweptHitboxIntersectsFighter, sweptSphereContact } from './hitboxes';
 import { TowerArenaHazards } from './towers/arenaHazards';
 import {
   ACADEMY_MAX_ASSIST_STACKS,
@@ -32,7 +33,7 @@ import {
   createAcademyDumbbell,
   getAcademyCombatModifiers,
 } from './towers/academy';
-import { TOWER_MODIFIERS } from './towers/catalog';
+import { getTowerFighterModifier, TOWER_MODIFIERS } from './towers/catalog';
 import { advanceCameraHeading, targetHeading } from './combatMovement';
 
 const HP_PER_BAR = 600;
@@ -97,6 +98,8 @@ interface HudCache {
   p1StormFill: HTMLElement | null;
   p1StormText: HTMLElement | null;
   p1AwakenBadge: HTMLElement | null;
+  p1InsightBadge: HTMLElement | null;
+  p1AtmosphereBadge: HTMLElement | null;
   p2Name: HTMLElement | null;
   p2Title: HTMLElement | null;
   p2Portrait: HTMLElement | null;
@@ -110,6 +113,8 @@ interface HudCache {
   p2StormFill: HTMLElement | null;
   p2StormText: HTMLElement | null;
   p2AwakenBadge: HTMLElement | null;
+  p2InsightBadge: HTMLElement | null;
+  p2AtmosphereBadge: HTMLElement | null;
   skillNames: (HTMLElement | null)[];
   skillCds: (HTMLElement | null)[];
   tpLastHit: HTMLElement | null;
@@ -194,7 +199,7 @@ export class BattleGame {
   private labSpeed = 1;
   private labPaused = false;
   private labStep = false;
-  private labQueuedInputs: ({ code: string; held: Set<string> } | { releaseGuard: true })[] = [];
+  private labQueuedInputs: ({ code: string; held: Set<string> } | { releaseGuard: true } | { releaseSkill: number })[] = [];
   private debugRefresh = 0;
   private trainingStartDistance = Math.sqrt(512);
   private aiAssistSeenHit = false;
@@ -209,6 +214,7 @@ export class BattleGame {
   private reconnectOverlay: HTMLDivElement | null = null;
   private remoteMoveVec = new THREE.Vector3();
   private remoteBlocking = false;
+  private remoteGlideHeld = false;
   private remoteLockedOn = true;
   private guestP1TargetPos = new THREE.Vector3(-8, 0, 8);
   private guestP2TargetPos = new THREE.Vector3(8, 0, -8);
@@ -216,7 +222,7 @@ export class BattleGame {
   private guestP2TargetYaw = 0;
   private guestProjGeo = new THREE.SphereGeometry(1, 16, 16);
   private guestProjMeshes: THREE.Mesh[] = [];
-  private guestProjStates: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean }[] = [];
+  private guestProjStates: { id?: number; pos: THREE.Vector3; vel: THREE.Vector3; active: boolean }[] = [];
 
   // P2 combo tracking (for Online Guest HUD)
   private p2ComboCount = 0;
@@ -434,6 +440,8 @@ export class BattleGame {
       p1StormFill: byId('p1-storm-fill'),
       p1StormText: byId('p1-storm-text'),
       p1AwakenBadge: byId('p1-awaken-badge'),
+      p1InsightBadge: byId('p1-insight-badge'),
+      p1AtmosphereBadge: byId('p1-atmosphere-badge'),
       p2Name: byId('p2-name'),
       p2Title: byId('p2-title'),
       p2Portrait: byId('p2-portrait'),
@@ -447,6 +455,8 @@ export class BattleGame {
       p2StormFill: byId('p2-storm-fill'),
       p2StormText: byId('p2-storm-text'),
       p2AwakenBadge: byId('p2-awaken-badge'),
+      p2InsightBadge: byId('p2-insight-badge'),
+      p2AtmosphereBadge: byId('p2-atmosphere-badge'),
       skillNames: [byId('skill-name-0'), byId('skill-name-1'), byId('skill-name-2'), byId('skill-name-3')],
       skillCds: [byId('skill-cd-0'), byId('skill-cd-1'), byId('skill-cd-2'), byId('skill-cd-3')],
       tpLastHit: byId('tp-last-hit'),
@@ -619,12 +629,12 @@ export class BattleGame {
     if (this.showcaseP1Rig) {
       this.showcaseP1Rig.root.visible = !this.armoryFocusId || this.armoryFocusSide === 'p1';
       applyFighterLoadout(this.showcaseP1Rig, p1Loadout);
-      this.showcaseP1Rig.setAwakened(awakenPreview);
+      this.showcaseP1Rig.setAwakened(awakenPreview && !FIGHTER_CONFIGS[p1Id].formsPending);
     }
     if (this.showcaseP2Rig) {
       this.showcaseP2Rig.root.visible = !this.armoryFocusId || this.armoryFocusSide === 'p2';
       applyFighterLoadout(this.showcaseP2Rig, p2Loadout);
-      this.showcaseP2Rig.setAwakened(awakenPreview);
+      this.showcaseP2Rig.setAwakened(awakenPreview && !FIGHTER_CONFIGS[p2Id].formsPending);
     }
     for (const rig of [this.showcaseP1Rig, this.showcaseP2Rig]) {
       const auraShell = rig?.auraGroup.getObjectByName('awakening-aura-shell');
@@ -691,7 +701,7 @@ export class BattleGame {
       rig.holsteredSteelBalls?.forEach((ball, index) => { ball.visible = !ballPreview || index === 0; });
       if (rig.breaker) rig.breaker.visible = this.armoryFocusId === id && rig.awakened &&
         this.armoryBallPreview;
-      rig.updateVisuals(dt, lt, this.showcaseAwaken);
+      rig.updateVisuals(dt, lt, rig.awakened);
     };
 
     animateSlot(this.showcaseP1Rig, this.showcaseP1Id, this.showcaseP1Flash, 0);
@@ -1061,7 +1071,10 @@ export class BattleGame {
       }
       return;
     }
-    if (!down) return;
+    if (!down) {
+      if (action.startsWith('skill')) dummy.releaseSkill(Number(action.at(-1)) - 1);
+      return;
+    }
     let result: boolean | void = undefined;
     let label = LAB_INPUT_LABELS[action];
     switch (action) {
@@ -1079,7 +1092,7 @@ export class BattleGame {
       }
       case 'grab': result = dummy.startGrab(opponent); break;
       case 'skill1': case 'skill2': case 'skill3': case 'skill4':
-        result = dummy.useSkill(Number(action.at(-1)) - 1, opponent, this.vfx, cb);
+        result = dummy.useSkill(Number(action.at(-1)) - 1, opponent, this.vfx, cb, true);
         break;
       case 'assist':
         if (dummy.state === 'hitstun') label = 'Breaker';
@@ -1106,6 +1119,7 @@ export class BattleGame {
       else dummy.gyro.aim.copy(opponent.position).sub(dummy.position).setY(0).normalize();
     }
     if (!recorder.held.has('block') && dummy.wantBlock) dummy.setBlocking(false);
+    dummy.glideHeld = recorder.held.has('jump');
     for (const action of ['moveUp', 'moveDown', 'moveLeft', 'moveRight'] as const) {
       if (this.labInputOptions.enabled && !recorder.held.has(action)) this.labInputs.release(1, action);
     }
@@ -1178,6 +1192,11 @@ export class BattleGame {
 
   private resetPracticePositions(distance: number) {
     if (!this.p1 || !this.p2) return;
+    if (this.isKirinCinematic) {
+      this.cinematicTimer = 0;
+      this.cinematicFocus = null;
+      this.hud.cinematicBanner?.classList.add('hidden');
+    }
     const half = distance / (2 * Math.SQRT2);
     this.localRenderReady = false;
     this.vfx.clear();
@@ -1207,6 +1226,7 @@ export class BattleGame {
     this.net.send({
       type: 'guest_input',
       guidedHeld: this.p2?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
+      glideHeld: this.p2?.hebi ? this.keys.has(this.keybinds.jump) : undefined,
       guidedAim: this.p2?.gyro ? this.guideDirection(new THREE.Vector3()).toArray() : undefined,
       moveX: mv.x,
       moveZ: mv.z,
@@ -1238,19 +1258,30 @@ export class BattleGame {
     if (!this.isOnlineMatchActive()) return;
     this.onlineDisconnectPaused = true;
     this.keys.clear();
+    this.p1?.releaseHeldSkills();
+    this.p2?.releaseHeldSkills();
     if (this.p1?.gyro) this.p1.gyro.held = false;
     if (this.p2?.gyro) this.p2.gyro.held = false;
     this.p1?.setBlocking(false);
     this.p2?.setBlocking(false);
     this.remoteMoveVec.set(0, 0, 0);
     this.remoteBlocking = false;
+    this.remoteGlideHeld = false;
     this.reconnectOverlay?.classList.remove('hidden');
     this.updateReconnectOverlay();
   }
 
   public handleNetworkReconnect() {
     if (this.matchMode !== 'online_host' || !this.onlineDisconnectPaused || !this.net) return;
-    this.net.send({ type: 'reconnect_sync', ...this.createStateSyncPayload() });
+    const focus = this.cinematicFocus;
+    this.net.send({ type: 'reconnect_sync', ...this.createStateSyncPayload(),
+      kirin: this.isKirinCinematic && focus ? {
+        slot: focus.slotIndex === 0 ? 0 : 1,
+        duration: this.cinematicDuration,
+        remaining: this.cinematicTimer,
+        prepared: focus.preparedKirin,
+      } : undefined,
+    });
   }
 
   public handleConnectionExpired() {
@@ -1258,7 +1289,7 @@ export class BattleGame {
     this.onlineDisconnectPaused = false;
     this.reconnectOverlay?.classList.add('hidden');
     this.matchEnded = true;
-    this.clearGyroNetworkEnd();
+    this.clearMatchCombatEffects();
     const winnerSlot: 0 | 1 =
       this.matchMode === 'online_guest' && this.net?.remotePeerUnavailable ? 1 : 0;
     const winner = winnerSlot === 0 ? this.p1 : this.p2;
@@ -1268,11 +1299,19 @@ export class BattleGame {
     this.onMatchEndCallback(winner.config.name, subtitle, winnerSlot);
   }
 
-  private clearGyroNetworkEnd() {
+  private clearMatchCombatEffects() {
+    this.p1?.clearGrab();
+    this.p2?.clearGrab();
     this.p1?.resetGyro();
     this.p2?.resetGyro();
+    this.p1?.clearHebiMatchEffects();
+    this.p2?.clearHebiMatchEffects();
     for (const assist of this.assistFighters) assist?.resetGyro();
+    this.vfx.clearKirinStorm();
+    this.vfx.clearProjectiles();
+    if (this.matchMode === 'online_guest') this.clearGuestProjectiles();
     this.cinematicTimer = 0;
+    this.cinematicFocus = null;
     this.hud.cinematicBanner?.classList.add('hidden');
   }
 
@@ -1284,9 +1323,11 @@ export class BattleGame {
   }
 
   private getDefaultAssistId(fighterId: FighterId, preferredId?: FighterId): FighterId {
-    if (preferredId && preferredId !== fighterId) return preferredId;
-    const fighterIndex = FIGHTER_LIST.findIndex((fighter) => fighter.id === fighterId);
-    return FIGHTER_LIST[(fighterIndex + 1) % FIGHTER_LIST.length].id;
+    const preferred = preferredId ? FIGHTER_CONFIGS[preferredId] : undefined;
+    if (preferred && preferred.id !== fighterId) return preferred.id;
+    const roster = FIGHTER_LIST;
+    const fighterIndex = roster.findIndex(fighter => fighter.id === fighterId);
+    return roster[(fighterIndex + 1) % roster.length].id;
   }
 
   private updateAssistPortrait(
@@ -1434,14 +1475,17 @@ export class BattleGame {
     return true;
   }
 
-  private summonAssist(side: 0 | 1): boolean {
+  private summonAssist(side: 0 | 1, allowBuffer = true): boolean {
     const owner = side === 0 ? this.p1 : this.p2;
     const target = side === 0 ? this.p2 : this.p1;
     const assist = this.assistFighters[side];
-    if (!owner || !target || !assist || this.roundTransitionTimer > 0) return false;
+    if (!owner || !target || !assist || owner.hp <= 0 || target.hp <= 0 || this.roundTransitionTimer > 0) return false;
     if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
     if (this.assistActiveTimers[side] > 0 ||
       (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0)) return false;
+    if (owner.config.restrictM1Assist && owner.state === 'attack' && !owner.canComboCancel('assist')) {
+      return allowBuffer && owner.bufferAssistCancel();
+    }
     if (
       owner.state === 'knockdown' ||
       owner.state === 'getup' ||
@@ -1469,10 +1513,11 @@ export class BattleGame {
 
     const flank = new THREE.Vector3(toTarget.z, 0, -toTarget.x).multiplyScalar(side === 0 ? 1.15 : -1.15);
     assist.position.copy(owner.position).add(flank).addScaledVector(toTarget, -0.42);
-    assist.position.y += 1.5;
+    assist.position.y = (assist.config.assistConfig.action === 'hebi_dragon_barrage' ? 0 : assist.position.y) + 1.5;
     assist.arenaRadius = owner.arenaRadius;
     assist.clampToArena();
     assist.comboStep = 0;
+    assist.hp = assist.maxHp;
     assist.startAssistEntry(target);
     assist.rig.root.position.copy(assist.position);
     assist.rig.root.rotation.y = assist.yaw;
@@ -1599,6 +1644,7 @@ export class BattleGame {
       this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
       this.remoteLockedOn = msg.lockedOn ?? true;
       this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
+      this.remoteGlideHeld = this.roundTransitionTimer <= 0 && msg.glideHeld === true;
       if (this.p2.isBlocking !== this.remoteBlocking && !this.assistRescue) {
         this.p2.setBlocking(this.remoteBlocking);
       }
@@ -1615,7 +1661,8 @@ export class BattleGame {
         else if (this.roundTransitionTimer <= 0) {
           if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
           else if (a.kind === 'grab') this.p2.startGrab(this.p1);
-          else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb);
+          else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb, a.hold === true);
+          else if (a.kind === 'skill_release') this.p2.releaseSkill(a.slot);
           else if (a.kind === 'assist') this.summonAssist(1);
           else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
           else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
@@ -1657,6 +1704,7 @@ export class BattleGame {
         this.syncGuestProjectiles(msg.projectiles ?? []);
         this.towerHazards.syncRemote(msg.towerOrbs ?? []);
         if (msg.type === 'reconnect_sync' && this.onlineDisconnectPaused) {
+          this.restoreKirinCinematic(msg.kirin);
           this.onlineDisconnectPaused = false;
           this.net?.confirmReconnect();
           this.reconnectOverlay?.classList.add('hidden');
@@ -1695,6 +1743,7 @@ export class BattleGame {
         else sound.ultimateStart(f.config.id);
       } else if (msg.type === 'event_toast') {
         this.showToast(msg.text, msg.color);
+        if (msg.cue === 'combat_insight') sound.combatInsight();
       } else if (msg.type === 'event_round') {
         this.showToast(msg.text, msg.color);
         if (msg.soundKind === 'ko') sound.ko();
@@ -1705,9 +1754,16 @@ export class BattleGame {
         this.vfx.withPower(msg.power, () => {
           if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, msg.duration ?? 0.4);
           else if (msg.fx === 'divergent_echo') this.vfx.spawnDivergentEcho(pos, msg.yaw ?? 0, msg.scale ?? 1);
+          else if (msg.fx === 'hebi_finisher') this.vfx.spawnHebiFinisher(pos, msg.yaw ?? 0, msg.scale ?? 1, msg.pattern === 1);
+          else if (msg.fx === 'hebi_smoke') this.vfx.spawnHebiSmoke(pos);
+          else if (msg.fx === 'hebi_manda') this.vfx.spawnMandaEmerge(pos, msg.yaw ?? 0, msg.scale ?? 3.1);
+          else if (msg.fx === 'hebi_eiso') this.vfx.spawnHebiEiso(pos, msg.yaw ?? 0, msg.scale ?? 7.6);
+          else if (msg.fx === 'hebi_lightning') this.vfx.spawnHebiLightning(pos, msg.yaw ?? 0, msg.color ?? 0x60dafa, msg.scale ?? 1.25);
+          else if (msg.fx === 'kirin_storm') this.vfx.spawnKirinStorm(pos,
+            new THREE.Vector3(msg.tx ?? msg.x, msg.ty ?? 0, msg.tz ?? msg.z), msg.duration ?? 1.875, msg.pattern === 1);
           else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
           else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
-          else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4);
+          else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4, msg.tilt);
           else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
           else if (msg.fx === 'shrine') this.vfx.spawnMalevolentShrine(pos, msg.yaw ?? 0, msg.scale ?? 0.9);
           else if (msg.fx === 'awakening_power' || msg.fx === 'rotation_orbit') {
@@ -1746,7 +1802,7 @@ export class BattleGame {
       } else if (msg.type === 'event_ko') {
         this.matchEnded = true;
         (msg.winnerSlot === 1 ? this.p1 : this.p2).rig.setAwakened(false);
-        this.clearGyroNetworkEnd();
+        this.clearMatchCombatEffects();
         sound.ko();
         this.onMatchEndCallback(msg.winner, msg.subtitle, msg.winnerSlot ?? 0);
       }
@@ -1776,9 +1832,20 @@ export class BattleGame {
       isBlocking: f.isBlocking,
       parryWindow: f.isParryWindowActive(),
       comboStep: f.comboStep,
+      insightRemaining: f.config.combatInsight && f.hp > 0 ? f.insightRemaining : undefined,
+      chargeInsight: f.chargeHasInsight,
+      chargeTier: f.releasedChargeTier,
+      skillMotionActive: f.skillMotionActive || undefined,
+      atmosphericPreparation: f.config.atmosphericPreparationDuration ? f.atmosphericPreparation : undefined,
+      mandaMark: f.mandaMark?.toArray(),
+      predictiveM1: f.config.combatInsight && f.state === 'attack' && f.comboStep === 1 ? f.predictiveM1 : undefined,
+      m1Awakened: f.m1Awakened || undefined,
+      wings: f.hebi ? { spent: f.hebi.wingDashSpent, glideRemaining: f.hebi.glideRemaining,
+        gliding: f.hebi.gliding, dashing: f.wingDashActive, rebirthUsed: f.hebi.rebirthUsed } : undefined,
       rollElapsed: f.state === 'roll' ? f.rollElapsed : undefined,
       grab: f.grabPhase && f.grabStyle
-        ? { id: f.grabId, phase: f.grabPhase, style: f.grabStyle, elapsed: f.grabElapsed, recovery: f.grabRecovery }
+        ? { id: f.grabId, phase: f.grabPhase, style: f.grabStyle, elapsed: f.grabElapsed,
+          recovery: f.grabRecovery, skillCapture: f.grabIsSkillCapture || undefined }
         : undefined,
       comboAerial: f.comboAerial,
       comboRoute: f.comboRoute,
@@ -1825,6 +1892,7 @@ export class BattleGame {
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
       projectiles: this.vfx.projectiles.map((p) => ({
+        id: p.mesh.id,
         power: p.power, powerCue: p.powerCue,
         x: p.position.x,
         y: p.position.y,
@@ -1834,7 +1902,8 @@ export class BattleGame {
         vz: p.velocity.z,
         radius: p.radius,
         color: p.color,
-        visual: p.kind === 'cursed_slash' ? 'slash' : p.kind === 'arrow' ? 'arrow' : undefined,
+        visual: p.kind === 'cursed_slash' ? 'slash' :
+          p.kind === 'arrow' || p.kind === 'hebi_shuriken' || p.kind === 'hebi_dragon' ? p.kind : undefined,
       })),
       towerOrbs: this.towerHazards.snapshots(),
     };
@@ -1856,9 +1925,10 @@ export class BattleGame {
       if (i < list.length) {
         const p = list[i];
         this._v1.set(p.x, p.y, p.z);
-        if (!st.active || m.position.distanceToSquared(this._v1) > 64) {
+        if (!st.active || (p.id !== undefined && st.id !== p.id) || m.position.distanceToSquared(this._v1) > 64) {
           m.position.copy(this._v1);
         }
+        st.id = p.id;
         st.pos.copy(this._v1);
         st.vel.set(p.vx, p.vy, p.vz);
         st.active = true;
@@ -1881,7 +1951,9 @@ export class BattleGame {
             disposeObject3D(previous);
           }
           const classic = p.visual === 'slash' ? createCursedCut(p.radius * 3.2, p.color)
-            : p.visual === 'arrow' ? createFlameArrow(p.radius, p.color) : undefined;
+            : p.visual === 'arrow' ? createFlameArrow(p.radius, p.color)
+            : p.visual === 'hebi_shuriken' || p.visual === 'hebi_dragon'
+              ? createHebiProjectile(p.visual, p.radius, p.color) : undefined;
           if (classic) m.add(classic);
           m.userData.classicVisual = classic;
           m.userData.visualKey = visualKey;
@@ -1901,6 +1973,16 @@ export class BattleGame {
         m.visible = false;
       }
     }
+  }
+
+  private clearGuestProjectiles() {
+    for (const mesh of this.guestProjMeshes) {
+      mesh.removeFromParent();
+      (mesh.material as THREE.Material).dispose();
+      for (const child of mesh.children) disposeObject3D(child);
+    }
+    this.guestProjMeshes.length = 0;
+    this.guestProjStates.length = 0;
   }
 
   private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false) {
@@ -1944,8 +2026,24 @@ export class BattleGame {
     f.wantBlock = s.isBlocking;
     f.guestParryWindow = s.parryWindow ?? false;
     f.comboStep = s.comboStep;
+    f.insightRemaining = f.config.combatInsight && f.hp > 0 ? s.insightRemaining ?? 0 : 0;
+    f.guestChargeInsight = s.state === 'skill' ? s.chargeInsight : undefined;
+    f.guestChargeTier = s.state === 'skill' ? s.chargeTier : undefined;
+    f.skillMotionActive = s.state === 'skill' && s.skillMotionActive === true;
+    f.atmosphericPreparation = s.atmosphericPreparation ?? 0;
+    f.guestMandaMark = s.mandaMark ? (f.guestMandaMark ?? new THREE.Vector3()).fromArray(s.mandaMark) : undefined;
+    f.predictiveM1 = !!f.config.combatInsight && s.state === 'attack' && s.comboStep === 1 && s.predictiveM1 === true;
+    f.m1Awakened = s.state === 'attack' && s.m1Awakened === true;
+    if (f.hebi && s.wings) {
+      f.hebi.wingDashSpent = s.wings.spent;
+      f.hebi.glideRemaining = s.wings.glideRemaining;
+      f.hebi.gliding = s.wings.gliding;
+      f.hebi.rebirthUsed = s.wings.rebirthUsed;
+      f.wingDashActive = s.wings.dashing;
+    }
     f.grabPhase = s.grab?.phase ?? null;
     f.grabStyle = s.grab?.style ?? null;
+    f.grabIsSkillCapture = s.grab?.skillCapture === true;
     f.grabElapsed = s.grab?.elapsed ?? 0;
     if (s.grab) {
       f.grabId = s.grab.id;
@@ -2011,6 +2109,9 @@ export class BattleGame {
           return;
         }
         if (!this.running || this.matchEnded || !this.p1 || !this.p2) return;
+        const skillSlot = this.skillSlotForCode(code);
+        const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+        if (e.repeat && skillSlot !== -1 && localFighter.activeSkills[skillSlot].charge) return;
         if (this.matchMode === 'training' && code === 'F8' && (this.labRecording.isRecording || this.labRecording.isPlaying)) {
           e.preventDefault();
           if (!e.repeat) this.stopLabRecording();
@@ -2050,6 +2151,7 @@ export class BattleGame {
     );
 
     const releaseInputs = () => {
+      for (const code of this.keys) if (this.skillSlotForCode(code) !== -1) this.handleActionUp(code);
       this.keys.clear();
       this.labInputs.releaseAll(0);
       this.labRecording.releaseInputs();
@@ -2145,6 +2247,11 @@ export class BattleGame {
     return (Object.keys(LAB_INPUT_LABELS) as GameAction[]).find(action => this.keybinds[action] === code);
   }
 
+  private skillSlotForCode(code: string): number {
+    const { skill1, skill2, skill3, skill4 } = this.keybinds;
+    return [skill1, skill2, skill3, skill4].indexOf(code);
+  }
+
   private dispatchActionDown(code: string) {
     if (!this.running || this.matchEnded || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
     const kb = this.keybinds;
@@ -2158,6 +2265,7 @@ export class BattleGame {
       this.lockedOn = !this.lockedOn;
       if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
     } else if (code === kb.jump) {
+      this.keys.add(kb.jump);
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
       else this.p1.jump();
     } else if (code === kb.dash) {
@@ -2189,18 +2297,11 @@ export class BattleGame {
       this.keys.add(kb.block);
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
       else this.p1.setBlocking(true);
-    } else if (code === kb.skill1) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 0 });
-      else return this.p1.useSkill(0, this.p2, this.vfx, this.combatCallbacks);
-    } else if (code === kb.skill2) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 1 });
-      else return this.p1.useSkill(1, this.p2, this.vfx, this.combatCallbacks);
-    } else if (code === kb.skill3) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 2 });
-      else return this.p1.useSkill(2, this.p2, this.vfx, this.combatCallbacks);
-    } else if (code === kb.skill4) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill', slot: 3 });
-      else return this.p1.useSkill(3, this.p2, this.vfx, this.combatCallbacks);
+    } else if (this.skillSlotForCode(code) !== -1) {
+      const slot = this.skillSlotForCode(code);
+      if (this.matchMode === 'online_guest') {
+        this.sendGuestAction({ kind: 'skill', slot, hold: !!this.p2.activeSkills[slot].charge });
+      } else return this.p1.useSkill(slot, this.p2, this.vfx, this.combatCallbacks, true);
     } else if (code === kb.awaken) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
       else return this.p1.activateAwakening(this.vfx, this.combatCallbacks);
@@ -2220,6 +2321,14 @@ export class BattleGame {
       if (action) this.labRecording.queue(action, false);
     }
     if (this.labInputOptions.enabled) this.labInputs.release(0, code);
+    const slot = this.skillSlotForCode(code);
+    const localFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+    if (slot !== -1 && this.running && !this.matchEnded && !this.onlineDisconnectPaused &&
+      !this.labRecording.isRecording && localFighter?.activeSkills[slot].charge) {
+      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill_release', slot });
+      else if (this.matchMode === 'training' && this.labPaused) this.labQueuedInputs.push({ releaseSkill: slot });
+      else localFighter.releaseSkill(slot);
+    }
     if (code === this.keybinds.block && this.p1) {
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
       else if (this.running && this.matchMode === 'training' && this.labPaused && !this.labRecording.isRecording) {
@@ -2261,7 +2370,8 @@ export class BattleGame {
           const tag = parried ? 'PARRY' : blocked ? 'BLOCK' : isHeavy ? 'HEAVY' : 'HIT';
           this.trainingLastHitText = `${damage} DMG (${tag})`;
         }
-        if (defender.hp <= 0 && !this.matchEnded && this.roundTransitionTimer <= 0) {
+        if ((defender === this.p1 || defender === this.p2) && defender.hp <= 0 &&
+          !this.matchEnded && this.roundTransitionTimer <= 0) {
           if (this.matchMode === 'training') {
             defender.hp = defender.maxHp;
           } else {
@@ -2280,7 +2390,7 @@ export class BattleGame {
             slot: fighter.slotIndex as 0 | 1,
             mode,
             duration,
-            ultimateName: fighter.gyro && mode === 'ultimate' ? fighter.activeUltimate.name : undefined,
+            ultimateName: mode === 'ultimate' ? fighter.activeUltimate.name : undefined,
           });
         }
       },
@@ -2307,10 +2417,15 @@ export class BattleGame {
         this.hitstopTimer = Math.max(this.hitstopTimer, duration);
         emitFeel({ hitstop: duration });
       },
-      onToast: (text, color = '#38bdf8') => {
+      onAssistCancel: owner => {
+        if (owner === this.p1) this.summonAssist(0, false);
+        if (owner === this.p2) this.summonAssist(1, false);
+      },
+      onToast: (text, color = '#38bdf8', cue) => {
         this.showToast(text, color);
+        if (cue === 'combat_insight') sound.combatInsight();
         if (this.matchMode === 'online_host' && this.net) {
-          this.net.send({ type: 'event_toast', text, color });
+          this.net.send({ type: 'event_toast', text, color, cue });
         }
       },
     };
@@ -2335,8 +2450,32 @@ export class BattleGame {
       tag.style.color = fighter.config.primaryColor;
       tag.textContent = mode === 'ultimate' ? `ULTIMATE • ${fighter.config.name}` : `AWAKENING • ${fighter.config.name}`;
       title.textContent = mode === 'ultimate' ? ultimateName ?? fighter.activeUltimate.name : fighter.config.awakening.name;
-      quote.textContent = mode === 'ultimate' ? fighter.activeUltimate.quote : fighter.config.awakening.quote;
+      quote.textContent = mode === 'ultimate'
+        ? (fighter.config.splitStormUltimates ? fighter.config.awakenedUltimate?.quote ?? '' : fighter.activeUltimate.quote)
+        : fighter.config.awakening.quote;
     }
+  }
+
+  private restoreKirinCinematic(kirin?: KirinCinematicSnapshot) {
+    if (kirin && (!Number.isFinite(kirin.duration) || !Number.isFinite(kirin.remaining) ||
+      kirin.duration <= 0 || kirin.remaining <= 0 || kirin.remaining > kirin.duration)) return;
+    if (!kirin && !this.isKirinCinematic) return;
+    this.vfx.clearKirinStorm();
+    if (!kirin) {
+      this.cinematicTimer = 0;
+      this.cinematicFocus = null;
+      this.hud.cinematicBanner?.classList.add('hidden');
+      return;
+    }
+    const caster = kirin.slot === 0 ? this.p1 : this.p2;
+    const target = kirin.slot === 0 ? this.p2 : this.p1;
+    if (!caster || !target || caster.config.ultimateSequence.cinematicStyle !== 'kirin') return;
+    this.triggerCinematic(caster, 'ultimate', kirin.duration, caster.config.awakenedUltimate?.name);
+    this.cinematicTimer = kirin.remaining;
+    const casterPosition = kirin.slot === 0 ? this.guestP1TargetPos : this.guestP2TargetPos;
+    const targetPosition = kirin.slot === 0 ? this.guestP2TargetPos : this.guestP1TargetPos;
+    this.vfx.spawnKirinStorm(casterPosition, targetPosition, kirin.duration * 0.25, kirin.prepared,
+      (kirin.duration - kirin.remaining) * 0.25);
   }
 
   private showToast(text: string, color: string) {
@@ -2376,7 +2515,8 @@ export class BattleGame {
     ];
     this.academyAssistStacks = [0, 0];
     this.academyDumbbells = [null, null];
-    if (config.towerRules?.towerId === ACADEMY_TOWER_ID) {
+    const towerRules = (config.mode ?? 'ai') === 'ai' ? config.towerRules : undefined;
+    if (towerRules?.towerId === ACADEMY_TOWER_ID) {
       [this.p1, this.p2].forEach((fighter, side) => {
         if (!fighter) return;
         const dumbbell = createAcademyDumbbell();
@@ -2385,12 +2525,12 @@ export class BattleGame {
         this.academyDumbbells[side as 0 | 1] = dumbbell;
       });
     }
-    const arenaRadius = config.towerRules?.arenaRadius ?? ARENA_RADIUS;
+    const arenaRadius = towerRules?.arenaRadius ?? ARENA_RADIUS;
     for (const fighter of [this.p1, this.p2, ...this.assistFighters]) {
       if (fighter) fighter.arenaRadius = arenaRadius;
     }
-    this.p1.towerBlackFlashFinisher = Boolean(config.towerRules?.blackFlashFinisher);
-    this.p2.towerBlackFlashFinisher = Boolean(config.towerRules?.blackFlashFinisher);
+    this.p1.towerBlackFlashFinisher = Boolean(towerRules?.blackFlashFinisher);
+    this.p2.towerBlackFlashFinisher = Boolean(towerRules?.blackFlashFinisher);
     this.assistFighters[0]!.rig.root.visible = false;
     this.assistFighters[1]!.rig.root.visible = false;
     this.assistActiveTimers = [0, 0];
@@ -2403,8 +2543,6 @@ export class BattleGame {
     this.guestP2TargetPos.copy(this.p2.position);
     this.guestP1TargetYaw = this.p1.yaw;
     this.guestP2TargetYaw = this.p2.yaw;
-    this.guestProjMeshes.forEach((m) => (m.visible = false));
-    this.guestProjStates.forEach((s) => (s.active = false));
 
     this.matchMode = config.mode ?? 'ai';
     this.labAnalysis = new LabAnalysis();
@@ -2472,7 +2610,9 @@ export class BattleGame {
     this.lastTpLastHit = '';
     this.lastTpMaxCombo = '';
     this.lastTpDummyState = '';
-    this.activeTowerRules = config.towerRules ?? null;
+    this.activeTowerRules = towerRules ? { ...towerRules } : null;
+    this.p1.towerFighterEffects = getTowerFighterModifier(c1.id, this.activeTowerRules?.playerModifierId)?.fighterEffects;
+    this.p2.resistsControl = this.activeTowerRules?.opponentResistsControl === true;
     this.applyRoundTowerHooks();
 
     if (this.activeTowerRules) {
@@ -2542,6 +2682,7 @@ export class BattleGame {
 
   private clearFighters() {
     this.clearAssistRescue();
+    this.clearGuestProjectiles();
     if (this.p1) {
       this.p1.gyro?.dispose();
       this.scene.remove(this.p1.rig.root);
@@ -2604,7 +2745,9 @@ export class BattleGame {
     const anomaly = rules.roundAnomalyLabel
       ? ` • ${rules.roundAnomalyIcon ?? ''} ${rules.roundAnomalyLabel}`
       : '';
-    return `ANDAR ${rules.stageNumber}/${rules.totalStages} • ${rules.modifierIcon ?? ''} ${rules.modifierLabel}${anomaly}`;
+    const playerModifier = getTowerFighterModifier(this.p1?.config.id, rules.playerModifierId);
+    return `ANDAR ${rules.stageNumber}/${rules.totalStages} • ${rules.modifierIcon ?? ''} ${rules.modifierLabel}${anomaly}` +
+      (playerModifier ? ` • ${playerModifier.label}` : '');
   }
 
   private updateTowerAnomaly(dt: number) {
@@ -2664,22 +2807,20 @@ export class BattleGame {
       return;
     }
 
+    const playerModifier = getTowerFighterModifier(this.p1?.config.id, rules.playerModifierId);
+    const bonus = playerModifier ? ` ${playerModifier.label}. ${playerModifier.description}` : '';
     if (this.hud.towerConditionLabel) {
-      const anomaly = rules.roundAnomalyLabel
-        ? ` • ${rules.roundAnomalyIcon ?? ''} ${rules.roundAnomalyLabel}`
-        : '';
-      this.hud.towerConditionLabel.textContent =
-        `ANDAR ${rules.stageNumber}/${rules.totalStages} • ${rules.modifierIcon ?? '⚔️'} ${rules.modifierLabel}${anomaly}`;
+      this.hud.towerConditionLabel.textContent = this.getTowerRoundBanner();
     }
     if (this.hud.towerConditionDetails) {
       this.hud.towerConditionDetails.textContent =
         `${rules.stageTitle}. ${rules.modifierDescription ?? 'Condição especial deste andar.'}` +
-        (rules.roundAnomalyDescription ? ` Anomalia deste round: ${rules.roundAnomalyDescription}` : '');
+        (rules.roundAnomalyDescription ? ` Anomalia deste round: ${rules.roundAnomalyDescription}` : '') + bonus;
     }
     if (this.hud.towerConditionInfo) {
       this.hud.towerConditionInfo.title =
         `${rules.modifierDescription ?? rules.modifierLabel}` +
-        (rules.roundAnomalyDescription ? ` ${rules.roundAnomalyDescription}` : '');
+        (rules.roundAnomalyDescription ? ` ${rules.roundAnomalyDescription}` : '') + bonus;
       this.hud.towerConditionInfo.setAttribute('aria-expanded', 'false');
     }
     this.hud.towerConditionDetails?.classList.add('hidden');
@@ -2875,8 +3016,7 @@ export class BattleGame {
   }
 
   private finishMatch(winner: Fighter, _loser: Fighter, subtitle: string) {
-    winner.resetGyro();
-    _loser.resetGyro();
+    this.clearMatchCombatEffects();
     this.matchEnded = true;
     _loser.rig.setAwakened(false);
     sound.ko();
@@ -2919,6 +3059,10 @@ export class BattleGame {
       if (!p) continue;
       const attacker = p.ownerId === 0 ? this.p1 : this.p2;
       const target = p.ownerId === 0 ? this.p2 : this.p1;
+      const supportSide = target.slotIndex;
+      const support = this.assistActiveTimers?.[supportSide] > 0 ? this.assistFighters[supportSide] : null;
+      const blastCenter = p.blast
+        ? this.projectileBlastCenter(p, target, support?.canInterruptAssist ? support : undefined) : undefined;
 
       if (target.projectileGuardActive) {
         const forward = this._v1.set(Math.sin(target.yaw), 0, Math.cos(target.yaw));
@@ -2926,7 +3070,7 @@ export class BattleGame {
         guardCenter.y += 1.45 * target.combatScale;
         const incoming = this._v3.copy(p.previousPosition).sub(target.position).dot(forward) >= 0;
         if (incoming && sweptSphereContact(
-          this._v3.copy(p.previousPosition).sub(guardCenter), p.position.clone().sub(guardCenter),
+          this._v3.copy(p.previousPosition).sub(guardCenter), (blastCenter ?? p.position).clone().sub(guardCenter),
           p.radius + 1.35 * target.combatScale
         ) !== null) {
           this.vfx.spawnHitSparks(guardCenter, 0xbbf7d0, 10);
@@ -2935,6 +3079,30 @@ export class BattleGame {
           this.vfx.removeProjectile(i);
           continue;
         }
+      }
+      if (p.blast) {
+        const center = blastCenter;
+        if (!center) continue;
+        const { innerRadius, outerRadius, outerDamage, hitTargets } = p.blast;
+        this.vfx.removeProjectile(i);
+        this.vfx.spawnShockwave(center, p.color, outerRadius, 0.36);
+        this.vfx.spawnHitSparks(center.clone().add(new THREE.Vector3(0, 0.3, 0)), p.color, 20);
+        if (support?.canInterruptAssist &&
+          sphereHitboxIntersectsFighter(center, outerRadius, support.position, support.hurtboxScale)) {
+          support.interruptAssist(this.vfx, cb);
+        }
+        if (!hitTargets?.has(target) && sphereHitboxIntersectsFighter(center, outerRadius, target.position, target.hurtboxScale)) {
+          const scale = sphereHitboxIntersectsFighter(center, innerRadius, target.position, target.hurtboxScale) ? 1 : outerDamage;
+          const direction = target.position.clone().sub(center).setY(0);
+          if (direction.lengthSq() < 1e-8) direction.copy(p.velocity).setY(0);
+          const impulse = direction.normalize().multiplyScalar(p.knockback).setY(4.8);
+          const result = target.receiveHit(attacker, Math.round(p.damage * scale), impulse, true, this.vfx, cb, false, {
+            ...rangedHitProperties(attacker, true), detached: true, guardDamage: p.impact?.guardDamage,
+            hitstun: p.impact?.hitstun, hitstop: p.impact?.hitstop,
+          });
+          if (result !== 'ignored') hitTargets?.add(target);
+        }
+        continue;
       }
 
       // === GOJO BLUE: Mid-air remote control for first 1.5s, then locks stationary for 4s! ===
@@ -3080,9 +3248,22 @@ export class BattleGame {
         (!p.hitOnce || !p.piercing)
       ) {
         this._v3.copy(p.velocity).normalize();
-        this._v3.y = 0.28;
-        const isHeavy = p.damage >= 90;
+        const impact = p.impact;
+        const burst = impact?.burst;
+        const until = burst?.started === undefined ? undefined : burst.started + burst.maxHitstun - target.combatTime;
+        if (burst && (burst.hits >= burst.cap || (until !== undefined && until <= 0))) {
+          const contact = sweptFighterContact(p.previousPosition, p.position, p.radius, target.position, target.hurtboxScale);
+          const position = p.previousPosition.clone().lerp(p.position, contact ?? 1);
+          this.vfx.spawnHitSparks(position, p.color, 6);
+          this.vfx.removeProjectile(i);
+          continue;
+        }
+        this._v3.y = impact?.vertical ?? 0.28;
+        const isHeavy = impact?.heavy ?? p.damage >= 90;
         const ranged = rangedHitProperties(attacker, isHeavy);
+        const properties = impact ? { ...ranged, detached: true, guardDamage: impact.guardDamage,
+          hitstun: until === undefined ? impact.hitstun : Math.min(impact.hitstun, until), hitstop: impact.hitstop }
+          : p.assist ? { ...ranged, guardDamage: p.assist.guardDamage, hitstun: p.assist.hitstun } : ranged;
         const result = target.receiveHit(
           p.assist?.fighter ?? attacker,
           p.damage,
@@ -3091,9 +3272,14 @@ export class BattleGame {
           this.vfx,
           cb,
           false,
-          p.assist ? { ...ranged, guardDamage: p.assist.guardDamage, hitstun: p.assist.hitstun } : ranged
+          properties
         );
         if (result === 'ignored') continue;
+        if (burst) {
+          burst.hits++;
+          if (result === 'hit') burst.started ??= target.combatTime;
+        }
+        if (result === 'hit') impact?.onHit?.();
         this.vfx.withPower(p.power, () => this.vfx.spawnShockwave(p.position, p.color, p.radius * 3.2, 0.35));
 
         if (p.piercing) {
@@ -3102,8 +3288,6 @@ export class BattleGame {
           this.vfx.removeProjectile(i);
         }
       } else if (!p.hitOnce || !p.piercing) {
-        const supportSide = p.ownerId === 0 ? 1 : 0;
-        const support = this.assistActiveTimers?.[supportSide] > 0 ? this.assistFighters[supportSide] : null;
         if (support?.canInterruptAssist && sweptHitboxIntersectsFighter(
           p.previousPosition, p.position, p.radius, support.position, support.combatScale
         ) && support.interruptAssist(this.vfx, cb)) {
@@ -3112,6 +3296,37 @@ export class BattleGame {
         }
       }
     }
+  }
+
+  private projectileBlastCenter(projectile: Projectile, target: Fighter, support?: Fighter): THREE.Vector3 | undefined {
+    const start = projectile.previousPosition;
+    const end = projectile.position;
+    const rim = target.arenaRadius - 1.2;
+    const startDistance = Math.hypot(start.x, start.z);
+    if (startDistance >= rim) return new THREE.Vector3(
+      start.x * rim / startDistance, Math.max(0, start.y), start.z * rim / startDistance);
+    let fraction = 1;
+    let surface = false;
+    if (end.y <= 0 && end.y < start.y) {
+      fraction = start.y / (start.y - end.y);
+      surface = true;
+    }
+    if (end.x * end.x + end.z * end.z >= rim * rim) {
+      const reverse = sweptSphereContact(this._v1.copy(end).setY(0), this._v2.copy(start).setY(0), rim);
+      if (reverse !== null) {
+        fraction = Math.min(fraction, 1 - reverse);
+        surface = true;
+      }
+    }
+    const segmentEnd = start.clone().lerp(end, THREE.MathUtils.clamp(fraction, 0, 1));
+    const targetContact = sweptFighterContact(start, segmentEnd, projectile.radius, target.position, target.hurtboxScale);
+    const supportContact = support
+      ? sweptFighterContact(start, segmentEnd, projectile.radius, support.position, support.hurtboxScale) : null;
+    const contact = Math.min(targetContact ?? Infinity, supportContact ?? Infinity);
+    if (Number.isFinite(contact)) segmentEnd.lerp(start, 1 - contact);
+    else if (!surface && projectile.age < projectile.maxAge) return undefined;
+    segmentEnd.y = Math.max(0, segmentEnd.y);
+    return segmentEnd;
   }
 
   /** Prevents camera from clipping behind outer temple pillars or underground (y >= 1.65, r <= ARENA_RADIUS - 1.4). */
@@ -3185,6 +3400,15 @@ export class BattleGame {
         this._desiredPos.y += height;
         this._lookTarget.copy(f.position).lerp(opp.position, progress * 0.55);
         this._lookTarget.y += THREE.MathUtils.lerp(2.7, 3.2, progress);
+      } else if (this.cinematicMode === 'ultimate' && f.config.ultimateSequence.cinematicStyle === 'kirin') {
+        const sky = THREE.MathUtils.smoothstep(progress, 0.12, 0.47) *
+          (1 - THREE.MathUtils.smoothstep(progress, 0.66, 0.99));
+        const closing = THREE.MathUtils.smoothstep(progress, 0.54, 1);
+        this._lookTarget.copy(f.position).lerp(opp.position, 0.44 + closing * 0.48);
+        this._lookTarget.y += 1.85 + sky * 6.2;
+        this._desiredPos.copy(this._lookTarget).addScaledVector(forward, -5.6 + closing * 1.8)
+          .addScaledVector(side, 7.1 + sky * 5.6);
+        this._desiredPos.y = Math.max(1.5, Math.min(f.position.y, opp.position.y) + 3 + sky * 4.4 + closing * 2.5);
       } else if (this.cinematicMode === 'ultimate' && f.config.ultimateSequence.cinematicStyle === 'gyro_rotation') {
         this._lookTarget.copy(f.position).lerp(opp.position, 0.48);
         this._lookTarget.y += 1.85;
@@ -3460,9 +3684,11 @@ export class BattleGame {
     };
 
     this.p1LastBarCount = this.updateMultiBarHp('p1', this.p1.hp, this.p1.maxHp, this.p1HpTrail, this.p1LastBarCount);
+    const p1ShowTimer = this.p1.awakened && !this.p1.config.splitStormUltimates;
+    const p2ShowTimer = this.p2.awakened && !this.p2.config.splitStormUltimates;
     setWidth(this.hud.p1GuardFill, (this.p1.guard / this.p1.maxGuard) * 100);
-    setWidth(this.hud.p1StormFill, this.p1.awakened ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
-    const p1StormTxt = this.p1.awakened
+    setWidth(this.hud.p1StormFill, p1ShowTimer ? (this.p1.awakeningTimer / this.p1.config.awakening.duration) * 100 : this.p1.stormGauge);
+    const p1StormTxt = p1ShowTimer
       ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s`
       : this.p1.stormExhaustionTimer > 0
         ? `EXAUSTO ${this.p1.stormExhaustionTimer.toFixed(1)}s`
@@ -3474,8 +3700,8 @@ export class BattleGame {
 
     this.p2LastBarCount = this.updateMultiBarHp('p2', this.p2.hp, this.p2.maxHp, this.p2HpTrail, this.p2LastBarCount);
     setWidth(this.hud.p2GuardFill, (this.p2.guard / this.p2.maxGuard) * 100);
-    setWidth(this.hud.p2StormFill, this.p2.awakened ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
-    const p2StormTxt = this.p2.awakened
+    setWidth(this.hud.p2StormFill, p2ShowTimer ? (this.p2.awakeningTimer / this.p2.config.awakening.duration) * 100 : this.p2.stormGauge);
+    const p2StormTxt = p2ShowTimer
       ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s`
       : this.p2.stormExhaustionTimer > 0
         ? `EXAUSTO ${this.p2.stormExhaustionTimer.toFixed(1)}s`
@@ -3487,6 +3713,14 @@ export class BattleGame {
 
     this.hud.p1AwakenBadge?.classList.toggle('hidden', !this.p1.awakened);
     this.hud.p2AwakenBadge?.classList.toggle('hidden', !this.p2.awakened);
+    if (this.hud.p1AwakenBadge) this.hud.p1AwakenBadge.textContent = this.p1.config.splitStormUltimates && this.p1.awakened
+      ? `AWAKENING ${this.p1.awakeningTimer.toFixed(1)}s` : 'AWAKENING';
+    if (this.hud.p2AwakenBadge) this.hud.p2AwakenBadge.textContent = this.p2.config.splitStormUltimates && this.p2.awakened
+      ? `AWAKENING ${this.p2.awakeningTimer.toFixed(1)}s` : 'AWAKENING';
+    this.hud.p1InsightBadge?.classList.toggle('hidden', this.p1.insightRemaining <= 0 || this.p1.hp <= 0);
+    this.hud.p2InsightBadge?.classList.toggle('hidden', this.p2.insightRemaining <= 0 || this.p2.hp <= 0);
+    this.hud.p1AtmosphereBadge?.classList.toggle('hidden', this.p1.atmosphericPreparation <= 0 || this.p1.hp <= 0);
+    this.hud.p2AtmosphereBadge?.classList.toggle('hidden', this.p2.atmosphericPreparation <= 0 || this.p2.hp <= 0);
 
     const timerText = this.matchMode === 'training' ? '∞' : String(Math.ceil(this.matchTime));
     if (timerText !== this.lastTimerText) {
@@ -3501,19 +3735,24 @@ export class BattleGame {
     this.updateAssistPortrait(this.hud.p2AssistPortrait, this.assistIds[1], 1);
     for (let i = 0; i < 4; i++) {
       const skill = localFighter.activeSkills[i];
-      const skillName = skill.name;
+      const active = localFighter.state === 'skill' && localFighter.activeSkillId === skill.id;
+      const chargeWindow = active ? localFighter.chargeWindow : undefined;
+      const channelRemaining = active && skill.regeneration && localFighter.skillElapsed >= localFighter.skillStartup
+        ? Math.max(0, skill.regeneration.channel - (localFighter.skillElapsed - localFighter.skillStartup)) : 0;
+      const skillLabel = chargeWindow ? (chargeWindow === 'charging' ? 'Carregando' : chargeWindow.toUpperCase())
+        : channelRemaining > 0 ? 'Canalizando' : undefined;
+      const skillName = skillLabel ?? skill.name;
       if (skillName !== this.lastSkillNames[i]) {
         this.lastSkillNames[i] = skillName;
         this.lastHudSkillStates[i] = '';
         const nameEl = this.hud.skillNames[i];
         if (nameEl) {
-          nameEl.textContent = skill.hudName ?? skillName;
-          nameEl.parentElement?.setAttribute('title', skillName);
+          nameEl.textContent = skillLabel ?? skill.hudName ?? skillName;
+          nameEl.parentElement?.setAttribute('title', skill.name);
         }
       }
       const cd = localFighter.skillCooldowns[i];
-      const cdText = cd > 0 ? cd.toFixed(1) : '';
-      const active = localFighter.state === 'skill' && localFighter.activeSkillId === skill.id;
+      const cdText = channelRemaining > 0 ? channelRemaining.toFixed(1) + 's' : cd > 0 ? cd.toFixed(1) : '';
       const inputAllowed = this.matchMode === 'online_guest' && this.guestSkillInputMask !== undefined
         ? (this.guestSkillInputMask & (1 << i)) !== 0 : localFighter.canUseSkill(i);
       const visualState = active ? 'active' : cd > 0 ? 'cooldown' : inputAllowed ? 'ready' : 'unavailable';
@@ -3534,12 +3773,11 @@ export class BattleGame {
       }
     }
 
-    const awakenReady = !localFighter.awakened && localFighter.stormGauge >= 100;
-    const ultReady = localFighter.awakened || localFighter.stormGauge >= 50;
+    const awakenReady = !localFighter.config.formsPending && !localFighter.awakened && localFighter.stormGauge >= 100;
     if (this.hud.slotAwaken) this.hud.slotAwaken.dataset.state = localFighter.awakened
       ? 'active' : awakenReady ? 'ready' : 'unavailable';
     if (this.hud.slotUlt) this.hud.slotUlt.dataset.state = localFighter.state === 'ultimate'
-      ? 'active' : ultReady ? 'ready' : 'unavailable';
+      ? 'active' : localFighter.canAffordUltimate() ? 'ready' : 'unavailable';
     const ultName = localFighter.activeUltimate.shortName;
     if (ultName !== this.lastUltSlotName) {
       this.lastUltSlotName = ultName;
@@ -3726,7 +3964,7 @@ export class BattleGame {
       .filter(([metric]) => this.labSelectedMetrics.has(metric as LabMetric)).map(([, value]) => value);
     if (this.labSelectedMetrics.has('timing') && this.p1 && this.p2) {
       const fighter = this.p1;
-      const cancels = (['m1', 'skill', 'dash'] as const).filter(action => fighter.canComboCancel(action));
+      const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action));
       lines.push(`P1 ${fighter.state} · M1 ${fighter.comboStep} · distância ${fighter.position.distanceTo(this.p2.position).toFixed(1)}`,
         `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'} · hitstop ${Math.round(this.hitstopTimer * 1000)} ms`);
     }
@@ -3750,6 +3988,10 @@ export class BattleGame {
         if ('releaseGuard' in input) {
           p1.setBlocking(false);
           this.labInputs.release(0, this.keybinds.block);
+          continue;
+        }
+        if ('releaseSkill' in input) {
+          p1.releaseSkill(input.releaseSkill);
           continue;
         }
         this.keys = input.held;
@@ -3842,6 +4084,7 @@ export class BattleGame {
       this.guideDirection(this.p1.gyro.aim);
     }
     const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
+    this.p1.glideHeld = !this.labRecording.isRecording && this.keys.has(this.keybinds.jump);
     this.p1.move(playerMove, dt, this.p2, this.lockedOn);
     if (this.matchMode === 'ai') {
       if (this.roundTransitionTimer > 0) {
@@ -3864,6 +4107,7 @@ export class BattleGame {
       }
     } else if (this.matchMode === 'online_host') {
       this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+      this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
       this._remoteMoveCopy.copy(this.remoteMoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
       this.p2.move(this._remoteMoveCopy, dt, this.p1, this.remoteLockedOn);
@@ -3892,7 +4136,8 @@ export class BattleGame {
     if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID) {
       if (!this.p2.attackConnected) {
         this.aiAssistSeenHit = false;
-      } else if (!this.aiAssistSeenHit) {
+      } else if (!this.aiAssistSeenHit &&
+        (!this.p2.config.restrictM1Assist || this.p2.canComboCancel('assist'))) {
         this.aiAssistSeenHit = true;
         if (this.ai?.shouldCallAssist(this.p2, this.p1, this.assistCharges[1], ASSIST_BREAKER_COST)) {
           this.summonAssist(1);
@@ -3907,10 +4152,10 @@ export class BattleGame {
 
     if (this.activeTowerRules?.stormGainMult && this.activeTowerRules.stormGainMult > 1) {
       const extraRate = (this.activeTowerRules.stormGainMult - 1) * 6.5 * dt;
-      if (!this.p1.awakened && this.p1.stormExhaustionTimer <= 0) {
+      if (this.p1.earnsStorm) {
         this.p1.stormGauge = Math.min(100, this.p1.stormGauge + extraRate);
       }
-      if (!this.p2.awakened && this.p2.stormExhaustionTimer <= 0) {
+      if (this.p2.earnsStorm) {
         this.p2.stormGauge = Math.min(100, this.p2.stormGauge + extraRate);
       }
     }
@@ -3936,6 +4181,11 @@ export class BattleGame {
       const turn = fighter.yaw - previousYaw;
       fighter.rig.root.rotation.y = previousYaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
     }
+  }
+
+  private get isKirinCinematic() {
+    return this.cinematicTimer > 0 && this.cinematicMode === 'ultimate' &&
+      this.cinematicFocus?.config.ultimateSequence.cinematicStyle === 'kirin';
   }
 
   private loop = () => {
@@ -3975,12 +4225,14 @@ export class BattleGame {
       }
     }
 
+    const isKirin = this.isKirinCinematic;
     if (this.cinematicTimer > 0) {
-      this.cinematicTimer -= dt;
+      const cinematicSpeed = step ? 1 : 0.25;
+      this.cinematicTimer -= isKirin ? Math.max(0, dt - this.hitstopTimer / cinematicSpeed) : dt;
       if (this.cinematicTimer <= 0) {
         this.hud.cinematicBanner?.classList.add('hidden');
       }
-      if (!step) dt *= 0.25;
+      dt *= cinematicSpeed;
     }
 
     if (this.hitstopTimer > 0 && dt > 0) {
@@ -3989,7 +4241,7 @@ export class BattleGame {
       dt -= paused;
       if (dt <= 0) {
         this.renderLocalFighterPositions(1);
-        this.vfx.updateEffects(clockDt);
+        this.vfx.updateEffects(isKirin ? 0 : clockDt);
         if (labClock) this.updateHud(frameDt);
         this.updateCamera(frameDt);
         this.postFx.composer.render();
@@ -4056,7 +4308,7 @@ export class BattleGame {
     }
 
     this.updateShowcase(dt);
-    this.vfx.updateEffects(this.cinematicTimer > 0 && !step ? clockDt * 0.25 : clockDt);
+    this.vfx.updateEffects(isKirin ? dt : this.cinematicTimer > 0 && !step ? clockDt * 0.25 : clockDt);
     this.updateCamera(frameDt);
     this.postFx.composer.render();
   };
@@ -4079,13 +4331,6 @@ export class BattleGame {
       this.showcaseP2Rig = null;
     }
     this.guestProjGeo.dispose();
-    this.guestProjMeshes.forEach((m) => {
-      (m.material as THREE.Material).dispose();
-      for (const child of m.children) disposeObject3D(child);
-      this.scene.remove(m);
-    });
-    this.guestProjMeshes = [];
-    this.guestProjStates = [];
     this.reconnectOverlay?.remove();
     this.reconnectOverlay = null;
     disposeObject3D(this.scene);

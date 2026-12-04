@@ -1,10 +1,12 @@
 import { createGyroConfig } from './gyro/config';
+import { sasukeConfig } from './sasuke/config';
 import { kokusenBarrage } from './itadori/ultimate';
 import { ComboRoute, ComboRouteData, ComboStepData, FighterConfig, FighterId } from '../types';
 import { choreographItadoriNeutral } from './itadori/neutralCombo';
 import { choreographItadoriLauncher, choreographItadoriSlam } from './itadori/directionalCombos';
 import { itadoriAerialCombo } from './itadori/aerialCombo';
 import { itadoriGrab } from './itadori/grab';
+import { rosterGrabs } from './grabChoreography';
 import { SKILL_BEATS } from './itadori/skillChoreography';
 import { createGojoComboRoutes } from './gojo/combo';
 import { createWhitebeardComboRoutes } from './whitebeard/combo';
@@ -164,8 +166,10 @@ const createAttackRoutes = (
 };
 
 export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
-  gyro: createGyroConfig(createAttackRoutes(1, 0.83, 0.78)),
+  sasuke: { ...sasukeConfig, grab: rosterGrabs.sasuke },
+  gyro: { ...createGyroConfig(createAttackRoutes(1, 0.83, 0.78)), grab: rosterGrabs.gyro },
   gojo: {
+    grab: rosterGrabs.gojo,
     id: 'gojo',
     finisherTone: { startHz: 840, endHz: 145, seconds: 0.18, wave: 'sine' },
     name: 'GOJO SATORU',
@@ -395,6 +399,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   },
 
   whitebeard: {
+    grab: rosterGrabs.whitebeard,
     id: 'whitebeard',
     finisherTone: { startHz: 112, endHz: 37, seconds: 0.27, wave: 'triangle' },
     name: 'BARBA BRANCA',
@@ -624,6 +629,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   },
 
   simon: {
+    grab: rosterGrabs.simon,
     id: 'simon',
     finisherTone: { startHz: 164, endHz: 590, seconds: 0.19, wave: 'sawtooth' },
     name: 'SIMON',
@@ -1087,4 +1093,5 @@ export const FIGHTER_LIST: FighterConfig[] = [
   FIGHTER_CONFIGS.simon,
   FIGHTER_CONFIGS.itadori,
   FIGHTER_CONFIGS.gyro,
+  FIGHTER_CONFIGS.sasuke,
 ];

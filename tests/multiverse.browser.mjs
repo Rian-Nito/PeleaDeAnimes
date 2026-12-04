@@ -12,6 +12,91 @@ try {
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' });
+  const networkPage = await browser.newPage();
+  try {
+    await networkPage.goto(new URL('/@vite/client', server.resolvedUrls.local[0]).href);
+    const networkResult = await networkPage.evaluate(async () => {
+      const { NetManager } = await import('/src/net.ts');
+      const host = new NetManager();
+      const guest = new NetManager();
+      host.simulatedLatencyMs = guest.simulatedLatencyMs = 180;
+      const peers = [];
+      const withTimeout = (promise, label) => new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error(label)), 7000);
+        promise.then(value => { clearTimeout(timeout); resolve(value); },
+          error => { clearTimeout(timeout); reject(error); });
+      });
+      const connect = async () => {
+        const a = new RTCPeerConnection({ iceServers: [] });
+        const b = new RTCPeerConnection({ iceServers: [] });
+        peers.push(a, b);
+        const local = a.createDataChannel('pelea');
+        const remote = new Promise(resolve => b.addEventListener('datachannel', event => resolve(event.channel), { once: true }));
+        const gather = async (peer, description) => {
+          await peer.setLocalDescription(description);
+          if (peer.iceGatheringState !== 'complete') await withTimeout(new Promise(resolve => {
+            const ready = () => {
+              if (peer.iceGatheringState !== 'complete') return;
+              peer.removeEventListener('icegatheringstatechange', ready);
+              resolve();
+            };
+            peer.addEventListener('icegatheringstatechange', ready);
+          }), 'ICE local excedeu o prazo');
+        };
+        await gather(a, await a.createOffer());
+        await b.setRemoteDescription(a.localDescription);
+        await gather(b, await b.createAnswer());
+        await a.setRemoteDescription(b.localDescription);
+        const other = await withTimeout(remote, 'RTCDataChannel remoto indisponível');
+        await withTimeout(Promise.all([local, other].map(channel => channel.readyState === 'open' ? Promise.resolve() :
+          new Promise(resolve => channel.addEventListener('open', resolve, { once: true })))), 'RTCDataChannel não abriu');
+        return [local, other];
+      };
+      const bind = (channel, net) => {
+        net.setupConnection({
+          on(event, callback) {
+            if (event === 'open') queueMicrotask(callback);
+            else if (event === 'data') channel.addEventListener('message', e => callback(JSON.parse(e.data)));
+            else channel.addEventListener(event, callback);
+          },
+          send: message => channel.send(JSON.stringify(message)),
+          close: () => channel.close(),
+        });
+      };
+      try {
+        const original = await connect();
+        const replacement = await connect();
+        const received = [];
+        host.onMessage = message => received.push(message);
+        bind(original[0], guest);
+        bind(original[1], host);
+        await Promise.resolve();
+        guest.send({ type: 'guest_input', moveX: 0, moveZ: 0, blocking: false,
+          action: { kind: 'ultimate', selection: 'maximum' } });
+        bind(replacement[0], guest);
+        bind(replacement[1], host);
+        original.forEach(channel => channel.close());
+        await Promise.resolve();
+        guest.send({ type: 'reconnect_ack' });
+        const done = new Promise(resolve => {
+          host.onMessage = message => {
+            received.push(message);
+            if (message.type === 'reconnect_ack') setTimeout(resolve, 200);
+          };
+        });
+        await withTimeout(done, 'O ACK da conexão substituta não chegou');
+        return received;
+      } finally {
+        host.disconnect();
+        guest.disconnect();
+        peers.forEach(peer => peer.close());
+      }
+    });
+    assert.deepEqual(networkResult, [{ type: 'reconnect_ack' }]);
+    console.log('P2P local: RTCDataChannel com 180 ms simulados descarta o comando da conexão anterior.');
+  } finally {
+    await networkPage.close();
+  }
   const errors = [];
   const screenshots = process.env.PELEA_TEST_SCREENSHOTS;
   const screenshot = async (name) => {
@@ -286,8 +371,123 @@ try {
       return !rig.awakened && transformed.every(slot => rig.mountedGear[slot].awakening.roots.every(root => !root.visible));
     }, transformed);
   }
+  await page.locator('#btn-menu-small').click();
+  await page.locator('[data-mode=training]').click();
+  await page.locator('#p1-roster-grid').getByRole('button', { name: /sasuke uchiha/i }).click();
+  assert.equal(await page.locator('#p2-assist-select option[value=sasuke]').count(), 1);
+  assert.equal(await page.evaluate(() => {
+    window.testShowcase.setMenuShowcase('sasuke', 'gojo', true);
+    return window.testShowcase.showcaseP1Rig.awakened;
+  }), true);
+  await page.locator('#btn-fight').click();
+  await page.waitForFunction(() => window.testMatch?.p1?.config.id === 'sasuke' && window.testMatch.p1.rig.weapon);
+  await page.waitForFunction(() => window.testMatch.roundTransitionTimer <= 0);
+  await page.evaluate(() => window.testMatch.resetPracticePositions(2));
+  await page.locator('#game-canvas').click({ position: { x: 680, y: 480 } });
+  await page.waitForFunction(() => window.testMatch.p2.hp < window.testMatch.p2.maxHp);
+  await page.evaluate(() => {
+    const game = window.testMatch;
+    game.resetPracticePositions(2);
+    game.p1.setBlocking(true);
+    game.p1.receiveHit(game.p2, 48, game.p2.velocity.clone().set(0, 0, 0), false, game.vfx, game.combatCallbacks);
+    game.p1.setBlocking(false);
+  });
+  await page.locator('#p1-insight-badge').waitFor({ state: 'visible' });
+  await page.locator('#game-canvas').click({ position: { x: 680, y: 480 } });
+  await page.locator('#p1-insight-badge').waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.testMatch.resetPracticePositions(2));
+  await page.keyboard.down('1');
+  await page.waitForFunction(() => window.testMatch.p1.chargeWindow === 'quick');
+  await page.keyboard.up('1');
+  await page.waitForFunction(() => window.testMatch.p2.hp < window.testMatch.p2.maxHp);
+  await page.evaluate(() => window.testMatch.resetPracticePositions(4.7));
+  await page.keyboard.press('1');
+  await page.waitForFunction(() => window.testMatch.p2.hp < window.testMatch.p2.maxHp);
+  await page.evaluate(() => window.testMatch.resetPracticePositions(14));
+  await page.keyboard.press('4');
+  await page.locator('#p1-atmosphere-badge').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => window.testMatch.vfx.projectiles.filter(projectile => projectile.kind === 'hebi_dragon').length > 0);
+  await page.evaluate(() => {
+    window.testMatch.resetPracticePositions(2);
+    window.testMatch.p1.stormGauge = 100;
+  });
+  await page.keyboard.press('g');
+  await page.waitForFunction(() => {
+    const fighter = window.testMatch.p1;
+    return fighter.awakened && fighter.rig.root.getObjectByName('hebi-wing-left')?.visible &&
+      fighter.activeSkills[0].id === 'hebi_onyx';
+  });
+  await screenshot('sasuke-hebi-training');
+  await page.waitForFunction(() => window.testMatch.p1.canAct());
+  await page.keyboard.down('1');
+  await page.waitForFunction(() => window.testMatch.p1.chargeWindow === 'perfect');
+  await page.keyboard.up('1');
+  await page.waitForFunction(() => window.testMatch.p2.maxHp - window.testMatch.p2.hp >= 165);
+  await page.evaluate(() => {
+    window.testMatch.resetPracticePositions(10);
+    window.testMatch.combatLab.storm = 'normal';
+    window.testMatch.p1.awakeningTimer = 0;
+    window.testMatch.p1.stormGauge = 100;
+  });
+  await page.waitForFunction(() => !window.testMatch.p1.awakened);
+  await page.waitForFunction(() => document.getElementById('ult-slot-name')?.textContent === 'Manda');
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.testMatch.p1.mandaMark);
+  await page.locator('#cinematic-banner').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => window.testMatch.p2.hp < window.testMatch.p2.maxHp);
+  assert.equal(await page.evaluate(() => window.testMatch.p1.stormGauge), 50);
+  await page.evaluate(() => {
+    window.testMatch.resetPracticePositions(3);
+    window.testMatch.p1.awakeningTimer = 0;
+    window.testMatch.p1.stormGauge = 100;
+    window.testMatch.p1.atmosphericPreparation = 20;
+  });
+  await page.waitForFunction(() => !window.testMatch.p1.awakened);
+  assert.equal(await page.locator('#slot-ult-max').count(), 0);
+  await page.keyboard.press('g');
+  await page.waitForFunction(() => window.testMatch.p1.awakened && window.testMatch.p1.canAct());
+  await page.waitForFunction(() => document.getElementById('ult-slot-name')?.textContent === 'Kirin');
+  await page.keyboard.press('u');
+  assert.equal(await page.evaluate(() => window.testMatch.p1.awakened), true);
+  await page.keyboard.press('r');
+  await page.locator('#cinematic-banner').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#cinematic-banner').innerText(), /Kirin/i);
+  assert.equal(await page.evaluate(() => window.testMatch.p1.atmosphericPreparation), 0);
+  await page.waitForFunction(() => {
+    const { p2 } = window.testMatch;
+    return p2.maxHp - p2.hp >= 370;
+  }, null, { timeout: 90000 });
+  await page.locator('#cinematic-banner').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.getElementById('ult-slot-name')?.textContent === 'Manda');
+  for (const fighter of ['itadori', 'gojo', 'whitebeard', 'simon', 'gyro', 'sasuke']) {
+    await page.evaluate(id => {
+      const game = window.testMatch;
+      game.startMatch({ p1: id, p2: id === 'gojo' ? 'itadori' : 'gojo', mode: 'training', difficulty: 'normal' });
+      game.resetPracticePositions(2);
+      game.dummyMode = 'block';
+      game.p2.setBlocking(true, false);
+    }, fighter);
+    await page.waitForFunction(() => window.testMatch.roundTransitionTimer <= 0);
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.testMatch.p2.state === 'captured');
+    await page.waitForFunction(() => window.testMatch.p2.maxHp - window.testMatch.p2.hp >= 108);
+  }
+  console.log('Agarrão por E confirmado contra a guarda com os seis lutadores.');
+  await page.locator('#btn-menu-small').click();
+  await page.locator('#btn-towers-toggle').click();
+  const hebiTower = page.locator('.tower-card').filter({ hasText: 'TRILHA DO HEBI' });
+  await hebiTower.locator('.tower-player-modifier').selectOption('heavenly_wrath');
+  await hebiTower.getByRole('button', { name: 'INICIAR ESCALADA' }).click();
+  await page.waitForFunction(() => window.testMatch.activeTowerRules?.towerId === 'tower_hebi');
+  assert.equal(await page.evaluate(() => window.testMatch.p1.towerFighterEffects?.preparedUltimateDamageMult), 1.25);
+  await page.evaluate(() => {
+    const game = window.testMatch;
+    game.startMatch({ p1: 'sasuke', p2: 'gojo', mode: 'training', difficulty: 'expert', towerRules: game.activeTowerRules });
+  });
+  assert.equal(await page.evaluate(() => window.testMatch.p1.towerFighterEffects), undefined);
   assert.deepEqual(errors, []);
   console.log('Multiverso: prévias base e desperta, recuperação de caixa e ciclo de Awakening dos cinco lutadores no Treino.');
+  console.log('Sasuke Hebi: seleção, M1, habilidades, Selo nível 2, Manda e Kirin no Treino.');
 } finally {
   await browser?.close();
   await server.close();

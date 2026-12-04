@@ -1,4 +1,4 @@
-import { Difficulty, FighterId, FighterSkin, TowerModifierId } from '../types';
+import { Difficulty, FighterId, FighterSkin, TowerFighterEffects, TowerModifierId } from '../types';
 
 export type { TowerModifierId } from '../types';
 
@@ -21,6 +21,9 @@ export interface TowerModifier {
   mirrorControls?: boolean;
   elasticGravity?: boolean;
   stormShuffle?: boolean;
+  fighter?: FighterId;
+  rarity?: 'rare' | 'epic' | 'legendary';
+  fighterEffects?: TowerFighterEffects;
 }
 
 export interface TowerStage {
@@ -31,6 +34,7 @@ export interface TowerStage {
   difficulty: Difficulty;
   modifierId: TowerModifierId;
   isFinalBoss?: boolean;
+  controlResistant?: boolean;
   /** Multiplicador opcional de HP do oponente (ex: 1.25 no boss final) */
   opponentHpMult?: number;
   /** Multiplicador opcional de dano do oponente */
@@ -62,6 +66,7 @@ export interface TowerRunState {
   towerId: string;
   currentStageIndex: number;
   activeModifierId: TowerModifierId;
+  playerModifierId?: TowerModifierId;
   winsInRun: number;
   attemptsUsed: number;
   completed: boolean;

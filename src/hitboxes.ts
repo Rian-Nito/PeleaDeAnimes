@@ -167,3 +167,21 @@ export function sweptSphereContact(start: THREE.Vector3, end: THREE.Vector3, rad
   const contact = (-projection - Math.sqrt(discriminant)) / travelSq;
   return contact >= 0 && contact <= 1 ? contact : null;
 }
+
+/** First contact of a moving sphere with the fighter's vertical capsule. */
+export function sweptFighterContact(start: THREE.Vector3, end: THREE.Vector3, radius: number,
+  targetPosition: THREE.Vector3, targetScale: number): number | null {
+  const hurtbox = createHurtbox(targetPosition, targetScale);
+  const combined = radius + hurtbox.radius;
+  collisionObserver?.({ start, end, radius, swept: true });
+  const contactWithCap = (center: THREE.Vector3) =>
+    sweptSphereContact(start.clone().sub(center), end.clone().sub(center), combined);
+  const lowerCap = contactWithCap(hurtbox.start);
+  const upperCap = contactWithCap(hurtbox.end);
+  const side = sweptSphereContact(start.clone().sub(targetPosition).setY(0),
+    end.clone().sub(targetPosition).setY(0), combined);
+  const height = side === null ? Infinity : THREE.MathUtils.lerp(start.y, end.y, side);
+  const cylinder = side !== null && height >= hurtbox.start.y && height <= hurtbox.end.y ? side : Infinity;
+  const first = Math.min(lowerCap ?? Infinity, upperCap ?? Infinity, cylinder);
+  return Number.isFinite(first) ? first : null;
+}

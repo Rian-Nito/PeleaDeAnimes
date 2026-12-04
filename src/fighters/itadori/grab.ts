@@ -2,6 +2,7 @@ import type { GrabDefinition } from '../../types';
 import { pose } from './comboAuthoring';
 
 export const itadoriGrab: GrabDefinition = {
+  name: 'Passo e arremesso',
   reach: 1.61,
   radius: 0.46,
   stepSpeed: 8.8,

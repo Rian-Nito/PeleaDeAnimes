@@ -19,6 +19,7 @@ export class AttackTimeline {
   public readonly authored: boolean;
   public hitstunUntil: number | undefined;
   public blocked = false;
+  public lastConfirmedEvent?: string;
 
   public constructor(hits: readonly ComboHitEvent[] | undefined, startup: number, duration: number) {
     this.authored = hits !== undefined;

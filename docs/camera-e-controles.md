@@ -11,7 +11,7 @@
 | Mover Trás + ataque | M1 Baixo (Downslam e queda) |
 | Lado ou trás + `Shift` quando estiver caído no chão | Rolagem de recuperação gratuita |
 | `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
-| `E` (padrão, configurável) | Agarrão com passada do Itadori |
+| `E` (padrão, configurável) | Agarrão terrestre do lutador selecionado |
 | `1`, `2`, `3`, `4` (padrão, configuráveis) | As 4 Habilidades do Lutador (cancelam e estendem combos) |
 | `Q` (padrão, configurável) | Chamar assistência ou ativar Combo Breaker em hitstun após dois impactos |
 | `G` (padrão, configurável) | Awakening |
@@ -64,3 +64,13 @@ Em **Dados**, o treino local permite jogar a 100%, 50% ou 25%, pausar e avançar
 ## Gyro Zeppeli
 
 Segure a Skill 1 para guiar a Steel Ball pela direção do raio da câmera sob o ponteiro. Ao passar a até 3,2 unidades do centro do adversário, a bola faz uma curva automática de volta enquanto a tecla estiver pressionada. Solte para começar a queda. O indicador Steel Balls abaixo da barra de Storm mostra as duas cargas com esferas preenchidas e vazias. A Skill 3 alterna entre combate a pé e montado. O rótulo da Ultimate acompanha a postura e o Awakening. O Host resolve os contatos das bolas, e o Guest recebe estado e posição das entidades junto dos snapshots dos lutadores.
+
+## Sasuke Hebi
+
+Toque na Skill 1 para Quick Chidori. Segure para caminhar durante a carga e solte ao ver Perfect ou Full na hotbar. Segurar até o máximo executa Full. O Selo nível 2 usa a mesma entrada para Onyx Chidori, que avança ao soltar e continua a sequência após o primeiro acerto. O Host resolve a pressão e a soltura. Os selos Insight e Atmosfera mostram estados confirmados pelo Host.
+
+No Selo nível 2, mantenha o comando de pulo pressionado durante a queda para planar por até 2 s. Use o comando de dash no ar para Wing Dash, inclusive para perseguir Cursed Ascension confirmado. A aterrissagem devolve o uso. O Host resolve a direção, o afastamento e a colisão. As asas são parte da apresentação, e a câmera mantém o Lock-On ou a câmera livre escolhida.
+
+O atalho de Ultimate (`R` por padrão) executa Manda por 50 Storm na forma base e troca para Kirin durante o Selo nível 2. Kirin consome o despertar, ativado com 100 Storm. Manda sinaliza no chão a posição escolhida e mantém a câmera de batalha. Kirin abre a câmera cinematográfica após o acerto de Chidori Eisō.
+
+A hotbar mostra o tempo restante no canal de Serpent Rebirth. Em **Torres**, com Sasuke selecionado, o campo **Modificador da escalada** mostra a descrição do bônus temporário. A condição da arena mostra o bônus em luta. Contra um chefe resistente, Kirin mantém a câmera de combate para o impacto curto após Eisō.

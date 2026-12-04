@@ -1,6 +1,6 @@
 import type { PaletteChannels } from './fighters/paletteChannels';
 
-export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori' | 'gyro';
+export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori' | 'gyro' | 'sasuke';
 
 export type TowerModifierId =
   | 'none'
@@ -11,9 +11,25 @@ export type TowerModifierId =
   | 'magnetism'
   | 'mirror_controls'
   | 'elastic_gravity'
-  | 'storm_shuffle';
+  | 'storm_shuffle'
+  | 'uchiha_reflexes'
+  | 'perfect_lightning'
+  | 'dragons_breath'
+  | 'serpent_vitality'
+  | 'curse_amplification'
+  | 'heavenly_wrath';
+
+export interface TowerFighterEffects {
+  insightSeconds?: number;
+  perfectChargeDamageMult?: number;
+  fireRadiusMult?: number;
+  healingMult?: number;
+  awakeningStormGainMult?: number;
+  preparedUltimateDamageMult?: number;
+}
 
 export type ComboRoute = 'neutral' | 'up' | 'down';
+export type CombatToastCue = 'combat_insight';
 
 export interface ComboCancelWindow {
   afterStartup: number;
@@ -22,6 +38,12 @@ export interface ComboCancelWindow {
   toSkill?: boolean;
   toDash?: boolean;
   toM1?: boolean;
+  toAssist?: boolean;
+  toUltimate?: boolean;
+  ultimateAfterStartup?: number;
+  m1RequiresHit?: boolean;
+  afterConfirmedEvent?: boolean;
+  dashRequiresAirborneTarget?: boolean;
   requiresHit: boolean;
 }
 
@@ -35,12 +57,16 @@ export interface ComboHitEvent {
   hitbox?: HitboxDefinition;
   knockbackScale?: number;
   swingScale?: number;
+  swingTilt?: number;
+  swingYaw?: number;
   impactSparks?: number;
-  impactEffect?: 'divergent' | 'blackFlash' | 'cursedPulse' | 'repulsion' | 'seismic' | 'spiralDrive' | 'blueDraw';
+  impactEffect?: 'divergent' | 'blackFlash' | 'cursedPulse' | 'repulsion' | 'seismic' | 'spiralDrive' | 'blueDraw'
+    | 'serpentBind' | 'senbon' | 'hebiKick' | 'hebiRead' | 'hebiLightning';
   hitstop?: number;
   feelScale?: number;
   reachBonus?: number;
-  requiresPriorHit?: boolean;
+  /** True also permits held guard to continue the string. Clean requires a confirmed hit. */
+  requiresPriorHit?: boolean | 'clean';
 }
 
 export type ComboPose = {
@@ -74,6 +100,8 @@ export interface ComboPoseKey {
 export type GrabPhase = 'attempt' | 'throw' | 'recover';
 
 export interface GrabDefinition {
+  name: string;
+  impact?: 'repulsion' | 'quake' | 'drill' | 'spin' | 'lightning';
   reach: number;
   radius: number;
   stepSpeed: number;
@@ -105,6 +133,7 @@ export interface ComboStepData {
   startupMultiplier: number;
   totalMultiplier: number;
   hitstunMultiplier: number;
+  damageMultiplier?: number;
   guardDamageMultiplier: number;
   hitboxRadius: number;
   knockbackX: number;
@@ -120,7 +149,16 @@ export interface ComboRouteData {
   steps: [ComboStepData, ComboStepData, ComboStepData, ComboStepData];
 }
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
+
+export interface FighterAIWeights {
+  aggression: number;
+  patience: number;
+  defense: number;
+  punishment: number;
+  aerial: number;
+  risk: number;
+}
 
 export type FighterSkin = 'default' | 'magalhaes' | 'gojo_glb';
 
@@ -134,6 +172,8 @@ export interface ActiveTowerStageRules {
   modifierIcon?: string;
   modifierDescription?: string;
   isFinalBoss?: boolean;
+  playerModifierId?: TowerModifierId;
+  opponentResistsControl?: boolean;
   opponentHpMult?: number;
   opponentDamageMult?: number;
   stormGainMult?: number;
@@ -194,6 +234,31 @@ export type SkillCategory = (typeof SKILL_SLOT_CATEGORY)[number];
 export type SkillTag = 'damage' | 'multi-hit' | 'combo-starter' | 'combo-extender' | 'finisher' | 'counter' |
   'defense' | 'mobility' | 'grab' | 'projectile' | 'area-control' | 'guard-break';
 
+export type ChargeTier = 'quick' | 'perfect' | 'full';
+export interface ChargedStrike {
+  damageMult: number;
+  knockback: number;
+  hitstun: number;
+  hitstop: number;
+  recovery: number;
+  canExtend: boolean;
+}
+export interface SkillCharge {
+  minimum: number;
+  tapReleaseTime?: number;
+  towerPerfectBonus?: boolean;
+  perfectFrom: number;
+  perfectThrough: number;
+  maximum: number;
+  insightMargin: number;
+  walkMult: number;
+  abortRecovery: number;
+  advanceDistance: number;
+  turnRate: number;
+  maxBufferedProgress: number;
+  strike: Record<ChargeTier, ChargedStrike>;
+}
+
 export interface SkillDef {
   id: string;
   category: SkillCategory;
@@ -206,6 +271,11 @@ export interface SkillDef {
   hitbox: HitboxDefinition;
   projectileRadius?: number;
   skillCommitment?: 'grounded';
+  groundOnly?: boolean;
+  stationary?: boolean;
+  recoveryCancel?: 'hit-m1' | 'none';
+  resumeM1After?: number;
+  charge?: SkillCharge;
   projectileGuardDuration?: number;
   hitstun?: number;
   knockback?: number;
@@ -213,8 +283,14 @@ export interface SkillDef {
   color: number;
   startup: number;
   firstContactDelay?: number;
+  cursedInsightStartup?: number;
+  regeneration?: { channel: number; damageReduction: number; missingRatio: number; maxRatio: number };
+  hoverStartup?: { liftSpeed: number; releaseFallSpeed: number };
+  steadyAir?: number;
+  approachStartup?: { distance: number; turnRate: number; airTrack?: { gap: number; speed: number } };
   followupBuffer?: number;
   noUltimateCancel?: boolean;
+  ultimateOnHit?: boolean;
   recovery: number;
 }
 
@@ -243,18 +319,20 @@ export interface UltimateDef {
   colorHex: number;
   hitbox: HitboxDefinition;
 }
-export type UltimateOpeningStyle = 'domain_pulse' | 'sky_rend' | 'drill_dash' | 'kokusen_combo';
+export type UltimateSelection = 'standard' | 'maximum';
+export type UltimateOpeningStyle = 'domain_pulse' | 'sky_rend' | 'drill_dash' | 'kokusen_combo' | 'manda_eiso';
 export type UltimateCinematicStyle =
   | 'gojo_domain'
   | 'whitebeard_tsunami'
   | 'simon_giga_drill'
-  | 'sukuna_shrine' | 'gyro_rotation';
+  | 'sukuna_shrine' | 'gyro_rotation' | 'kirin';
 export interface UltimateSequenceConfig {
   openingStyle: UltimateOpeningStyle;
   cinematicStyle: UltimateCinematicStyle;
   baseStartup: number;
   awakenedStartup: number;
   baseOpeningHitbox: HitboxDefinition;
+  baseTargetRange?: number;
   awakenedOpeningHitbox: HitboxDefinition;
   baseOpeningDamage: number;
   baseFollowup?: {
@@ -276,10 +354,11 @@ export interface UltimateSequenceConfig {
   baseOpeningKnockback: number;
   awakenedOpeningKnockback: number;
   openingVerticalKnockback: number;
+  baseOpeningVerticalKnockback?: number;
   cinematicKnockback: number;
   cinematicVerticalKnockback: number;
 }
-export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash' | 'golden_spin';
+export type AssistActionKind = 'hollow_purple' | 'air_shatter' | 'drill_barrage' | 'black_flash' | 'golden_spin' | 'hebi_dragon_barrage';
 export interface AssistConfig {
   action: AssistActionKind;
   arrival: 'hold' | 'approach';
@@ -298,6 +377,7 @@ export interface AssistConfig {
   secondHitDamageMult?: number;
 }
 export interface FighterConfig {
+  aiWeights?: { base: FighterAIWeights; awakened: FighterAIWeights };
   id: FighterId;
   finisherTone: { startHz: number; endHz: number; seconds: number; wave: OscillatorType };
   name: string;
@@ -310,10 +390,33 @@ export interface FighterConfig {
   secondaryHex: number;
   maxHp: number;
   moveSpeed: number;
+  dashSpeedMult?: number;
+  formsPending?: boolean;
+  ultimatesPending?: boolean;
+  splitStormUltimates?: { standardCost: number; maximumCost: number | 'awakening'; gainWhileAwakened: boolean };
+  atmosphericPreparationDuration?: number;
+  restrictM1Assist?: boolean;
+  combatInsight?: {
+    duration: number;
+    color: number;
+    starter: ComboStepData;
+  };
+  cursedSeal?: {
+    threshold: number;
+    damageBonus: number;
+    moveBonus: number;
+    glideDuration: number;
+    glideGravity: number;
+    glideFallSpeed: number;
+    wingDashSpeed: number;
+    insight: { duration: number; interval: number; color: number; starter: ComboStepData };
+  };
   scale: number;
   attackDamage: number;
   frameData: FrameData;
   attackRoutes: Record<ComboRoute, ComboRouteData>;
+  awakenedAttackRoutes?: Record<ComboRoute, ComboRouteData>;
+  awakenedAerialCombo?: readonly [ComboStepData, ComboStepData];
   aerialCombo?: readonly [ComboStepData, ComboStepData];
   grab?: GrabDefinition;
   m1ComboMode?: 'finisherInput';

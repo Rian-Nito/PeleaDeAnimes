@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { createSpinRibbon } from './fighters/gyro/spinRibbon';
 import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fighters/itadori/effectModels';
+import { createHebiProjectile } from './fighters/sasuke/visuals';
 import type { Fighter } from './fighter';
 import type { FxEventPayload } from './net';
 import { HitSparkBurst } from './hitSparks';
+import { sound } from './audio';
 import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from './fighters/powerCatalog';
 import { addPowerEventMotif, createPowerMotif } from './fighters/powerVisual';
 import {
@@ -48,7 +50,7 @@ export interface Projectile {
   color: number;
   piercing: boolean;
   hitOnce: boolean;
-  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'wave' | 'arrow' | 'cursed_slash';
+  kind: 'orb' | 'beam' | 'drill' | 'slash' | 'quake' | 'wave' | 'arrow' | 'cursed_slash' | 'hebi_shuriken' | 'hebi_dragon';
   tag?: 'gojo_blue' | 'gojo_red';
   controlTime?: number;
   tickCooldown?: number;
@@ -56,6 +58,16 @@ export interface Projectile {
   power?: PowerVisualSelection;
   powerCue?: boolean;
   assist?: { fighter: Fighter; guardDamage: number; hitstun: number };
+  impact?: {
+    guardDamage: number;
+    hitstun: number;
+    hitstop: number;
+    vertical: number;
+    heavy?: boolean;
+    burst?: { hits: number; cap: number; maxHitstun: number; started?: number };
+    onHit?: () => void;
+  };
+  blast?: { innerRadius: number; outerRadius: number; outerDamage: number; hitTargets?: Set<Fighter> };
 }
 
 export class VfxManager {
@@ -161,11 +173,7 @@ export class VfxManager {
       else disposeObject3D(item.mesh);
     }
     this.items = [];
-    for (const p of this.projectiles) {
-      this.scene.remove(p.mesh);
-      disposeObject3D(p.mesh);
-    }
-    this.projectiles = [];
+    this.clearProjectiles();
     if (this.domainDome) {
       this.scene.remove(this.domainDome);
       disposeObject3D(this.domainDome);
@@ -342,13 +350,13 @@ export class VfxManager {
     }, release: () => { geometry.dispose(); material.dispose(); } });
   }
 
-  public spawnSlashArc(pos: THREE.Vector3, yaw: number, color: number, scale = 2.4) {
-    this.emitFx({ fx: 'slash', x: pos.x, y: pos.y, z: pos.z, yaw, color, scale });
+  public spawnSlashArc(pos: THREE.Vector3, yaw: number, color: number, scale = 2.4, tilt?: number) {
+    this.emitFx({ fx: 'slash', x: pos.x, y: pos.y, z: pos.z, yaw, color, scale, tilt });
     const group = new THREE.Group();
     group.position.copy(pos);
     group.rotation.order = 'YXZ';
     group.rotation.y = yaw;
-    group.rotation.x = Math.PI / 2 + (Math.random() - 0.5) * 0.45;
+    group.rotation.x = tilt ?? (Math.PI / 2 + (Math.random() - 0.5) * 0.45);
     group.scale.setScalar(scale * 0.6);
 
     const outerMat = new THREE.MeshBasicMaterial({
@@ -383,6 +391,252 @@ export class VfxManager {
         coreMat.opacity = (1 - t) * 0.98;
       },
     });
+  }
+
+  public spawnHebiFinisher(pos: THREE.Vector3, yaw: number, distance: number, senbon: boolean) {
+    const reach = THREE.MathUtils.clamp(distance, 0.5, 6);
+    this.emitFx({ fx: 'hebi_finisher', x: pos.x, y: pos.y, z: pos.z, yaw, scale: reach, pattern: senbon ? 1 : 0 });
+    const mesh = new THREE.Group();
+    mesh.position.copy(pos);
+    mesh.rotation.y = yaw;
+    const material = new THREE.MeshBasicMaterial({
+      color: senbon ? 0xb1e9ff : 0xbda59a, transparent: true, depthWrite: false,
+    });
+    for (const side of senbon ? [-1, 0, 1] : [-1, 1]) {
+      if (senbon) {
+        const needle = new THREE.Mesh(new THREE.ConeGeometry(0.029, 0.64, 4), material);
+        needle.rotation.x = Math.PI * 0.42;
+        needle.position.x = side * 0.27;
+        mesh.add(needle);
+      } else {
+        const path = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-0.36, 0, 0.28),
+          new THREE.Vector3(side * 0.36, 0.19, reach * 0.5),
+          new THREE.Vector3(side * 0.46, -0.16, reach * 0.83),
+          new THREE.Vector3(side * 0.12, -0.28, reach),
+        ]);
+        mesh.add(new THREE.Mesh(new THREE.TubeGeometry(path, 12, 0.075, 5, false), material));
+        const head = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.25, 5), material);
+        head.rotation.x = Math.PI / 2;
+        head.position.copy(path.getPoint(1));
+        mesh.add(head);
+        mesh.scale.z = 0.12;
+      }
+    }
+    this.scene.add(mesh);
+    this.items.push({ mesh, age: 0, maxAge: senbon ? 0.18 : 0.38, update: (_dt, t) => {
+      if (senbon) {
+        for (const needle of mesh.children) {
+          needle.position.z = reach * t;
+          needle.position.y = 0.3 * t;
+        }
+      } else {
+        mesh.scale.z = THREE.MathUtils.smoothstep(t, 0, 0.3);
+        mesh.rotation.x = THREE.MathUtils.smoothstep(t, 0.62, 1) * 0.6;
+      }
+      material.opacity = 1 - THREE.MathUtils.smoothstep(t, 0.6, 1);
+    } });
+  }
+
+  public spawnHebiSmoke(pos: THREE.Vector3) {
+    this.emitFx({ fx: 'hebi_smoke', x: pos.x, y: pos.y, z: pos.z });
+    const mesh = new THREE.Group();
+    mesh.position.copy(pos);
+    const geometry = new THREE.IcosahedronGeometry(0.5, 0);
+    const material = new THREE.MeshBasicMaterial({ color: 0xcfc4bc, opacity: 0.55, transparent: true, depthWrite: false });
+    for (let index = 0; index < 7; index++) mesh.add(new THREE.Mesh(geometry, material));
+    this.scene.add(mesh);
+    this.items.push({ mesh, age: 0, maxAge: 0.48, update: (_dt, t) => {
+      const radius = 0.22 + 1.45 * THREE.MathUtils.smoothstep(t, 0, 1);
+      mesh.children.forEach((puff, index) => {
+        const angle = index * Math.PI * 2 / 7;
+        puff.position.set(radius * Math.sin(angle), 0.30 + t * (0.55 + (index % 3) * 0.21), radius * Math.cos(angle));
+        puff.rotation.set(index + t, angle + t * 1.5, 0);
+        puff.scale.setScalar(0.6 + 1.2 * t);
+      });
+      material.opacity = 0.55 * (1 - t);
+    } });
+  }
+
+  public spawnHebiLightning(center: THREE.Vector3, yaw: number, color: number, scale: number) {
+    this.emitFx({ fx: 'hebi_lightning', x: center.x, y: center.y, z: center.z, yaw, color, scale });
+    const group = new THREE.Group();
+    group.position.copy(center);
+    group.rotation.y = yaw;
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    for (const [side, rise] of [[-1, 0.82], [1, 0.48], [0.6, -0.67]]) {
+      const direction = new THREE.Vector3(side, rise, -0.32).normalize();
+      group.add(new THREE.Mesh(createZigzagBoltGeometry(direction, scale, 0.065), material));
+    }
+    this.scene.add(group);
+    this.items.push({ mesh: group, age: 0, maxAge: 0.24, update: (_dt, t) => {
+      material.opacity = 1 - t;
+      group.scale.setScalar(0.82 + t * 0.45);
+    } });
+  }
+
+  public spawnHebiEiso(origin: THREE.Vector3, yaw: number, reach: number) {
+    sound.hebiUltimateCue('eiso');
+    this.emitFx({ fx: 'hebi_eiso', x: origin.x, y: origin.y, z: origin.z, yaw, scale: reach });
+    const mesh = new THREE.Group();
+    mesh.position.copy(origin);
+    mesh.rotation.y = yaw;
+    const core = new THREE.MeshBasicMaterial({ color: 0xe2f8ff, transparent: true });
+    const fringe = new THREE.MeshBasicMaterial({
+      color: 0x66b8ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.105, reach, 5), core);
+    const sheath = new THREE.Mesh(new THREE.ConeGeometry(0.26, reach, 6), fringe);
+    for (const part of [blade, sheath]) {
+      part.rotation.x = Math.PI / 2;
+      part.position.z = reach / 2;
+      mesh.add(part);
+    }
+    this.scene.add(mesh);
+    this.items.push({ mesh, age: 0, maxAge: 0.22, update: (_dt, t) => {
+      mesh.scale.z = 0.42 + 0.58 * THREE.MathUtils.smoothstep(t, 0, 0.32);
+      core.opacity = 1 - t;
+      fringe.opacity = (1 - t) * 0.68;
+    } });
+  }
+
+  public spawnMandaEmerge(center: THREE.Vector3, yaw: number, radius: number) {
+    sound.hebiUltimateCue('manda');
+    this.emitFx({ fx: 'hebi_manda', x: center.x, y: center.y, z: center.z, yaw, scale: radius });
+    const mesh = new THREE.Group();
+    mesh.position.copy(center);
+    mesh.rotation.y = yaw;
+    const skin = new THREE.MeshPhongMaterial({ color: 0x604285, flatShading: true });
+    const bands = new THREE.MeshBasicMaterial({ color: 0x2c2044 });
+    const eye = new THREE.MeshBasicMaterial({ color: 0xffbd56 });
+    const fang = new THREE.MeshBasicMaterial({ color: 0xfff0df });
+    const neck = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -4.2, -1.8), new THREE.Vector3(0, -0.4, -1.9),
+      new THREE.Vector3(0, 2.55, -1.25), new THREE.Vector3(0, 3.4, 0.15),
+    ]);
+    mesh.add(new THREE.Mesh(new THREE.TubeGeometry(neck, 16, 0.88, 9, false), skin));
+    const strip = new THREE.TorusGeometry(0.87, 0.075, 6, 12);
+    for (const fraction of [0.37, 0.49, 0.62, 0.74]) {
+      const segment = new THREE.Mesh(strip, bands);
+      segment.position.copy(neck.getPointAt(fraction));
+      segment.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), neck.getTangentAt(fraction));
+      mesh.add(segment);
+    }
+    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(1.02, 1), skin);
+    head.scale.set(1.12, 0.65, 1.65);
+    head.position.set(0, 3.53, 0.52);
+    const jaw = new THREE.Group();
+    jaw.position.set(0, 3.17, -0.14);
+    const bite = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.39, 2.0), skin);
+    bite.position.z = 0.93;
+    jaw.add(bite);
+    const fangGeo = new THREE.ConeGeometry(0.15, 0.57, 5);
+    for (const side of [-1, 1]) {
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.136, 8, 6), eye);
+      iris.position.set(side * 0.77, 3.73, 1.31);
+      mesh.add(iris);
+      const tooth = new THREE.Mesh(fangGeo, fang);
+      tooth.position.set(side * 0.57, 0.28, 1.62);
+      jaw.add(tooth);
+    }
+    mesh.add(head, jaw);
+    this.scene.add(mesh);
+    mesh.scale.setScalar(radius / 3.1);
+    mesh.position.y -= 4.5;
+    this.items.push({ mesh, age: 0, maxAge: 0.68, update: (_dt, t) => {
+      const rise = THREE.MathUtils.smoothstep(t, 0, 0.25);
+      const retreat = THREE.MathUtils.smoothstep(t, 0.47, 1);
+      mesh.position.y = center.y - 4.5 + 5.2 * rise - 5.3 * retreat;
+      jaw.rotation.x = 0.67 * (1 - THREE.MathUtils.smoothstep(t, 0.14, 0.34));
+    } });
+  }
+
+  public clearKirinStorm() {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const { mesh } = this.items[i];
+      if (mesh.name !== 'hebi-kirin-storm') continue;
+      this.scene.remove(mesh);
+      disposeObject3D(mesh);
+      this.items.splice(i, 1);
+    }
+  }
+
+  public spawnKirinStorm(caster: THREE.Vector3, target: THREE.Vector3, duration: number, prepared: boolean, elapsed = 0) {
+    this.emitFx({ fx: 'kirin_storm', x: caster.x, y: caster.y, z: caster.z,
+      tx: target.x, ty: target.y, tz: target.z, duration, pattern: prepared ? 1 : 0 });
+    const scene = new THREE.Group();
+    scene.name = 'hebi-kirin-storm';
+    const cloud = new THREE.Group();
+    cloud.position.copy(target).add(new THREE.Vector3(0, 13, 0));
+    const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0x2c395f, transparent: true, opacity: 0, depthWrite: false });
+    const cloudGeometry = new THREE.IcosahedronGeometry(1, 1);
+    for (let i = 0; i < 10; i++) {
+      const angle = i * Math.PI * 0.2;
+      const puff = new THREE.Mesh(cloudGeometry, cloudMaterial);
+      puff.position.set(Math.cos(angle) * (2.4 + i % 3), (i % 3) * 0.48, Math.sin(angle) * 3.4);
+      puff.scale.set(3.2 + i % 3, 1.0 + (i % 2) * 0.72, 2.8 + i % 2);
+      cloud.add(puff);
+    }
+    const fire = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 1),
+      new THREE.MeshBasicMaterial({ color: 0xff8b37, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const launch = caster.clone().add(new THREE.Vector3(0, 1.55, 0));
+    const impact = target.clone();
+    fire.position.copy(launch);
+    const dragon = new THREE.Group();
+    dragon.visible = false;
+    const charge = new THREE.MeshBasicMaterial({
+      color: 0x9edcff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xf3fcff });
+    const dragonHead = new THREE.Mesh(new THREE.IcosahedronGeometry(0.88, 1), charge);
+    dragonHead.scale.set(1.25, 1.42, 0.84);
+    const spine = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.6, 0), new THREE.Vector3(-0.85, 2.35, 0.45),
+      new THREE.Vector3(0.92, 4.1, -0.48), new THREE.Vector3(-0.58, 7.4, 0),
+    ]);
+    dragon.add(dragonHead, new THREE.Mesh(new THREE.TubeGeometry(spine, 14, 0.52, 6, false), charge));
+    for (const side of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.26, 5), charge);
+      horn.position.set(side * 0.61, 0.88, 0.08);
+      horn.rotation.z = side * -0.60;
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.13, 7, 5), eyeMaterial);
+      iris.position.set(side * 0.61, -0.19, 0.55);
+      dragon.add(horn, iris);
+    }
+    const lightning = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0), new THREE.Vector3(-2.2, 1.1, 0.5),
+      new THREE.Vector3(-2.2, 1.1, 0.5), new THREE.Vector3(-1.2, 1.9, 0),
+      new THREE.Vector3(-1.2, 1.9, 0), new THREE.Vector3(-3.1, 3.1, -0.8),
+      new THREE.Vector3(0.3, 2, 0), new THREE.Vector3(2.0, 2.75, -0.5),
+      new THREE.Vector3(2.0, 2.75, -0.5), new THREE.Vector3(2.9, 4.1, 0.8),
+    ]), new THREE.LineBasicMaterial({ color: 0xd6f7ff, transparent: true, blending: THREE.AdditiveBlending }));
+    dragon.add(lightning);
+    scene.add(cloud, fire, dragon);
+    this.scene.add(scene);
+    const thunderAt = 0.86;
+    let thunderPlayed = elapsed >= duration * thunderAt;
+    const update = (_dt: number, t: number) => {
+      if (t >= thunderAt && !thunderPlayed) {
+        thunderPlayed = true;
+        sound.hebiUltimateCue('kirin');
+      }
+      const clouds = THREE.MathUtils.smoothstep(t, 0.11, 0.47);
+      cloudMaterial.opacity = clouds * (0.82 - 0.20 * THREE.MathUtils.smoothstep(t, 0.9, 1));
+      cloud.rotation.y = t * 0.88;
+      fire.visible = t < 0.29;
+      fire.position.copy(launch).lerp(cloud.position, THREE.MathUtils.smoothstep(t, 0.015, 0.28));
+      fire.scale.setScalar(0.82 + 1.63 * t);
+      dragon.visible = t >= 0.55;
+      const fall = THREE.MathUtils.smoothstep(t, 0.67, 0.995);
+      dragon.position.copy(impact);
+      dragon.position.y += 1.2 + (1 - fall) * 12.4;
+      dragon.rotation.y = t * 4.3;
+      dragon.scale.setScalar(prepared ? 1.22 : 1);
+      lightning.rotation.y = t * 25;
+      lightning.material.opacity = 0.55 + Math.abs(Math.sin(t * 31)) * 0.43;
+    };
+    update(0, elapsed / duration);
+    this.items.push({ mesh: scene, age: elapsed, maxAge: duration, update });
   }
 
   public spawnCursedCuts(pos: THREE.Vector3, yaw: number, width: number, pattern: number) {
@@ -1171,6 +1425,8 @@ export class VfxManager {
     kind: Projectile['kind'];
     tag?: Projectile['tag'];
     assist?: Projectile['assist'];
+    impact?: Projectile['impact'];
+    blast?: Projectile['blast'];
     controlTime?: number;
     power?: PowerVisualSelection;
   }) {
@@ -1180,7 +1436,10 @@ export class VfxManager {
     const appearance = profile?.fighterId === 'whitebeard' && (opts.kind === 'orb' || opts.kind === 'quake')
       ? resolvePowerAppearance(power) : undefined;
     let mesh: THREE.Object3D;
-    if (opts.kind === 'wave') {
+    if (opts.kind === 'hebi_shuriken' || opts.kind === 'hebi_dragon') {
+      mesh = createHebiProjectile(opts.kind, opts.radius, opts.color);
+      mesh.lookAt(opts.velocity);
+    } else if (opts.kind === 'wave') {
       // B2. Real 3D C-profile curling mini-tsunami with animated water shader!
       const g = new THREE.Group();
       const wMat = createWaterWaveShaderMaterial(opts.radius * 2.3);
@@ -1243,12 +1502,14 @@ export class VfxManager {
     }
     mesh.position.copy(opts.position);
     this.scene.add(mesh);
-    this.flashLight(opts.position, opts.color, 12, 20, 0.35);
+    if (opts.kind !== 'hebi_shuriken') this.flashLight(opts.position, opts.color, 12, 20, 0.35);
 
     this.projectiles.push({
       mesh,
       ownerId: opts.ownerId,
       assist: opts.assist,
+      impact: opts.impact,
+      blast: opts.blast,
       position: opts.position.clone(),
       previousPosition: opts.position.clone(),
       velocity: opts.velocity.clone(),
@@ -1306,6 +1567,14 @@ export class VfxManager {
     this.scene.remove(p.mesh);
     disposeObject3D(p.mesh);
     this.projectiles.splice(index, 1);
+  }
+
+  public clearProjectiles() {
+    for (const projectile of this.projectiles) {
+      this.scene.remove(projectile.mesh);
+      disposeObject3D(projectile.mesh);
+    }
+    this.projectiles.length = 0;
   }
 
   public update(dt: number) {

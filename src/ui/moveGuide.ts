@@ -22,7 +22,7 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
 
   for (const fighter of FIGHTER_LIST) picker.add(new Option(fighter.name, fighter.id));
 
-  function render(id: FighterId, awakened: boolean, keybinds: KeybindMap) {
+  const render = (id: FighterId, awakened: boolean, keybinds: KeybindMap) => {
     const fighter = FIGHTER_CONFIGS[id];
     const cards = document.createDocumentFragment();
     const bind = (action: GameAction) => formatBindLabel(keybinds[action]);
@@ -59,23 +59,36 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
       ? combo + ' Se iniciar com os dois lutadores no ar, use dois ataques para derrubar.'
       : combo);
     if (fighter.grab) {
-      add(bind('grab'), 'Agarrão', 'Passo e arremesso',
+      add(bind('grab'), 'Agarrão', fighter.grab.name,
         'Avance para capturar um alvo no chão, inclusive em guarda. Nos momentos finais de um M1 confirmado, o comando pode ficar no buffer. Pulos, recuos e golpes durante a preparação podem frustrar a tentativa.');
     }
-    const skills = awakened ? fighter.awakenedSkills ?? fighter.skills : fighter.skills;
+    if (fighter.id === 'sasuke') {
+      add(bind('block'), 'Passiva', 'Combat Insight',
+        'Um parry perfeito prepara Predictive Slash ou amplia a janela Perfect do Chidori por três segundos.');
+    }
+    form.disabled = !!fighter.formsPending;
+    const skills = awakened && !fighter.formsPending ? fighter.awakenedSkills ?? fighter.skills : fighter.skills;
     skills.forEach((skill, index) => {
       const damage = skill.damage > 0 ? skill.damage + ' de dano nominal base • ' : '';
       add(bind(SKILL_ACTIONS[index]), CATEGORY_LABELS[skill.category], skill.name, skill.description,
         damage + seconds(skill.cooldown) + ' de recarga base');
     });
+    if (fighter.formsPending) {
+      list.replaceChildren(cards);
+      return;
+    }
     add(bind('awaken'), 'Transformação', fighter.awakening.name,
-      'Encha a barra Storm para trocar temporariamente as quatro habilidades e acessar a Ultimate desperta.',
+      fighter.splitStormUltimates ? 'Com 100 Storm, troque temporariamente o M1 e as quatro habilidades.'
+        : 'Encha a barra Storm para trocar temporariamente as quatro habilidades e acessar a Ultimate desperta.',
       seconds(fighter.awakening.duration) + ' de duração');
     const ultimate = awakened ? fighter.awakenedUltimate ?? fighter.ultimate : fighter.ultimate;
-    add(bind('ultimate'), 'Ultimate', ultimate.name, ultimate.description,
-      awakened ? 'Encerra o Awakening • A abertura pode ser defendida' : '50 Storm • A abertura pode ser defendida');
+    if (!fighter.ultimatesPending) {
+      add(bind('ultimate'), 'Ultimate', ultimate.name, ultimate.description,
+        awakened ? 'Encerra o Awakening • A abertura pode ser defendida'
+          : '50 Storm • A abertura pode ser defendida');
+    }
     list?.replaceChildren(cards);
-  }
+  };
 
   const refresh = () => render(picker.value as FighterId, form.value === 'awakened', getKeybinds());
   picker.addEventListener('change', refresh);

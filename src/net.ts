@@ -1,7 +1,7 @@
 import type { GyroSnapshot } from './fighters/gyro/steelBalls';
 import type { AssistRescuePath } from './assistRescue';
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase } from './types';
+import { ActionState, ChargeTier, CombatToastCue, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase, UltimateSelection } from './types';
 import type { PowerVisualSelection } from './fighters/powerCatalog';
 import type { VoidOrbSnapshot } from './towers/arenaHazards';
 
@@ -31,12 +31,21 @@ export interface FighterSnapshot {
   stormGauge: number;
   state: ActionState;
   rollElapsed?: number;
-  grab?: { id: number; style: FighterId; phase: GrabPhase; elapsed: number; recovery: number };
+  grab?: { id: number; style: FighterId; phase: GrabPhase; elapsed: number; recovery: number; skillCapture?: boolean };
   awakened: boolean;
   awakeningTimer: number;
   isBlocking: boolean;
   parryWindow?: boolean;
   comboStep: number;
+  insightRemaining?: number;
+  chargeInsight?: boolean;
+  chargeTier?: ChargeTier;
+  skillMotionActive?: boolean;
+  atmosphericPreparation?: number;
+  mandaMark?: [number, number, number];
+  predictiveM1?: boolean;
+  m1Awakened?: boolean;
+  wings?: { spent: boolean; glideRemaining: number; gliding: boolean; dashing: boolean; rebirthUsed: boolean };
   comboAerial?: boolean;
   comboRoute: ComboRoute;
   attackElapsed: number;
@@ -60,13 +69,15 @@ export type GuestAction =
   | { kind: 'dash'; dirX: number; dirZ: number; lateral: number; forward?: boolean }
   | { kind: 'attack'; route: ComboRoute }
   | { kind: 'grab' }
-  | { kind: 'skill'; slot: number }
+  | { kind: 'skill'; slot: number; hold?: boolean }
+  | { kind: 'skill_release'; slot: number }
   | { kind: 'assist' }
   | { kind: 'awaken' }
-  | { kind: 'ultimate' };
+  | { kind: 'ultimate'; selection?: UltimateSelection };
 
 export interface ProjectileSnapshot {
-  visual?: 'slash' | 'arrow';
+  id?: number;
+  visual?: 'slash' | 'arrow' | 'hebi_shuriken' | 'hebi_dragon';
   power?: PowerVisualSelection;
   powerCue?: boolean;
   x: number;
@@ -101,10 +112,23 @@ export interface StateSyncPayload {
   towerOrbs?: VoidOrbSnapshot[];
 }
 
+export interface KirinCinematicSnapshot {
+  slot: 0 | 1;
+  duration: number;
+  remaining: number;
+  prepared: boolean;
+}
+
 export type FxEventPayload = {
   fx:
   | 'shockwave'
   | 'divergent_echo'
+  | 'hebi_finisher'
+  | 'hebi_smoke'
+  | 'hebi_manda'
+  | 'hebi_eiso'
+  | 'hebi_lightning'
+  | 'kirin_storm'
   | 'sparks'
   | 'slash'
   | 'gyro_spin'
@@ -132,6 +156,7 @@ export type FxEventPayload = {
   color?: number;
   scale?: number;
   yaw?: number;
+  tilt?: number;
   pattern?: number;
   duration?: number;
   tx?: number;
@@ -155,9 +180,9 @@ export type NetMessage =
       p1Loadout?: FighterLoadout;
       p2Loadout?: FighterLoadout;
     }
-  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; action?: GuestAction }
+  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
-  | ({ type: 'reconnect_sync' } & StateSyncPayload)
+  | ({ type: 'reconnect_sync'; kirin?: KirinCinematicSnapshot } & StateSyncPayload)
   | { type: 'reconnect_ack' }
   | {
     type: 'event_feel';
@@ -172,7 +197,7 @@ export type NetMessage =
   | { type: 'ping'; t: number }
   | { type: 'pong'; t: number }
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate'; duration?: number; ultimateName?: string }
-  | { type: 'event_toast'; text: string; color: string }
+  | { type: 'event_toast'; text: string; color: string; cue?: CombatToastCue }
   | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1 }
   | {
       type: 'event_round';
@@ -396,6 +421,7 @@ export class NetManager {
     this.conn = conn;
 
     conn.on('open', () => {
+      if (this.conn !== conn) return;
       const restored = this.reconnecting;
       this.clearConnectTimeout();
       this.clearConnectionWatchdog();
@@ -426,6 +452,7 @@ export class NetManager {
     });
 
     conn.on('data', (data) => {
+      if (this.conn !== conn || !this.connected) return;
       if (data && typeof data === 'object' && 'type' in data) {
         const msg = data as NetMessage;
         if (msg.type === 'ping') {
@@ -444,6 +471,7 @@ export class NetManager {
     });
 
     conn.on('error', (err) => {
+      if (this.conn !== conn) return;
       this.clearConnectTimeout();
       this.onStatus(`Erro P2P: ${err.message || err.type}`, false);
       if (this.conn === conn && (this.connected || this.reconnecting)) {
@@ -475,14 +503,15 @@ export class NetManager {
   }
 
   private sendRaw(msg: NetMessage) {
-    if (!this.conn || !this.connected) return;
+    const connection = this.conn;
+    if (!connection || !this.connected) return;
     if (this.simulatedLatencyMs > 0) {
       const delay = this.simulatedLatencyMs * 0.5;
       setTimeout(() => {
-        if (this.conn && this.connected) this.conn.send(msg);
+        if (this.conn === connection && this.connected) connection.send(msg);
       }, delay);
     } else {
-      this.conn.send(msg);
+      connection.send(msg);
     }
   }
 

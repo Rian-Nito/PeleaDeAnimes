@@ -73,9 +73,54 @@ export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
     accentColor: '#facc15',
     stormShuffle: true,
   },
+  uchiha_reflexes: {
+    id: 'uchiha_reflexes', label: 'Uchiha Reflexes', icon: '眼', accentColor: '#fb7185',
+    description: 'Insight dura 2 s a mais.', fighter: 'sasuke', rarity: 'rare', fighterEffects: { insightSeconds: 2 },
+  },
+  perfect_lightning: {
+    id: 'perfect_lightning', label: 'Perfect Lightning', icon: '⚡', accentColor: '#60a5fa',
+    description: 'Perfect Chidori causa 15% a mais de dano.',
+    fighter: 'sasuke', rarity: 'rare', fighterEffects: { perfectChargeDamageMult: 1.15 },
+  },
+  dragons_breath: {
+    id: 'dragons_breath', label: "Dragon’s Breath", icon: '火', accentColor: '#fb923c',
+    description: 'Projéteis e explosões Katon próprios têm raio 20% maior.',
+    fighter: 'sasuke', rarity: 'rare', fighterEffects: { fireRadiusMult: 1.2 },
+  },
+  serpent_vitality: {
+    id: 'serpent_vitality', label: 'Serpent Vitality', icon: '蛇', accentColor: '#86efac',
+    description: 'Serpent Rebirth cura 25% a mais dentro do teto normal.',
+    fighter: 'sasuke', rarity: 'epic', fighterEffects: { healingMult: 1.25 },
+  },
+  curse_amplification: {
+    id: 'curse_amplification', label: 'Curse Amplification', icon: '呪', accentColor: '#c084fc',
+    description: 'Antes do despertar, Sasuke ganha 20% a mais de Storm de combate.',
+    fighter: 'sasuke', rarity: 'epic', fighterEffects: { awakeningStormGainMult: 1.2 },
+  },
+  heavenly_wrath: {
+    id: 'heavenly_wrath', label: 'Heavenly Wrath', icon: '雷', accentColor: '#facc15',
+    description: 'O bônus de dano do Kirin preparado sobe de 10% para 25%.',
+    fighter: 'sasuke', rarity: 'legendary', fighterEffects: { preparedUltimateDamageMult: 1.25 },
+  },
 };
 
+export function getTowerFighterModifier(fighter: TowerModifier['fighter'], id?: TowerModifierId) {
+  const modifier = id && TOWER_MODIFIERS[id];
+  return modifier && modifier.fighterEffects && modifier.fighter === fighter ? modifier : undefined;
+}
+
 export const TIME_TOWERS: TowerDefinition[] = [
+  {
+    id: 'tower_hebi', name: 'TRILHA DO HEBI', subtitle: 'Duelos de conversão, defesa e resistência a controle',
+    permanent: true, themeColor: '#a78bfa', rotationSeconds: 3600, recommendedFighter: 'sasuke',
+    rewardGearIds: [], bonusXpOnClear: 200,
+    stages: [
+      { stageNumber: 1, title: 'O desafio do feiticeiro', opponentId: 'itadori', difficulty: 'normal', modifierId: 'none' },
+      { stageNumber: 2, title: 'O peso do impacto', opponentId: 'whitebeard', difficulty: 'hard', modifierId: 'heavy_impact' },
+      { stageNumber: 3, title: 'Predador Amaldiçoado', opponentId: 'sasuke', difficulty: 'expert',
+        modifierId: 'awakened_boss', isFinalBoss: true, controlResistant: true, opponentHpMult: 1.2 },
+    ],
+  },
   {
     id: 'tower_magal_iron',
     permanent: true,

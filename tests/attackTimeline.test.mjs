@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Scene, Texture, Vector3 } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Scene, Texture, Vector3 } from 'three';
 import { createServer } from 'vite';
 
 // Fighter builds procedural textures and attempts audio playback during combat.
@@ -17,19 +17,23 @@ after(() => vite.close());
 const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { FighterAI } = await vite.ssrLoadModule('/src/ai.ts');
+const { rankAvailableSkills } = await vite.ssrLoadModule('/src/aiSkillPolicy.ts');
 const { CombatLab } = await vite.ssrLoadModule('/src/combatLab.ts');
 const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/assistRescue.ts');
 const { LabInputHistory } = await vite.ssrLoadModule('/src/labInputHistory.ts');
 const { LabRecording } = await vite.ssrLoadModule('/src/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
+const { NetManager } = await vite.ssrLoadModule('/src/net.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
-const { TIME_TOWERS } = await vite.ssrLoadModule('/src/towers/catalog.ts');
+const { TIME_TOWERS, getTowerFighterModifier } = await vite.ssrLoadModule('/src/towers/catalog.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
 const { loadProgression } = await vite.ssrLoadModule('/src/progression.ts');
 const { buildFighterRig } = await vite.ssrLoadModule('/src/fighters/models.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/vfxShaders.ts');
 const { SKILL_SLOT_CATEGORY } = await vite.ssrLoadModule('/src/types.ts');
+const { loadKeybinds, saveKeybinds } = await vite.ssrLoadModule('/src/keybinds.ts');
+const { fireHebiDragon } = await vite.ssrLoadModule('/src/fighters/sasuke/skills.ts');
 
 const tick = 1 / 60;
 const strikes = [
@@ -119,12 +123,34 @@ test('AI spends the same breaker input at difficulty-specific combo thresholds',
   }
 });
 
-test('tower difficulty is progressive and bosses use the highest AI profile', () => {
-  const ranks = { easy: 0, normal: 1, hard: 2 };
+test('tower difficulty is progressive and bosses use an advanced AI profile', () => {
+  const ranks = { easy: 0, normal: 1, hard: 2, expert: 3 };
   for (const tower of TIME_TOWERS) {
     const stages = tower.stages.map(stage => ranks[stage.difficulty]);
-    assert.equal(stages.at(-1), ranks.hard);
+    assert.ok(stages.at(-1) >= ranks.hard);
     assert.deepEqual(stages, [...stages].sort());
+  }
+});
+
+test('Hebi tower preserves its selected modifier on retries and uses the cosmetic reward flow', () => {
+  const manager = new TowerManager();
+  const { run, stage } = manager.startRun('tower_hebi', 1, 'heavenly_wrath');
+  assert.equal(run.playerModifierId, 'heavenly_wrath');
+  assert.equal(manager.retryCurrentStage().stage.modifierId, stage.modifierId);
+  assert.equal(manager.getActiveRun().playerModifierId, 'heavenly_wrath');
+  assert.equal(getTowerFighterModifier('gojo', run.playerModifierId), undefined);
+  assert.equal(getTowerFighterModifier('sasuke', run.playerModifierId).fighterEffects.preparedUltimateDamageMult, 1.25);
+  const storage = new Map();
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  try {
+    const progression = loadProgression();
+    manager.completeCurrentStage(progression);
+    manager.completeCurrentStage(progression);
+    assert.equal(manager.getCurrentStage().controlResistant, true);
+    assert.equal(manager.completeCurrentStage(progression).rewardSummary.box, 'silver');
+    assert.equal(manager.completeCurrentStage(progression).rewardSummary, null);
+  } finally {
+    delete globalThis.localStorage;
   }
 });
 
@@ -260,6 +286,323 @@ function run(match, ticks = 24) {
   for (let i = 0; i < ticks; i++) match.step();
 }
 
+test('Sasuke connects four stages and branches into all three directional finishers', () => {
+  for (const route of ['neutral', 'up', 'down']) {
+    const match = makeMatch(undefined, route, true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.attackM1(target, vfx, cb, 'down');
+    const impacts = route === 'neutral' ? 9 : 10;
+    let gap = false;
+    for (let frame = 0; frame < 245 && contacts.length < impacts; frame++) {
+      match.step();
+      if (attacker.canComboCancel('m1')) {
+        attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? route : 'neutral');
+      }
+      if (contacts.length && target.canAct()) gap = true;
+    }
+    assert.equal(attacker.comboStep, 4, route);
+    assert.equal(attacker.comboRoute, route);
+    assert.equal(contacts.length, impacts, route);
+    assert.ok(contacts.every(({ damage }) => damage > 0));
+    assert.equal(gap, false, route);
+    if (route === 'neutral') assert.ok(Math.hypot(target.velocity.x, target.velocity.z) > 20);
+    if (route === 'down') assert.equal(target.state, 'knockdown');
+    if (route === 'up') {
+      assert.ok(target.velocity.y > 12);
+      for (let frame = 0; frame < 30 && !attacker.canComboCancel('dash'); frame++) match.step();
+      assert.ok(attacker.canComboCancel('dash'));
+      assert.ok(attacker.canComboCancel('assist'));
+      assert.equal(attacker.canComboCancel('m1'), false);
+      attacker.stormGauge = 20;
+      attacker.dash(new Vector3(), target, vfx, cb);
+      assert.equal(attacker.stormGauge, 10);
+      for (let frame = 0; frame < 24 && !attacker.canComboCancel('m1'); frame++) match.step();
+      assert.ok(attacker.canComboCancel('m1'));
+      attacker.attackM1(target, vfx, cb);
+      assert.equal(attacker.comboAerial, true);
+      assert.equal(attacker.comboStep, 1);
+      for (let frame = 0; frame < 90 && contacts.length < 12; frame++) {
+        match.step();
+        if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+      }
+      assert.equal(contacts.length, 12);
+      assert.equal(attacker.comboStep, 2);
+      assert.equal(attacker.canComboCancel('m1'), false);
+    }
+  }
+});
+
+function startSasukeStage(match, stage, route = 'neutral') {
+  const { attacker, target, vfx, cb } = match;
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 220 && attacker.comboStep !== stage; frame++) {
+    match.step();
+    if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, route);
+  }
+  assert.equal(attacker.comboStep, stage);
+}
+
+test('Sasuke converts on each rival, at body contact and against the arena rim', () => {
+  for (const rival of ['gojo', 'whitebeard', 'simon', 'itadori', 'gyro']) {
+    for (const arenaRim of [false, true]) {
+      const match = makeMatch(undefined, 'neutral', true, 'sasuke', rival);
+      const { attacker, target, contacts } = match;
+      const distance = arenaRim ? 2.65 : 1.5;
+      const targetZ = arenaRim ? target.arenaRadius - 0.23 : distance;
+      target.position.z = targetZ;
+      attacker.position.z = targetZ - distance;
+      startSasukeStage(match, 4, 'down');
+      run(match, 37);
+      const label = `${rival} / ${arenaRim ? 'rim' : 'close'}`;
+      assert.equal(contacts.length, 10, label);
+      assert.ok(Math.hypot(target.position.x, target.position.z) <= target.arenaRadius + 1e-6, label);
+      assert.equal(target.state, 'knockdown', label);
+    }
+  }
+});
+
+test('Sasuke uses local strike geometry and Insight has a bounded reach advantage', () => {
+  function starter(distance, insight) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    match.target.position.z = distance;
+    match.attacker.insightRemaining = insight ? 3 : 0;
+    match.attacker.attackM1(match.target, match.vfx, match.cb);
+    run(match, 15);
+    return match.contacts.length;
+  }
+  assert.equal(starter(3.2, false), 1);
+  assert.equal(starter(4.03, false), 0);
+  assert.equal(starter(4.03, true), 1);
+  assert.equal(starter(4.6, true), 0);
+});
+
+test('Sasuke buffers an assist only on legal stages and the Host spends one charge after confirmation', () => {
+  for (const interrupt of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker: owner, target, vfx, cb } = match;
+    const support = new Fighter(1, FIGHTER_CONFIGS.simon, new Scene(), new Vector3());
+    const game = Object.assign(Object.create(BattleGame.prototype), {
+      running: true, matchMode: 'online_host', p1: target, p2: owner, vfx, combatCallbacks: cb,
+      showToast: noOp, remoteMoveVec: new Vector3(), roundTransitionTimer: 0,
+      assistFighters: [null, support], assistActiveTimers: [0, 0], assistCharges: [2, 2],
+    });
+    cb.onAssistCancel = game.createCombatCallbacks().onAssistCancel;
+    const sendAssist = () => game.handleNetMessage({
+      type: 'guest_input', moveX: 0, moveZ: 0, blocking: false, action: { kind: 'assist' },
+    });
+    owner.attackM1(target, vfx, cb);
+    sendAssist();
+    assert.equal(owner.pendingCancelKind, undefined);
+    for (let frame = 0; frame < 40 && !owner.canComboCancel('m1'); frame++) match.step();
+    assert.ok(owner.canComboCancel('m1'));
+    owner.attackM1(target, vfx, cb);
+    run(match, 23);
+    sendAssist();
+    assert.equal(owner.pendingCancelKind, 'assist');
+    assert.equal(game.assistCharges[1], 2);
+    sendAssist();
+    if (interrupt) owner.receiveHit(target, 30, new Vector3(), false, vfx, cb);
+    run(match, 50);
+    assert.equal(owner.pendingCancelKind, undefined);
+    assert.equal(game.assistCharges[1], interrupt ? 2 : 1);
+  }
+});
+
+test('Sasuke launch and slam require clean opening contacts, and a vanished target cannot spend the chase', () => {
+  for (const route of ['up', 'down']) {
+    const match = makeMatch(undefined, route, true, 'sasuke');
+    const { attacker, target, contacts } = match;
+    startSasukeStage(match, 4, route);
+    target.state = 'idle';
+    target.stateTimer = 0;
+    target.setBlocking(true, false);
+    run(match, 18);
+    assert.equal(contacts.length, 9);
+    assert.equal(contacts.at(-1).blocked, true);
+    target.setBlocking(false);
+    run(match, 36);
+    assert.equal(contacts.length, 9, route);
+    assert.equal(attacker.canComboCancel('dash'), false);
+  }
+  const match = makeMatch(undefined, 'up', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  startSasukeStage(match, 4, 'up');
+  for (let frame = 0; frame < 60 && !attacker.canComboCancel('dash'); frame++) match.step();
+  assert.equal(attacker.canComboCancel('dash'), true);
+  attacker.stormGauge = 20;
+  target.invulnTimer = 0.25;
+  attacker.dash(new Vector3(), target, vfx, cb);
+  assert.equal(attacker.state, 'attack');
+  assert.equal(attacker.stormGauge, 20);
+});
+
+test('Sasuke cannot loop a grounded finisher into fresh M1s while the defender has no control', () => {
+  const match = makeMatch(undefined, 'down', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  startSasukeStage(match, 4, 'down');
+  run(match, 39);
+  assert.equal(contacts.length, 10);
+  for (let frames = 0; frames < 120 && !target.canAct(); frames++) {
+    attacker.attackM1(target, vfx, cb);
+    assert.notEqual(attacker.comboStep, 1);
+    match.step();
+  }
+  assert.equal(contacts.length, 10);
+  assert.ok(target.canAct());
+});
+
+test('Sasuke cannot keep a target locked indefinitely with repeated paid Dash Cancels', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 100;
+  target.position.z = target.arenaRadius - 0.4;
+  attacker.position.z = target.position.z - 2;
+  attacker.attackM1(target, vfx, cb);
+  let paidDashes = 0;
+  let recovery = false;
+  for (let frame = 0; frame < 560 && !recovery; frame++) {
+    match.step();
+    recovery = contacts.length > 0 && (target.canAct() || (target.invulnTimer > 0 && target.state === 'knockdown'));
+    if (recovery) break;
+    if (attacker.comboStep === 2 && attacker.canComboCancel('dash')) {
+      const meter = attacker.stormGauge;
+      attacker.dash(new Vector3(), target, vfx, cb);
+      assert.equal(attacker.stormGauge, meter - 10);
+      paidDashes++;
+    } else if (attacker.canComboCancel('m1')) {
+      attacker.attackM1(target, vfx, cb);
+    }
+  }
+  assert.ok(paidDashes >= 2);
+  assert.equal(recovery, true);
+  assert.equal(contacts.length, 20);
+  assert.equal(target.state, 'knockdown');
+  assert.ok(target.invulnTimer > 0);
+});
+
+test('Sasuke snapshot carries Insight and the current starter to the Guest', () => {
+  const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const guest = makeMatch(undefined, 'neutral', true, 'sasuke').attacker;
+  const game = Object.assign(Object.create(BattleGame.prototype), { guestP1TargetPos: new Vector3() });
+  attacker.setBlocking(true);
+  attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb);
+  const apply = () => {
+    game.applySnapshot(guest, JSON.parse(JSON.stringify(game.captureSnapshot(attacker))), true);
+    guest.updateGuestVisuals(tick, game.guestP1TargetPos, game.guestP1TargetYaw);
+  };
+  apply();
+  assert.equal(guest.insightRemaining, 3);
+  assert.equal(guest.rig.insightEyes.visible, true);
+  attacker.setBlocking(false);
+  attacker.attackM1(target, vfx, cb);
+  apply();
+  assert.equal(guest.insightRemaining, 0);
+  assert.equal(guest.comboStepData().hits[0].id, 'predictiveSlash');
+  attacker.prepareForRoundTransition(false);
+  apply();
+  assert.equal(guest.rig.insightEyes.visible, false);
+});
+
+test('Sasuke cannot cancel blocked or missed attacks and its finisher visuals expire', () => {
+  for (const blocked of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    if (blocked) target.setBlocking(true, false);
+    else target.position.z = 10;
+    attacker.attackM1(target, vfx, cb);
+    for (let frame = 0; frame < 37; frame++) {
+      match.step();
+      for (const cancel of ['m1', 'dash', 'skill', 'assist']) assert.equal(attacker.canComboCancel(cancel), false);
+    }
+    assert.equal(contacts.length, Number(blocked));
+    if (blocked) assert.equal(contacts[0].blocked, true);
+    vfx.spawnHebiFinisher(new Vector3(), 0, 2, true);
+    vfx.spawnHebiFinisher(new Vector3(), 0, 2, false);
+    const finisherMeshes = vfx.items.slice(-2).map(({ mesh }) => mesh);
+    const disposables = new Set(finisherMeshes.flatMap(mesh =>
+      mesh.children.flatMap(child => [child.geometry, child.material])));
+    let releases = 0;
+    for (const resource of disposables) resource.addEventListener('dispose', () => releases++);
+    vfx.updateEffects(0.5);
+    assert.equal(vfx.items.length, 0);
+    assert.ok(finisherMeshes.every(mesh => !mesh.parent));
+    assert.equal(releases, disposables.size);
+  }
+});
+
+test('Sasuke gains one Insight on a parry, cannot refresh it, and spends it on an accepted starter', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  const incoming = () => attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb);
+  attacker.setBlocking(true, false);
+  assert.equal(incoming(), 'blocked');
+  assert.equal(attacker.insightRemaining, 0);
+  run(match, 15);
+  attacker.setBlocking(false);
+  attacker.setBlocking(true);
+  assert.equal(incoming(), 'parried');
+  assert.equal(attacker.insightRemaining, 3);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.insightRemaining, 3);
+  run(match, 25);
+  attacker.setBlocking(false);
+  attacker.setBlocking(true);
+  const remaining = attacker.insightRemaining;
+  assert.equal(incoming(), 'parried');
+  assert.equal(attacker.insightRemaining, remaining);
+  attacker.setBlocking(false);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.insightRemaining, 0);
+  assert.equal(attacker.currentAttackStep.hits[0].id, 'predictiveSlash');
+  assert.equal(attacker.predictiveM1, true);
+  run(match, 12);
+  assert.equal(contacts.at(-1).damage, FIGHTER_CONFIGS.sasuke.attackDamage);
+});
+
+test('Sasuke Insight expires and clears on reset while an unaffordable Ultimate leaves resources untouched', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  attacker.setBlocking(true);
+  assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
+  attacker.setBlocking(false);
+  run(match, 179);
+  assert.ok(attacker.insightRemaining > 0);
+  run(match, 1);
+  assert.equal(attacker.insightRemaining, 0);
+  attacker.stormGauge = 49;
+  assert.equal(attacker.activateUltimate(target, vfx, cb), false);
+  assert.equal(attacker.stormGauge, 49);
+  assert.deepEqual(attacker.skillCooldowns, [0, 0, 0, 0]);
+  attacker.setBlocking(true);
+  attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb);
+  attacker.prepareForRoundTransition(false);
+  assert.equal(attacker.insightRemaining, 0);
+});
+
+test('Sasuke loses Insight on lethal chip and its shared rig resources dispose once', () => {
+  const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'sasuke');
+  attacker.hp = 1;
+  attacker.insightRemaining = 2;
+  attacker.setBlocking(true, false);
+  assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'blocked');
+  assert.equal(attacker.hp, 0);
+  assert.equal(attacker.insightRemaining, 0);
+  const materials = new Set();
+  const geometries = new Set();
+  attacker.rig.root.traverse(node => {
+    if (!node.isMesh) return;
+    geometries.add(node.geometry);
+    for (const material of [node.material].flat()) materials.add(material);
+  });
+  const releases = new Map();
+  const resources = [...materials, ...geometries];
+  for (const resource of resources) {
+    resource.addEventListener('dispose', () => releases.set(resource, (releases.get(resource) ?? 0) + 1));
+  }
+  disposeObject3D(attacker.rig.root);
+  for (const resource of resources) assert.equal(releases.get(resource) ?? 0, resource.userData.__sharedAsset ? 0 : 1);
+});
+
 function projectileTick(match) {
   const { attacker, target, vfx, cb } = match;
   const game = Object.assign(Object.create(BattleGame.prototype), {
@@ -273,12 +616,1144 @@ function projectileTick(match) {
   };
 }
 
+test('Hebi Chidori resolves the approved charge boundaries, Insight margin and auto release', () => {
+  const cases = [
+    [26, false, 'quick', 73], [27, false, 'quick', 73], [44, false, 'quick', 73],
+    [45, false, 'perfect', 112], [63, false, 'perfect', 112], [64, false, 'full', 134],
+    [40, true, 'perfect', 112], [69, true, 'perfect', 112], [70, true, 'full', 134],
+    [114, false, 'full', 134],
+  ];
+  for (const [frames, insight, tier, damage] of cases) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, cb, vfx, contacts } = match;
+    attacker.insightRemaining = insight ? 3 : 0;
+    assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
+    run(match, frames);
+    assert.equal(contacts.length, 0, String(frames));
+    if (frames < 114) assert.equal(attacker.releaseSkill(0), true);
+    else assert.equal(attacker.chargeStatus, undefined);
+    assert.equal(attacker.activeSkillCast.boost, tier);
+    run(match, 12);
+    assert.equal(contacts[0]?.damage ?? 0, damage);
+    assert.equal(attacker.skillCooldowns[0] > 0, !!tier);
+    if (tier) assert.equal(attacker.insightRemaining, 0);
+  }
+});
+
+test('Hebi Chidori walks at capped speed, can be interrupted, and respects ordinary guard', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.useSkill(0, target, vfx, cb, true);
+  for (let frame = 0; frame < 26; frame++) {
+    attacker.move(new Vector3(-1, 0, 0), tick, target, true);
+    match.step();
+  }
+  assert.ok(attacker.position.x < -0.2);
+  assert.ok(attacker.velocity.length() < attacker.config.moveSpeed * 0.34);
+  assert.equal(attacker.invulnTimer, 0);
+  assert.equal(attacker.receiveHit(target, 42, new Vector3(), false, vfx, cb), 'hit');
+  assert.equal(attacker.releaseSkill(0), false);
+  run(match, 75);
+  assert.equal(contacts.length, 1);
+  assert.equal(attacker.skillCooldowns[0], 0);
+
+  const guarded = makeMatch(undefined, 'neutral', true, 'sasuke');
+  guarded.target.setBlocking(true, false);
+  guarded.attacker.useSkill(0, guarded.target, guarded.vfx, guarded.cb);
+  run(guarded, 61);
+  assert.equal(guarded.contacts.length, 1);
+  assert.equal(guarded.contacts[0].blocked, true);
+  assert.equal(guarded.attacker.canComboCancel('m1'), false);
+});
+
+test('Hebi Quick Chidori fires on a tap and closes medium distance without turning through a sidestep', () => {
+  for (const sidestep of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = 4.7;
+    assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
+    assert.equal(attacker.releaseSkill(0), true);
+    run(match, 20);
+    if (sidestep) target.position.x += 3;
+    run(match, 8);
+    assert.equal(attacker.releasedChargeTier, 'quick');
+    assert.ok(attacker.position.z > 1.7);
+    assert.equal(contacts[0]?.damage ?? 0, sidestep ? 0 : 73);
+  }
+});
+
+test('Hebi Sharingan Punish links Predictive Slash, Uchiha Flow, buffered Quick Chidori and M1', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, cb, vfx, contacts } = match;
+  attacker.setBlocking(true);
+  assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
+  attacker.setBlocking(false);
+  startSasukeStage(match, 2);
+  run(match, 30);
+  assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
+  assert.equal(attacker.pendingCancelKind, 'skill');
+  for (let frame = 0; frame < 45 && attacker.chargeWindow !== 'quick'; frame++) {
+    match.step();
+    assert.equal(target.canAct(), false);
+  }
+  assert.equal(attacker.chargeWindow, 'quick');
+  assert.equal(attacker.releaseSkill(0), true);
+  for (let frame = 0; frame < 40 && !attacker.canComboCancel('m1'); frame++) {
+    match.step();
+    assert.equal(target.canAct(), false);
+  }
+  assert.equal(attacker.releasedChargeTier, 'quick');
+  assert.ok(attacker.canComboCancel('m1'));
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.comboStep, 1);
+  for (let frame = 0; frame < 16 && contacts.length < 7; frame++) {
+    match.step();
+    assert.equal(target.canAct(), false);
+  }
+  assert.equal(contacts.length, 7);
+});
+
+test('Hebi Host resolves charge start and release while the Guest follows snapshot state', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, cb, vfx, contacts } = match;
+  const guest = makeMatch(undefined, 'neutral', true, 'sasuke').attacker;
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_host', p1: target, p2: attacker, combatCallbacks: cb, vfx,
+    remoteMoveVec: new Vector3(), guestP2TargetPos: new Vector3(), roundTransitionTimer: 0,
+  });
+  const send = action => game.handleNetMessage({ type: 'guest_input', moveX: 0, moveZ: 0, blocking: false, action });
+  const sync = () => game.applySnapshot(guest, JSON.parse(JSON.stringify(game.captureSnapshot(attacker))), false);
+  send({ kind: 'skill', slot: 0, hold: true });
+  run(match, 46);
+  sync();
+  assert.equal(guest.chargeWindow, 'perfect');
+  assert.equal(contacts.length, 0);
+  send({ kind: 'skill_release', slot: 0 });
+  send({ kind: 'skill_release', slot: 0 });
+  sync();
+  assert.equal(guest.chargeWindow, undefined);
+  assert.equal(guest.releasedChargeTier, 'perfect');
+  assert.equal(guest.skillCooldowns[0], 14);
+  run(match, 30);
+  assert.deepEqual(contacts.map(contact => contact.damage), [112]);
+  guest.updateGuestVisuals(tick, game.guestP2TargetPos, game.guestP2TargetYaw);
+  assert.equal(guest.hp, guest.maxHp);
+});
+
+test('Hebi Shuriken Barrage emits two straight waves with a per-cast contact and stagger cap', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  const spentContacts = [];
+  vfx.onFxSpawn = effect => {
+    if (effect.fx === 'sparks' && effect.scale === 6 && effect.color === attacker.config.skills[1].color) spentContacts.push(effect);
+  };
+  attacker.insightRemaining = 3;
+  attacker.useSkill(1, target, vfx, cb);
+  run(match, 15);
+  assert.equal(vfx.projectiles.length, 3);
+  run(match, 8);
+  assert.equal(vfx.projectiles.length, 6);
+  assert.ok(vfx.projectiles.every(projectile => projectile.kind === 'hebi_shuriken'));
+  const aim = vfx.projectiles.map(projectile => projectile.velocity.clone());
+  const stepProjectiles = projectileTick(match);
+  stepProjectiles();
+  for (const projectile of vfx.projectiles) assert.ok(aim.some(velocity => velocity.equals(projectile.velocity)));
+  for (let frame = 0; frame < 70; frame++) { match.step(); stepProjectiles(); }
+  assert.equal(contacts.length, 3);
+  assert.ok(spentContacts.length > 0);
+  assert.ok(contacts.reduce((sum, hit) => sum + hit.damage, 0) <= 51);
+  assert.ok(attacker.insightRemaining > 0);
+  assert.equal(vfx.projectiles.length, 0);
+});
+
+test('Hebi Shuriken reaches its contact cap at medium range and lands both central shots at long range', () => {
+  for (const [distance, count] of [[8, 3], [18, 2]]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = distance;
+    assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+    const advanceProjectiles = projectileTick(match);
+    for (let frame = 0; frame < 85; frame++) { match.step(); advanceProjectiles(); }
+    assert.deepEqual(contacts.map(hit => hit.damage), Array(count).fill(17), String(distance));
+  }
+});
+
+test('Hebi Shuriken resumes the third M1 after a confirmed conversion from Uchiha Flow', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  startSasukeStage(match, 2);
+  for (let frame = 0; frame < 63 && !attacker.canComboCancel('skill'); frame++) match.step();
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  const stepProjectiles = projectileTick(match);
+  for (let frame = 0; frame < 47 && !attacker.canComboCancel('m1'); frame++) { match.step(); stepProjectiles(); }
+  assert.ok(attacker.canComboCancel('m1'));
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.comboStep, 3);
+  for (let frame = 0; frame < 100 && !attacker.canComboCancel('m1'); frame++) { match.step(); stepProjectiles(); }
+  assert.ok(attacker.canComboCancel('m1'));
+  attacker.attackM1(target, vfx, cb, 'up');
+  run(match, 35);
+  assert.equal(attacker.comboStep, 4);
+  assert.equal(attacker.comboRoute, 'up');
+  assert.ok(contacts.length >= 11);
+});
+
+test('Hebi Serpent Rush moves a real hitbox, stops at the wall and cannot exceed three contacts', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.position.z = 5;
+  attacker.useSkill(2, target, vfx, cb);
+  run(match, 38);
+  assert.equal(attacker.position.z, 0);
+  assert.equal(contacts.length, 0);
+  for (let i = 0; i < 80 && contacts.length < 3; i++) match.step();
+  assert.equal(contacts.length, 3);
+  assert.deepEqual(contacts.map(hit => hit.damage), [56, 34, 22]);
+  assert.ok(attacker.position.z > 4);
+  assert.equal(attacker.skillMotionActive, false);
+  for (let i = 0; i < 36 && !attacker.canAct(); i++) match.step();
+  assert.equal(attacker.canAct(), true);
+  assert.equal(target.canAct(), false);
+  for (let i = 0; i < 70 && !target.canAct(); i++) match.step();
+  target.setBlocking(true, false);
+  assert.equal(target.isBlocking, true);
+
+  const rim = makeMatch(undefined, 'neutral', true, 'sasuke');
+  rim.attacker.position.z = rim.attacker.arenaRadius - 2;
+  rim.target.position.z = rim.attacker.arenaRadius - 1.21;
+  rim.target.position.y = 18;
+  rim.target.onGround = false;
+  rim.attacker.useSkill(2, rim.target, rim.vfx, rim.cb);
+  run(rim, 53);
+  assert.equal(rim.attacker.skillMotionActive, false);
+  assert.ok(rim.attacker.position.length() <= rim.attacker.arenaRadius - 1.2 + 1e-8);
+});
+
+test('Hebi Great Dragon Barrage keeps its full three-shot timing as support and only the fighter prepares the atmosphere', () => {
+  for (const assisting of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb } = match;
+    target.position.z = 16;
+    if (assisting) attacker.startAssistAction(target);
+    else attacker.useSkill(3, target, vfx, cb);
+    run(match, 53);
+    assert.equal(vfx.projectiles.length, 0);
+    assert.equal(attacker.atmosphericPreparation, 0);
+    run(match, 23);
+    assert.equal(vfx.projectiles.length, 3);
+    assert.ok(vfx.projectiles.every(projectile => projectile.kind === 'hebi_dragon' &&
+      projectile.damage === FIGHTER_CONFIGS.sasuke.skills[3].damage && !!projectile.assist === assisting));
+    assert.equal(attacker.atmosphericPreparation > 19, !assisting);
+    run(match, 1200);
+    assert.equal(attacker.atmosphericPreparation, 0);
+  }
+});
+
+test('Hebi dragons obey scaling across three contacts and interruption before the first shot leaves no preparation', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.hitsTakenInCombo = 4;
+  target.state = 'hitstun';
+  target.stateTimer = 3;
+  attacker.useSkill(3, target, vfx, cb);
+  const stepProjectiles = projectileTick(match);
+  for (let frame = 0; frame < 100; frame++) { match.step(); stepProjectiles(); }
+  assert.deepEqual(contacts.map(hit => hit.damage), [53, 46, 38]);
+
+  const interrupted = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const other = interrupted.attacker;
+  other.useSkill(3, interrupted.target, interrupted.vfx, interrupted.cb);
+  run(interrupted, 50);
+  other.receiveHit(interrupted.target, 40, new Vector3(), false, interrupted.vfx, interrupted.cb);
+  run(interrupted, 65);
+  assert.equal(interrupted.vfx.projectiles.length, 0);
+  assert.equal(other.atmosphericPreparation, 0);
+});
+
+test('Hebi Assist summons the full signature from height for one charge', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'itadori');
+  const { attacker, target, vfx, cb } = match;
+  const assist = new Fighter(0, FIGHTER_CONFIGS.sasuke, new Scene(), new Vector3());
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, combatCallbacks: cb, showToast: noOp, roundTransitionTimer: 0,
+    assistFighters: [assist, null], assistCharges: [2, 2], assistActiveTimers: [0, 0],
+  });
+  attacker.position.y = 20;
+  assert.equal(game.summonAssist(0), true);
+  assert.equal(game.assistCharges[0], 1);
+  for (let frame = 0; frame < 130; frame++) game.updateAssists(tick);
+  assert.equal(vfx.projectiles.filter(projectile => projectile.kind === 'hebi_dragon').length, 3);
+  assert.equal(assist.atmosphericPreparation, 0);
+});
+
+function awakenHebi(match) {
+  match.attacker.stormGauge = 100;
+  assert.equal(match.attacker.activateAwakening(match.vfx, match.cb), true);
+  run(match, 62);
+}
+
+test('Hebi uses one ultimate command for Manda in base and Kirin during Awakening', () => {
+  for (const awakened of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    if (awakened) awakenHebi(match);
+    const { attacker, target, vfx, cb, contacts } = match;
+    if (!awakened) {
+      attacker.stormGauge = 49;
+      assert.equal(attacker.activateUltimate(target, vfx, cb), false);
+      attacker.stormGauge = 100;
+      attacker.atmosphericPreparation = 20;
+    }
+    assert.equal(attacker.activateUltimate(target, vfx, cb, awakened ? 'standard' : 'maximum'), false);
+    let scenes = 0;
+    cb.onCinematic = () => { scenes++; };
+    assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+    assert.equal(attacker.stormGauge, awakened ? 0 : 50);
+    assert.equal(attacker.awakened, false);
+    run(match, awakened ? 52 : 40);
+    assert.equal(contacts.length, 1);
+    assert.equal(scenes, Number(awakened));
+    if (awakened) {
+      run(match, 120);
+      assert.equal(contacts.length, 2);
+      assert.equal(target.state, 'knockdown');
+    } else {
+      assert.ok(target.velocity.y > 0);
+    }
+  }
+});
+
+test('Legacy Kirin key does not override the single Ultimate binding', () => {
+  let stored;
+  globalThis.localStorage = {
+    getItem: () => stored,
+    setItem: (_key, value) => { stored = value; },
+  };
+  try {
+    stored = JSON.stringify({ grab: 'KeyU', ultimateMaximum: 'KeyU' });
+    const migrated = loadKeybinds();
+    assert.equal(migrated.grab, 'KeyU');
+    assert.equal(migrated.ultimate, 'KeyR');
+    assert.equal(migrated.ultimateMaximum, undefined);
+    saveKeybinds({ ...migrated, ultimate: 'KeyJ' });
+    assert.equal(loadKeybinds().ultimate, 'KeyJ');
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test('Hebi Ultimate effects release their scene objects on expiry and practice reset', () => {
+  const scene = new Scene();
+  const vfx = new VfxManager(scene);
+  const spawn = () => {
+    vfx.spawnMandaEmerge(new Vector3(), 0, 3.1);
+    vfx.spawnHebiEiso(new Vector3(), 0, 7.6);
+    vfx.spawnKirinStorm(new Vector3(), new Vector3(0, 0, 3), 1.875, true);
+  };
+  const initialObjects = scene.children.length;
+  spawn();
+  assert.equal(scene.children.length, initialObjects + 3);
+  vfx.updateEffects(2);
+  assert.equal(scene.children.length, initialObjects);
+  spawn();
+  vfx.clear();
+  assert.equal(scene.children.length, initialObjects);
+});
+
+test('Hebi Manda marks a fixed position and its bite can miss, be blocked or be parried', () => {
+  for (const defense of ['dodge', 'block', 'parry']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = 10;
+    attacker.stormGauge = 100;
+    attacker.insightRemaining = 4;
+    assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+    const mark = attacker.mandaMark.clone();
+    assert.equal(attacker.skillStartup, 0.65);
+    run(match, 26);
+    if (defense === 'dodge') target.position.x = 8;
+    if (defense === 'block') target.setBlocking(true);
+    assert.ok(attacker.mandaMark.equals(mark));
+    run(match, 9);
+    if (defense === 'parry') target.setBlocking(true);
+    run(match, 6);
+    assert.equal(attacker.mandaMark, undefined);
+    assert.equal(attacker.stormGauge, 50);
+    assert.ok(attacker.insightRemaining > 0);
+    if (defense === 'dodge') assert.equal(contacts.length, 0);
+    else assert.equal(contacts[0][defense === 'block' ? 'blocked' : 'parried'], true);
+  }
+});
+
+test('Hebi Kirin consumes atmosphere only on confirmation and adds ten percent to its two contacts', () => {
+  for (const outcome of ['normal', 'prepared', 'block', 'miss', 'interrupt']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    awakenHebi(match);
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.atmosphericPreparation = outcome === 'normal' ? 0 : 20;
+    if (outcome === 'miss') target.position.z = 14;
+    let scenes = 0;
+    cb.onCinematic = () => { scenes++; };
+    assert.equal(attacker.activateUltimate(target, vfx, cb, 'maximum'), true);
+    assert.equal(attacker.skillStartup, 0.52);
+    if (outcome === 'block') target.setBlocking(true);
+    if (outcome === 'interrupt') assert.equal(attacker.receiveHit(target, 24, new Vector3(), false, vfx, cb), 'hit');
+    run(match, 33);
+    if (outcome === 'normal' || outcome === 'prepared') {
+      assert.equal(scenes, 1, outcome);
+      assert.equal(attacker.atmosphericPreparation, 0, outcome);
+      assert.equal(contacts.length, 1, outcome);
+      run(match, 100);
+      assert.equal(contacts.length, 1, outcome);
+      run(match, 18);
+      assert.equal(contacts.length, 2, outcome);
+      assert.equal(contacts.reduce((sum, contact) => sum + contact.damage, 0), outcome === 'prepared' ? 378 : 344);
+    } else {
+      assert.equal(scenes, 0, outcome);
+      assert.ok(attacker.atmosphericPreparation > 0, outcome);
+      assert.equal(attacker.stormGauge, 0, outcome);
+    }
+  }
+});
+
+test('Hebi Kirin can use the nominal startup from a clean M1 cancel', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  awakenHebi(match);
+  const { attacker, target, vfx, cb } = match;
+  startSasukeStage(match, 2);
+  for (let i = 0; i < 75 && !attacker.canComboCancel('ultimate'); i++) match.step();
+  assert.equal(attacker.canComboCancel('ultimate'), true);
+  assert.equal(attacker.activateUltimate(target, vfx, cb, 'maximum'), true);
+  assert.equal(attacker.skillStartup, 0.4);
+  let scenes = 0;
+  cb.onCinematic = () => { scenes++; };
+  run(match, 25);
+  assert.equal(scenes, 1);
+});
+
+test('Hebi can convert confirmed Shuriken recovery into Manda', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 100;
+  startSasukeStage(match, 2);
+  for (let i = 0; i < 63 && !attacker.canComboCancel('skill'); i++) match.step();
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  const stepProjectiles = projectileTick(match);
+  for (let i = 0; i < 47 && !attacker.canComboCancel('ultimate'); i++) {
+    match.step();
+    stepProjectiles();
+  }
+  assert.equal(attacker.state, 'skill');
+  assert.equal(attacker.canComboCancel('ultimate'), true);
+  assert.equal(attacker.activateUltimate(target, vfx, cb), true);
+  const previousContacts = contacts.length;
+  run(match, 53);
+  assert.equal(contacts.length, previousContacts + 1);
+  assert.ok(target.velocity.y > 0);
+});
+
+test('Hebi Kirin deals reduced splash to an exposed assist inside its impact radius', () => {
+  for (const inside of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    awakenHebi(match);
+    const { attacker, target, vfx, cb } = match;
+    const support = new Fighter(1, FIGHTER_CONFIGS.gojo, new Scene(), new Vector3());
+    assert.equal(attacker.activateUltimate(target, vfx, cb, 'maximum'), true);
+    run(match, 132);
+    support.startAssistEntry(target, attacker);
+    support.position.copy(target.position);
+    support.position.x += inside ? 4 : 10;
+    assert.equal(support.canInterruptAssist, true);
+    for (let i = 0; i < 15; i++) {
+      attacker.update(tick, vfx, cb, target, support);
+      target.update(tick, vfx, cb, attacker);
+    }
+    assert.equal(target.maxHp - target.hp, 344);
+    assert.equal(support.maxHp - support.hp, inside ? 155 : 0);
+    assert.equal(support.canInterruptAssist, !inside);
+  }
+});
+
+test('Hebi Resistant boss stays grounded for Manda and uses the short confirmed Kirin impact', () => {
+  for (const selection of ['standard', 'maximum']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    if (selection === 'maximum') awakenHebi(match);
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.resistsControl = true;
+    if (selection === 'standard') attacker.stormGauge = 100;
+    attacker.atmosphericPreparation = 20;
+    attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'heavenly_wrath').fighterEffects;
+    let scenes = 0;
+    cb.onCinematic = () => { scenes++; };
+    assert.equal(attacker.activateUltimate(target, vfx, cb, selection), true);
+    run(match, selection === 'standard' ? 45 : 55);
+    assert.equal(scenes, 0);
+    assert.equal(target.onGround, true);
+    assert.equal(target.state, 'hitstun');
+    assert.equal(target.groundSlamPending, false);
+    assert.equal(contacts.reduce((damage, hit) => damage + hit.damage, 0), selection === 'standard' ? 228 : 430);
+  }
+});
+
+test('Hebi Resistant boss takes the Cursed Predator wing hit once without capture', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  awakenHebi(match);
+  target.resistsControl = true;
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  for (let i = 0; i < 115; i++) {
+    match.step();
+    assert.notEqual(target.state, 'captured');
+  }
+  assert.equal(contacts.length, 1);
+  assert.equal(target.position.y, 0);
+});
+
+test('Hebi Serpent Rush limits resistant bosses to two grounded contacts', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  target.resistsControl = true;
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  run(match, 140);
+  assert.equal(contacts.length, 2);
+  assert.equal(target.position.y, 0);
+});
+
+test('Hebi Adaptive Predator prioritizes base fire and saves Rebirth for safe openings', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  target.position.z = 14;
+  assert.equal(rankAvailableSkills(attacker, target, 14, []).at(0)?.skill.id, 'hebi_dragon_barrage');
+  awakenHebi(match);
+  attacker.hp = attacker.maxHp * 0.5;
+  const ai = new FighterAI('expert', () => 0);
+  assert.equal(rankAvailableSkills(attacker, target, 14, []).at(0)?.skill.id, 'hebi_rebirth');
+  target.state = 'dash';
+  assert.ok(rankAvailableSkills(attacker, target, 14, []).every(choice => choice.skill.id !== 'hebi_rebirth'));
+  target.state = 'idle';
+  const missingHp = attacker.maxHp - attacker.hp;
+  attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'serpent_vitality').fighterEffects;
+  ai.update(2.1, attacker, target, vfx, cb);
+  assert.equal(attacker.activeSkillId, 'hebi_rebirth');
+  run(match, 203);
+  assert.equal(attacker.hp, attacker.maxHp - missingHp + attacker.maxHp * 0.12);
+  assert.equal(attacker.useSkill(1, target, vfx, cb), false);
+});
+
+test('Hebi Adaptive Predator sets up aerial Descent only on an advanced awakened profile', () => {
+  for (const [difficulty, awakened, launches] of [
+    ['normal', true, false], ['expert', false, false], ['expert', true, true],
+  ]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb } = match;
+    if (awakened) awakenHebi(match);
+    target.position.z = 14;
+    const ai = new FighterAI(difficulty, () => 0.5);
+    ai.update(2.1, attacker, target, vfx, cb);
+    assert.equal(!attacker.onGround, launches, difficulty);
+    if (launches) {
+      run(match, 5);
+      ai.update(0.5, attacker, target, vfx, cb);
+      assert.equal(attacker.activeSkillId, 'hebi_descent');
+    }
+  }
+});
+
+test('Hebi uses a Multiverse palette in both forms with the original combat data', () => {
+  const scene = new Scene();
+  const classic = new Fighter(0, FIGHTER_CONFIGS.sasuke, scene, new Vector3());
+  const recolored = new Fighter(1, FIGHTER_CONFIGS.sasuke, scene, new Vector3(0, 0, 5), 'default', {
+    head: null, torso: null, body: null, weapon: null, palette: 'mv_palette_amethyst',
+  });
+  assert.notDeepEqual(recolored.rig.paletteChannels, classic.rig.paletteChannels);
+  for (const fighter of [classic, recolored]) {
+    fighter.awakened = true;
+    fighter.rig.setAwakened(true);
+  }
+  assert.notDeepEqual(recolored.rig.paletteChannels, classic.rig.paletteChannels);
+  assert.equal(recolored.maxHp, classic.maxHp);
+  assert.equal(recolored.hurtboxScale, classic.hurtboxScale);
+  assert.equal(recolored.activeSkills, classic.activeSkills);
+});
+
+test('Hebi front hair covers the upper forehead in both forms', () => {
+  const rig = buildFighterRig('sasuke', 1);
+  for (const awakened of [false, true]) {
+    rig.setAwakened(awakened);
+    rig.root.updateMatrixWorld(true);
+    const hair = rig.root.getObjectByName('hebi-base-hair');
+    const front = hair.parent.localToWorld(new Vector3(0, 0.16, 0.8));
+    const back = hair.parent.localToWorld(new Vector3(0, 0.16, 0));
+    const ray = new Raycaster(front, back.sub(front).normalize());
+    const hit = ray.intersectObject(hair)[0];
+    assert.ok(hair.visible && hit);
+    assert.ok(hair.parent.worldToLocal(hit.point).z > 0.25);
+  }
+  disposeObject3D(rig.root);
+});
+
+test('Hebi tower effects apply to combat events and leave assist fire at its default radius', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'uchiha_reflexes').fighterEffects;
+  attacker.setBlocking(true);
+  assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
+  assert.equal(attacker.insightRemaining, 5);
+  attacker.setBlocking(false);
+  attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'dragons_breath').fighterEffects;
+  fireHebiDragon(attacker, vfx, 0, 30, false);
+  fireHebiDragon(attacker, vfx, 0, 30, true);
+  const radius = attacker.config.skills[3].projectileRadius;
+  assert.deepEqual(vfx.projectiles.map(projectile => projectile.radius), [radius * 1.2, radius]);
+});
+
+test('Hebi tower increases Perfect Chidori and base-form combat Storm at their source', () => {
+  for (const [modifier, expected] of [[undefined, 112], ['perfect_lightning', 129]]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.towerFighterEffects = getTowerFighterModifier('sasuke', modifier)?.fighterEffects;
+    assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
+    run(match, 48);
+    assert.equal(attacker.chargeWindow, 'perfect');
+    assert.equal(attacker.releaseSkill(0), true);
+    run(match, 16);
+    assert.equal(contacts.at(-1).damage, expected);
+  }
+  for (const awakened of [false, true]) {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'sasuke');
+    attacker.awakened = awakened;
+    attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'curse_amplification').fighterEffects;
+    attacker.setBlocking(true);
+    assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
+    assert.equal(attacker.stormGauge, awakened ? 8 : 9.6);
+  }
+});
+
+test('Hebi Guest restores one Kirin storm after reconnect without replaying damage', () => {
+  const { attacker, target } = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const scene = new Scene();
+  const vfx = new VfxManager(scene);
+  const guest = Object.assign(Object.create(BattleGame.prototype), {
+    p1: attacker, p2: target, vfx, hud: {}, guestP1TargetPos: new Vector3(), guestP2TargetPos: target.position.clone(),
+  });
+  for (const remaining of [4.4, 2.4]) {
+    guest.restoreKirinCinematic({ slot: 0, duration: 7.5, remaining, prepared: true });
+    assert.equal(guest.cinematicTimer, remaining);
+    assert.equal(scene.children.filter(node => node.name === 'hebi-kirin-storm').length, 1);
+    assert.equal(target.hp, target.maxHp);
+  }
+  guest.restoreKirinCinematic(undefined);
+  assert.equal(guest.cinematicTimer, 0);
+  assert.equal(scene.children.some(node => node.name === 'hebi-kirin-storm'), false);
+});
+
+test('latent inputs and stale channel callbacks cannot cross a P2P reconnect', async () => {
+  const makeConnection = () => {
+    const handlers = new Map();
+    const messages = [];
+    return {
+      messages,
+      on: (event, callback) => handlers.set(event, callback),
+      emit: (event, payload) => handlers.get(event)(payload),
+      send: message => messages.push(message),
+    };
+  };
+  const net = new NetManager();
+  const oldConnection = makeConnection();
+  const newConnection = makeConnection();
+  const received = [];
+  const statuses = [];
+  net.onMessage = message => received.push(message);
+  net.onStatus = message => statuses.push(message);
+  net.simulatedLatencyMs = 35;
+  net.setupConnection(oldConnection);
+  net.connected = true;
+  const input = { type: 'guest_input', moveX: 0, moveZ: 0, blocking: false,
+    action: { kind: 'ultimate', selection: 'maximum' } };
+  net.send(input);
+  net.setupConnection(newConnection);
+  oldConnection.emit('open');
+  oldConnection.emit('data', input);
+  oldConnection.emit('error', { message: 'stale' });
+  const sync = { type: 'reconnect_ack' };
+  net.send(sync);
+  newConnection.emit('data', sync);
+  await new Promise(resolve => setTimeout(resolve, 45));
+  assert.deepEqual(oldConnection.messages, []);
+  assert.deepEqual(newConnection.messages, [sync]);
+  assert.deepEqual(received, [sync]);
+  assert.deepEqual(statuses, []);
+});
+
+test('Hebi Guest snapshots apply Serpent Rebirth healing exactly once', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  const replica = makeMatch(undefined, 'neutral', true, 'sasuke').attacker;
+  const game = Object.assign(Object.create(BattleGame.prototype), { guestP1TargetPos: new Vector3() });
+  awakenHebi(match);
+  attacker.hp = attacker.maxHp * 0.6;
+  assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  run(match, 38);
+  const before = JSON.parse(JSON.stringify(game.captureSnapshot(attacker)));
+  game.applySnapshot(replica, before, true);
+  assert.equal(replica.hp, before.hp);
+  assert.equal(replica.hebi.rebirthUsed, true);
+  run(match, 170);
+  const healed = JSON.parse(JSON.stringify(game.captureSnapshot(attacker)));
+  assert.ok(healed.hp > before.hp);
+  for (let i = 0; i < 3; i++) game.applySnapshot(replica, healed, true);
+  assert.equal(replica.hp, healed.hp);
+});
+
+test('Hebi Ultimates carry remote input, targeting and Kirin capture in Host snapshots', () => {
+  for (const selection of ['standard', 'maximum']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    if (selection === 'maximum') awakenHebi(match);
+    const { attacker, target, vfx, cb } = match;
+    const guest = makeMatch(undefined, 'neutral', true, 'sasuke').attacker;
+    const game = Object.assign(Object.create(BattleGame.prototype), {
+      running: true, matchMode: 'online_host', p1: target, p2: attacker, combatCallbacks: cb, vfx,
+      remoteMoveVec: new Vector3(), roundTransitionTimer: 0, guestP2TargetPos: new Vector3(),
+    });
+    const fx = [];
+    vfx.onFxSpawn = effect => fx.push(effect.fx);
+    if (selection === 'standard') attacker.stormGauge = 100;
+    attacker.atmosphericPreparation = 20;
+    game.handleNetMessage(JSON.parse(JSON.stringify({
+      type: 'guest_input', moveX: 0, moveZ: 0, blocking: false, action: { kind: 'ultimate', selection },
+    })));
+    const sync = () => game.applySnapshot(guest, JSON.parse(JSON.stringify(game.captureSnapshot(attacker))), false);
+    sync();
+    assert.equal(guest.activeSkillId, selection === 'standard' ? 'hebi_manda' : 'hebi_kirin');
+    assert.equal(guest.stormGauge, selection === 'standard' ? 50 : 0);
+    if (selection === 'standard') assert.ok(guest.mandaMark.equals(attacker.mandaMark));
+    else assert.equal(guest.mandaMark, undefined);
+    run(match, 53);
+    sync();
+    assert.equal(guest.mandaMark, undefined);
+    if (selection === 'standard') {
+      assert.equal(fx.filter(effect => effect === 'hebi_manda').length, 1);
+      assert.equal(fx.includes('kirin_storm'), false);
+      assert.ok(guest.atmosphericPreparation > 0);
+    } else {
+      assert.equal(fx.filter(effect => effect === 'hebi_eiso').length, 1);
+      assert.equal(fx.filter(effect => effect === 'kirin_storm').length, 1);
+      assert.equal(guest.atmosphericPreparation, 0);
+      assert.equal(game.captureSnapshot(target).state, 'captured');
+    }
+  }
+});
+
+test('Hebi Curse Mark scales from 50 to 100 and awakening replaces the bonuses and resets all cooldowns', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  attacker.stormGauge = 49;
+  assert.equal(attacker.damageMult, 1);
+  assert.equal(attacker.speedMult, 1);
+  attacker.stormGauge = 75;
+  assert.equal(attacker.damageMult, 1.04);
+  assert.equal(attacker.speedMult, 1.025);
+  attacker.stormGauge = 100;
+  assert.equal(attacker.damageMult, 1.08);
+  assert.equal(attacker.speedMult, 1.05);
+  attacker.skillCooldowns = [4, 8, 12, 16];
+  attacker.atmosphericPreparation = 19;
+  awakenHebi(match);
+  assert.deepEqual(attacker.skillCooldowns, [0, 0, 0, 0]);
+  assert.equal(attacker.damageMult, 1.1);
+  assert.equal(attacker.speedMult, 1.12);
+  assert.ok(attacker.atmosphericPreparation > 17);
+  assert.equal(attacker.activeSkills[0].id, 'hebi_onyx');
+  assert.equal(attacker.canAffordUltimate(), true);
+  attacker.awakeningTimer = tick;
+  run(match, 1);
+  assert.equal(attacker.activeSkills[0].id, 'hebi_chidori');
+  assert.equal(attacker.rig.root.getObjectByName('hebi-wing-left').visible, false);
+  assert.ok(attacker.atmosphericPreparation > 17);
+});
+
+test('Hebi awakened M1 has 12/11/12 contacts and Cursed Ascension uses the Wing Dash allowance', () => {
+  for (const route of ['neutral', 'up', 'down']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    awakenHebi(match);
+    startSasukeStage(match, 4, route);
+    const expected = route === 'up' ? 11 : 12;
+    for (let i = 0; i < 70 && contacts.length < expected; i++) match.step();
+    assert.equal(contacts.length, expected, route);
+    assert.equal(attacker.comboRoute, route);
+    if (route === 'up') {
+      for (let i = 0; i < 25 && !attacker.canComboCancel('dash'); i++) match.step();
+      assert.ok(attacker.canComboCancel('dash'));
+      const stormBeforeDash = attacker.stormGauge;
+      assert.ok(stormBeforeDash > 0);
+      attacker.dash(new Vector3(), target, vfx, cb);
+      assert.equal(attacker.stormGauge, stormBeforeDash);
+      assert.equal(attacker.wingDashActive, true);
+      assert.equal(attacker.hebi.wingDashSpent, true);
+      assert.equal(attacker.invulnTimer, 0);
+      for (let i = 0; i < 25 && !attacker.canComboCancel('m1'); i++) match.step();
+      assert.ok(attacker.canComboCancel('m1'));
+    } else if (route === 'down') {
+      assert.equal(target.state, 'knockdown');
+    }
+  }
+});
+
+test('Hebi wings cap glide at two seconds and recharge only on a physical landing', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  awakenHebi(match);
+  attacker.position.y = 15;
+  attacker.onGround = false;
+  attacker.state = 'jump';
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 1);
+  assert.equal(attacker.wingDashActive, true);
+  assert.equal(attacker.invulnTimer, 0);
+  attacker.glideHeld = true;
+  run(match, 53);
+  assert.equal(attacker.state, 'jump');
+  assert.equal(attacker.onGround, false);
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 1);
+  assert.equal(attacker.state, 'jump');
+  let frames = 0;
+  while (attacker.onGround === false && frames++ < 155) match.step();
+  assert.equal(attacker.onGround, true);
+  assert.equal(attacker.hebi.wingDashSpent, false);
+  assert.equal(attacker.hebi.glideRemaining, 2);
+  attacker.jump();
+  assert.equal(attacker.onGround, false);
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 1);
+  assert.equal(attacker.wingDashActive, true);
+});
+
+test('Hebi Cursed Insight responds to actual whiff recovery and its lock survives consumption', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  awakenHebi(match);
+  attacker.receiveHit(target, 43, new Vector3(), false, vfx, cb);
+  assert.equal(attacker.insightRemaining, 0);
+  run(match, 30);
+  const close = target.position.clone();
+  target.position.z = 12;
+  target.attackM1(attacker, vfx, cb);
+  for (let i = 0; i < 65 && target.actionRecovery <= 0; i++) match.step();
+  assert.ok(target.actionRecovery > 0);
+  target.position.copy(close);
+  target.receiveHit(attacker, 24, new Vector3(), false, vfx, cb);
+  assert.equal(attacker.insightRemaining, 0);
+  // A real fighter action is required. Use a whiffed heavy starter's remaining recovery.
+  target.state = 'idle';
+  target.stateTimer = 0;
+  target.position.z = 12;
+  target.attackM1(attacker, vfx, cb);
+  for (let i = 0; i < 65 && target.actionRecovery <= 0; i++) match.step();
+  target.position.copy(close);
+  attacker.attackM1(target, vfx, cb);
+  run(match, 9);
+  assert.ok(attacker.insightRemaining > 4.8);
+  assert.ok(attacker.hebi.insightLock > 5.8);
+  run(match, 44);
+  assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+  assert.equal(attacker.insightRemaining, 0);
+  run(match, 11);
+  assert.equal(attacker.releasedChargeTier, 'quick');
+  assert.equal(attacker.skillStartup, 0.12);
+  for (let frame = 0; frame < 100 && !attacker.canAct(); frame++) match.step();
+  assert.equal(attacker.canAct(), true);
+  attacker.setBlocking(true);
+  assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
+  assert.equal(attacker.insightRemaining, 0);
+});
+
+test('Hebi Onyx confirms three ground hits or two air hits and cannot continue from guard', () => {
+  for (const mode of ['ground', 'air', 'block', 'miss']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    awakenHebi(match);
+    if (mode === 'air') {
+      attacker.position.y = target.position.y = 9;
+      attacker.onGround = target.onGround = false;
+      target.airSuspendTimer = 1.1;
+    }
+    if (mode === 'block') target.setBlocking(true, false);
+    if (mode === 'miss') target.position.z = 12;
+    assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+    run(match, 64);
+    assert.equal(contacts.length, { ground: 3, air: 2, block: 1, miss: 0 }[mode], mode);
+    if (mode === 'block') assert.ok(contacts[0].blocked);
+    if (mode === 'air') assert.equal(target.state, 'knockdown');
+    assert.equal(attacker.canComboCancel('m1'), false);
+  }
+});
+
+test('Hebi Onyx holds a charge then lunges and confirms the sequence on release', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  awakenHebi(match);
+  target.position.z = 4.5;
+  attacker.towerFighterEffects = { perfectChargeDamageMult: 1.15 };
+  assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
+  run(match, 39);
+  assert.equal(contacts.length, 0);
+  assert.equal(attacker.position.z, 0);
+  assert.equal(attacker.chargeWindow, 'perfect');
+  assert.equal(attacker.releaseSkill(0), true);
+  run(match, 45);
+  assert.ok(attacker.position.z > 1.4);
+  assert.equal(contacts.length, 3);
+  assert.equal(contacts.reduce((total, hit) => total + hit.damage, 0), 171);
+});
+
+test('Hebi Serpent Rebirth reduces channel damage, heals within the cap and spends one use even when interrupted', () => {
+  for (const interrupt of ['none', 'startup', 'heavy', 'grab']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke', 'itadori');
+    const { attacker, target, vfx, cb } = match;
+    awakenHebi(match);
+    attacker.hp = 550;
+    assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+    if (interrupt === 'startup') {
+      run(match, 9);
+      attacker.receiveHit(target, 100, new Vector3(), false, vfx, cb);
+      assert.equal(attacker.hp, 450);
+    } else {
+      run(match, 20);
+      assert.equal(attacker.rebirthChannel, true);
+      if (interrupt === 'grab') {
+        assert.equal(target.startGrab(attacker), true);
+        run(match, 20);
+        assert.equal(attacker.state, 'captured');
+      } else {
+        attacker.receiveHit(target, 100, new Vector3(), interrupt === 'heavy', vfx, cb);
+        assert.equal(attacker.hp, 520);
+      }
+    }
+    const afterInterrupt = attacker.hp;
+    run(match, 250);
+    if (interrupt === 'none') assert.equal(attacker.hp, 520 + 228);
+    else assert.ok(attacker.hp <= afterInterrupt, interrupt);
+    attacker.clearPracticeCooldowns();
+    assert.equal(attacker.useSkill(1, target, vfx, cb), false, interrupt);
+  }
+});
+
+test('Hebi Cursed Predator confirms three hits and hard knockdown while guard and whiff prohibit capture', () => {
+  for (const opening of ['hit', 'block', 'miss']) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    awakenHebi(match);
+    if (opening === 'block') target.setBlocking(true, false);
+    if (opening === 'hit') target.position.z = 7.4;
+    if (opening === 'miss') target.position.z = 20;
+    assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+    let captured = false;
+    for (let frame = 0; frame < 110 && contacts.length < { hit: 3, block: 1, miss: 1 }[opening]; frame++) {
+      match.step();
+      captured ||= target.state === 'captured';
+    }
+    assert.equal(captured, opening === 'hit', opening);
+    assert.equal(contacts.length, { hit: 3, block: 1, miss: 0 }[opening]);
+    if (opening === 'hit') {
+      assert.equal(target.state, 'knockdown');
+      assert.equal(contacts.reduce((sum, hit) => sum + hit.damage, 0), 176);
+      for (let i = 0; i < 22 && !attacker.canAct(); i++) match.step();
+      assert.equal(attacker.canAct(), true);
+      assert.equal(target.state, 'knockdown');
+    }
+    assert.equal(attacker.canComboCancel('m1'), false);
+  }
+});
+
+test('Hebi Dragon Descent fixes its path and explodes once with central or outer damage', () => {
+  for (const [offset, damage] of [[0, 174], [-3.6, 174], [3.6, 174], [5.9, 104], [10, 0]]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, cb, vfx, contacts } = match;
+    awakenHebi(match);
+    target.position.set(0, 0, 8);
+    attacker.useSkill(3, target, vfx, cb);
+    run(match, 38);
+    assert.equal(vfx.projectiles.length, 0);
+    assert.equal(attacker.atmosphericPreparation, 0);
+    run(match, 1);
+    assert.equal(vfx.projectiles.length, 3);
+    assert.ok(vfx.projectiles[0].velocity.x < 0);
+    assert.ok(vfx.projectiles[1].velocity.x > 0);
+    assert.ok(Math.abs(vfx.projectiles[2].velocity.x) < 1e-8);
+    assert.equal(vfx.projectiles[0].radius, 0.96);
+    assert.ok(Math.abs(vfx.projectiles[0].velocity.length() - 33) < 1e-8);
+    assert.ok(vfx.projectiles[0].velocity.y < 0);
+    assert.ok(attacker.atmosphericPreparation > 19.9);
+    target.position.x = offset;
+    const stepProjectiles = projectileTick(match);
+    for (let frame = 0; frame < 70; frame++) { match.step(); stepProjectiles(); }
+    assert.equal(contacts[0]?.damage ?? 0, damage, String(offset));
+    assert.equal(contacts.length, damage ? 1 : 0);
+    assert.equal(vfx.projectiles.length, 0);
+  }
+});
+
+test('Hebi Dragon Descent explodes at first swept contact before the floor and can hit an assist first', () => {
+  for (const assistFirst of [false, true]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, vfx, cb, contacts } = match;
+    target.position.z = assistFirst ? 8 : 3;
+    const assist = new Fighter(1, FIGHTER_CONFIGS.gojo, new Scene(), new Vector3());
+    assist.startAssistEntry(attacker);
+    assist.position.set(0, 0, 3);
+    const game = Object.assign(Object.create(BattleGame.prototype), {
+      p1: attacker, p2: target, vfx, combatCallbacks: cb,
+      assistFighters: [null, assistFirst ? assist : null], assistActiveTimers: [0, Number(assistFirst)],
+      _v1: new Vector3(), _v2: new Vector3(), _v3: new Vector3(),
+    });
+    const explosions = [];
+    vfx.onFxSpawn = effect => { if (effect.fx === 'shockwave' && effect.scale === 3.65) explosions.push(effect); };
+    vfx.spawnProjectile({
+      ownerId: 0, position: new Vector3(0, 2, 0), velocity: new Vector3(0, -40, 360),
+      radius: 0.73, damage: 145, knockback: 16, maxAge: 0.5, color: 0xff8833,
+      kind: 'hebi_dragon', blast: { innerRadius: 1.7, outerRadius: 3.65, outerDamage: 0.6 },
+    });
+    vfx.updateProjectiles(0.05);
+    game.resolveProjectiles(0.05);
+    game.resolveProjectiles(0.05);
+    assert.equal(vfx.projectiles.length, 0);
+    assert.equal(explosions.length, 1);
+    assert.ok(explosions[0].z > 1 && explosions[0].z < 3);
+    assert.equal(contacts.length, assistFirst ? 0 : 1);
+    if (assistFirst) assert.equal(assist.canInterruptAssist, false);
+  }
+});
+
+test('Hebi captures preserve control lock while the victim status clocks keep running', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke', 'sasuke');
+  awakenHebi(match);
+  const { attacker, target, vfx, cb } = match;
+  assert.equal(attacker.activateUltimate(target, vfx, cb, 'maximum'), true);
+  run(match, 33);
+  assert.equal(target.state, 'captured');
+  target.awakened = true;
+  target.awakeningTimer = 0.2;
+  target.insightRemaining = 0.2;
+  target.atmosphericPreparation = 0.2;
+  target.skillCooldowns[0] = 0.5;
+  run(match, 31);
+  assert.equal(target.state, 'captured');
+  assert.equal(target.awakened, false);
+  assert.equal(target.insightRemaining, 0);
+  assert.equal(target.atmosphericPreparation, 0);
+  assert.equal(target.skillCooldowns[0], 0);
+  run(match, 93);
+  assert.equal(target.state, 'knockdown');
+});
+
+test('Hebi awakened Skill Cancels convert Dark Lightning Dance into Onyx or Predator', () => {
+  for (const slot of [0, 2]) {
+    const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+    const { attacker, target, cb, vfx, contacts } = match;
+    awakenHebi(match);
+    startSasukeStage(match, 3);
+    for (let frame = 0; frame < 95 && !attacker.canComboCancel('skill'); frame++) match.step();
+    assert.equal(contacts.length, 10);
+    assert.equal(attacker.useSkill(slot, target, vfx, cb), true);
+    for (let frame = 0; frame < 48 && contacts.length < 11; frame++) {
+      match.step();
+      assert.equal(target.canAct(), false, `slot ${slot}, frame ${frame}`);
+    }
+    assert.equal(contacts.length, 11);
+    run(match, 68);
+    assert.equal(contacts.length, 13);
+    assert.equal(target.state, 'knockdown');
+  }
+});
+
+test('Hebi Cursed Ascension links Wing Dash into Air M1 and airborne Onyx without resetting the wings', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  awakenHebi(match);
+  startSasukeStage(match, 4, 'up');
+  for (let i = 0; i < 45 && !attacker.canComboCancel('dash'); i++) match.step();
+  const stormBeforeDash = attacker.stormGauge;
+  assert.ok(stormBeforeDash > 0);
+  attacker.dash(new Vector3(), target, vfx, cb);
+  assert.equal(attacker.stormGauge, stormBeforeDash);
+  for (let i = 0; i < 20 && !attacker.canComboCancel('m1'); i++) match.step();
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.comboAerial, true);
+  for (let i = 0; i < 30 && !attacker.canComboCancel('skill'); i++) match.step();
+  assert.equal(attacker.useSkill(0, target, vfx, cb), true);
+  for (let i = 0; i < 47 && contacts.length < 14; i++) {
+    assert.equal(attacker.hebi.wingDashSpent, true);
+    match.step();
+  }
+  assert.equal(contacts.length, 14, JSON.stringify({
+    state: attacker.state, y: attacker.position.y, targetY: target.position.y, elapsed: attacker.skillElapsed,
+    airborneCast: attacker.activeSkillCast?.airborne,
+  }));
+  assert.equal(target.state, 'knockdown');
+});
+
+test('Hebi airborne Dragon Descent stabilizes before firing and does not refund Wing Dash', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  awakenHebi(match);
+  attacker.position.y = 6;
+  attacker.onGround = false;
+  attacker.state = 'jump';
+  attacker.hebi.wingDashSpent = true;
+  attacker.velocity.y = -9;
+  target.position.z = 10;
+  assert.equal(attacker.useSkill(3, target, vfx, cb), true);
+  run(match, 39);
+  assert.equal(vfx.projectiles.length, 3);
+  assert.ok(attacker.position.y > 5);
+  assert.ok(attacker.velocity.y < 0);
+  assert.equal(attacker.hebi.wingDashSpent, true);
+  run(match, 55);
+  assert.equal(attacker.onGround, true);
+  assert.equal(attacker.hebi.wingDashSpent, false);
+});
+
+test('Hebi M1 emits Sharingan, heel impact and Raiton effects through the shared FX channel', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, vfx } = match;
+  const effects = [];
+  vfx.onFxSpawn = effect => effects.push(effect);
+  attacker.insightRemaining = 3;
+  startSasukeStage(match, 3);
+  run(match, 30);
+  assert.ok(effects.some(effect => effect.fx === 'slash' && effect.color === 0xff5364));
+  assert.ok(effects.some(effect => effect.fx === 'shockwave' && effect.scale === 1.8));
+  assert.ok(effects.some(effect => effect.fx === 'hebi_lightning' && effect.color === 0x60dafa));
+});
+
+test('Hebi Guest snapshots preserve the awakened M1 and wing resource state', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb } = match;
+  const guest = makeMatch(undefined, 'neutral', true, 'sasuke').attacker;
+  const game = Object.assign(Object.create(BattleGame.prototype), { guestP1TargetPos: new Vector3() });
+  awakenHebi(match);
+  attacker.position.y = 6;
+  attacker.onGround = false;
+  attacker.state = 'jump';
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 1);
+  const sync = () => game.applySnapshot(guest, JSON.parse(JSON.stringify(game.captureSnapshot(attacker))), true);
+  sync();
+  assert.equal(guest.wingDashActive, true);
+  assert.equal(guest.hebi.wingDashSpent, true);
+  assert.equal(guest.invulnTimer, 0);
+  run(match, 44);
+  attacker.attackM1(target, vfx, cb);
+  sync();
+  assert.equal(guest.awakened, true);
+  assert.equal(guest.m1Awakened, true);
+  assert.equal(guest.comboStepData().hits[0].id, 'cursedDraw');
+  assert.equal(guest.rig.root.getObjectByName('hebi-wing-left').visible, true);
+});
+
 test('all roster skill slots follow the universal categories', () => {
   assert.deepEqual([...SKILL_SLOT_CATEGORY], ['offense', 'utility', 'engage', 'signature']);
   const exceptions = [];
   let count = 0;
   for (const config of Object.values(FIGHTER_CONFIGS)) {
-    for (const kit of [config.skills, config.awakenedSkills]) {
+    for (const kit of config.awakenedSkills ? [config.skills, config.awakenedSkills] : [config.skills]) {
       assert.equal(kit.length, 4);
       for (const [slot, skill] of kit.entries()) {
         if (skill.category !== SKILL_SLOT_CATEGORY[slot]) exceptions.push(skill.id);
@@ -288,7 +1763,7 @@ test('all roster skill slots follow the universal categories', () => {
       }
     }
   }
-  assert.equal(count, Object.keys(FIGHTER_CONFIGS).length * 8);
+  assert.equal(count, 48);
   assert.deepEqual(exceptions, []);
   assert.deepEqual(FIGHTER_CONFIGS.itadori.skills.map(({ id }) => id),
     ['divergent_fist', 'manji_kick', 'cursed_rush', 'black_flash']);
@@ -575,6 +2050,61 @@ test('authoritative snapshots identify the same grab for both roles and then cle
   const released = game.captureSnapshot(target);
   assert.equal(released.state, 'knockdown');
   assert.equal(released.grab, undefined);
+});
+
+test('every fighter grabs held guard once with a distinct pose and respects the arena rim', () => {
+  const signatures = new Set();
+  for (const id of Object.keys(FIGHTER_CONFIGS)) {
+    const match = makeMatch(undefined, 'neutral', true, id);
+    const { attacker, target, contacts } = match;
+    const rim = attacker.arenaRadius - 1.2;
+    attacker.position.set(0, 0, rim - 2.5);
+    target.position.set(0, 0, rim - 0.2);
+    target.setBlocking(true, false);
+    assert.equal(attacker.startGrab(target), true, id);
+    run(match, 15);
+    assert.equal(target.state, 'captured', id);
+    assert.equal(target.grabIsSkillCapture, false, id);
+    run(match, 25);
+    assert.equal(contacts.length, 0, id);
+    assert.ok(Math.hypot(attacker.position.x, attacker.position.z) <= rim + 1e-8, id);
+    assert.ok(Math.hypot(target.position.x, target.position.z) <= rim + 1e-8, id);
+    signatures.add([attacker.rig.body.rotation.x, attacker.rig.body.rotation.y, attacker.rig.rightArm.rotation.x]
+      .map(value => value.toFixed(2)).join(','));
+    run(match, 20);
+    assert.deepEqual(contacts.map(contact => contact.damage), [108], id);
+    assert.equal(target.state, 'knockdown', id);
+  }
+  assert.equal(signatures.size, Object.keys(FIGHTER_CONFIGS).length);
+});
+
+test('Guest catches the same grounded grab as Host and distinguishes the Hebi skill capture', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker: sasuke, target, vfx, cb } = match;
+  const replica = makeMatch(undefined, 'neutral', true, 'gojo').attacker;
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_host', p1: target, p2: sasuke, combatCallbacks: cb, vfx,
+    remoteMoveVec: new Vector3(), roundTransitionTimer: 0, guestP1TargetPos: new Vector3(),
+  });
+  game.handleNetMessage({ type: 'guest_input', moveX: 0, moveZ: 0, blocking: false, action: { kind: 'grab' } });
+  run(match, 18);
+  const sync = () => game.applySnapshot(replica, JSON.parse(JSON.stringify(game.captureSnapshot(target))), true);
+  sync();
+  assert.equal(replica.state, 'captured');
+  assert.equal(replica.grabStyle, 'sasuke');
+  assert.equal(replica.grabIsSkillCapture, false);
+  sasuke.clearGrab();
+  assert.equal(target.state, 'idle');
+  awakenHebi(match);
+  target.position.set(0, 0, 2);
+  assert.equal(sasuke.useSkill(2, target, vfx, cb), true);
+  for (let frame = 0; frame < 50 && target.state !== 'captured'; frame++) match.step();
+  sync();
+  assert.equal(replica.state, 'captured');
+  assert.equal(replica.grabIsSkillCapture, true);
+  sasuke.clearGrab();
+  sync();
+  assert.equal(replica.grabIsSkillCapture, false);
 });
 
 test('offensive dash hits once and spends a buffered M1 on the first step', () => {
@@ -1569,8 +3099,10 @@ test('Itadori melee skills and the first M1 whiff at range even when aimed at th
   }
 });
 
-test('every Ultimate gives a free defender time to raise guard and retains startup on true confirms', () => {
-  const loadouts = [...Object.keys(FIGHTER_CONFIGS).map(id => ({ id, mounted: false })), { id: 'gyro', mounted: true }];
+test('standard roster Ultimates give a free defender time to raise guard and retain startup on true confirms', () => {
+  const fighters = Object.values(FIGHTER_CONFIGS).filter(config =>
+    !config.formsPending && !config.ultimatesPending && !config.splitStormUltimates);
+  const loadouts = [...fighters.map(({ id }) => ({ id, mounted: false })), { id: 'gyro', mounted: true }];
   for (const { id, mounted } of loadouts) for (const awakened of [false, true]) {
     const match = makeMatch(undefined, 'neutral', true, id);
     const { attacker, target, vfx, cb, contacts } = match;
@@ -3093,6 +4625,33 @@ test('seeded CPU duels make progress across difficulty pairs', (context) => {
     assert.ok(damage.every((amount) => Number.isFinite(amount) && amount > 0), left + '/' + right);
     context.diagnostic('itadori/' + targetId + ' ' + left + '/' + right + ' damage=' + damage.join('/') +
       ' M1=' + leftAI.metrics.finishersIssued + '/' + rightAI.metrics.finishersIssued);
+  }
+});
+
+test('Hebi makes progress on every roster matchup in seeded base and Awakening openings', (context) => {
+  for (const rival of ['gojo', 'whitebeard', 'itadori', 'simon', 'gyro']) {
+    const results = [];
+    for (const startsAwakened of [false, true]) {
+      const match = makeMatch(undefined, 'neutral', true, 'sasuke', rival);
+      const { attacker, target, vfx, cb } = match;
+      if (startsAwakened) awakenHebi(match);
+      const sasuke = new FighterAI('hard', seededRandom(47));
+      const opponent = new FighterAI('hard', seededRandom(219));
+      const updateProjectiles = projectileTick(match);
+      attacker.position.set(0, 0, -6);
+      target.position.set(0, 0, 6);
+      for (let frame = 0; frame < 2700 && attacker.hp > 0 && target.hp > 0; frame++) {
+        sasuke.update(tick, attacker, target, vfx, cb);
+        opponent.update(tick, target, attacker, vfx, cb);
+        match.step();
+        updateProjectiles();
+        vfx.updateEffects(tick);
+      }
+      const damage = [target.maxHp - target.hp, attacker.maxHp - attacker.hp];
+      assert.ok(damage.every(value => Number.isFinite(value) && value > 0), `${rival}/${startsAwakened} dano ${damage}`);
+      results.push(damage.join('/'));
+    }
+    context.diagnostic(rival + ' dano Sasuke/rival, base e abertura desperta: ' + results.join(' | '));
   }
 });
 

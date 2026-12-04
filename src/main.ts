@@ -1,7 +1,7 @@
 import './style.css';
 import './ui/combatHud.css';
 import './ui/multiverse.css';
-import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode } from './types';
+import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
@@ -29,6 +29,7 @@ import {
 import {
   buildStageMatchConfig,
   getTowerCompletionBox,
+  getTowerFighterModifier,
   getTowerRotationState,
   TIME_TOWERS,
   TOWER_MODIFIERS,
@@ -236,8 +237,10 @@ function initFullGame() {
     const box = document.getElementById('kit-inspector');
     if (!box) return;
     const f = FIGHTER_CONFIGS[inspectedFighter()];
-    const skills = awakenPreview && f.awakenedSkills ? f.awakenedSkills : f.skills;
-    const modeTag = awakenPreview ? 'KIT AWAKENING' : 'KIT BASE';
+    const previewAwakened = awakenPreview && !f.formsPending;
+    const skills = previewAwakened && f.awakenedSkills ? f.awakenedSkills : f.skills;
+    const ultimate = previewAwakened ? f.awakenedUltimate ?? f.ultimate : f.ultimate;
+    const modeTag = previewAwakened ? 'KIT AWAKENING' : 'KIT BASE';
     box.innerHTML = `
       <div class="kit-who" style="color:${f.primaryColor}">
         ${f.name}
@@ -253,10 +256,10 @@ function initFullGame() {
       `
         )
         .join('')}
-      <div class="kit-pill" title="${f.ultimate.quote}">
-        <div class="kit-pill-top"><span style="color:#facc15">[${escapeHtml(formatBindLabel(keybinds.ultimate))}] ULT</span><span>${f.ultimate.damage} DMG</span></div>
-        <div class="kit-pill-name" style="color:#fde047">${f.ultimate.shortName}</div>
-      </div>
+      ${f.formsPending || f.ultimatesPending ? '' : `<div class="kit-pill" title="${ultimate.description}">
+        <div class="kit-pill-top"><span style="color:#facc15">[${escapeHtml(formatBindLabel(keybinds.ultimate))}] ULT</span><span>${ultimate.damage} DMG</span></div>
+        <div class="kit-pill-name" style="color:#fde047">${ultimate.shortName}</div>
+      </div>`}
     `;
   }
 
@@ -1685,6 +1688,8 @@ function initFullGame() {
         modifierId: stageCfg.modifierId,
         modifierIcon: stageCfg.modifierIcon,
         modifierDescription: stageCfg.modifierDescription,
+        playerModifierId: getTowerFighterModifier(stageCfg.p1, run.playerModifierId)?.id,
+        opponentResistsControl: stage.controlResistant,
         roundAnomalyPool: stageCfg.roundAnomalyPool,
         isFinalBoss: stage.isFinalBoss,
         opponentHpMult: stageCfg.hpMultP2,
@@ -1709,6 +1714,7 @@ function initFullGame() {
     if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
     list.innerHTML = '';
     const activeRun = towerManager.getActiveRun();
+    const fighterModifiers = Object.values(TOWER_MODIFIERS).filter(modifier => modifier.fighter === selectedP1);
     for (const tower of TIME_TOWERS) {
       const inRotation = rotation.activeTowerIds.includes(tower.id);
       const isRunInProgress = activeRun?.towerId === tower.id && !activeRun.completed;
@@ -1749,6 +1755,13 @@ function initFullGame() {
           <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase() ?? '—'}</strong></span>
           <span>🎁 Recompensa: ${LOOT_TABLES[getTowerCompletionBox(tower.id)].name} • ${unlocked}/${rewardIds.length} itens${skinReward} • +${tower.bonusXpOnClear} XP</span>
         </div>
+        ${available && fighterModifiers.length ? `<label class="tower-modifier-field">Modificador da escalada
+          <select class="tower-player-modifier" ${isRunInProgress ? 'disabled' : ''}>
+            <option value="">Sem modificador</option>
+            ${fighterModifiers.map(mod => `<option value="${mod.id}" ${mod.id === activeRun?.playerModifierId && isRunInProgress ? 'selected' : ''}>
+              ${escapeHtml(mod.label)} — ${escapeHtml(mod.description)}
+            </option>`).join('')}
+          </select></label>` : ''}
         <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'CONTINUAR ESCALADA' : 'INICIAR ESCALADA'}</button>
       `;
       card.querySelector<HTMLButtonElement>('.tower-info-trigger')?.addEventListener('click', (event) => {
@@ -1777,7 +1790,8 @@ function initFullGame() {
         if (!tower.permanent && !rotationActive) return;
         towerManager.startRun(
           tower.id,
-          rotationActive ? TOWER_ROTATION_XP_MULTIPLIER : 1
+          rotationActive ? TOWER_ROTATION_XP_MULTIPLIER : 1,
+          (card.querySelector<HTMLSelectElement>('.tower-player-modifier')?.value || undefined) as TowerModifierId | undefined
         );
         launchCurrentTowerStage();
       });

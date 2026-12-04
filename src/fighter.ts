@@ -3,14 +3,14 @@ import { SteelBalls } from './fighters/gyro/steelBalls';
 import { spinReturnBeat } from './fighters/gyro/combo';
 import { gyroGoldenBarrage, gyroTuning } from './fighters/gyro/config';
 import { poseValkyrieRiderLegs } from './fighters/gyro/model';
-import { ActionState, AssistConfig, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef } from './types';
+import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef, TowerFighterEffects, UltimateSelection } from './types';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from './fighters/models';
 import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
 import { sound } from './audio';
 import { easeInOutCubic, easeOutBack } from './techArt';
-import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
+import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
 import { limitBodyApproach, targetHeading } from './combatMovement';
 import { AttackTimeline, impactPortion, sampleAttackMotion, type ScheduledHit } from './attackTimeline';
@@ -21,6 +21,11 @@ import { createSimonDrillSpiral } from './fighters/simonDrillSpiral';
 import { simonComboSpiral } from './fighters/simon/combo';
 import { executeReworkedSkill, reworkedPose } from './fighters/reworkedSkills';
 import { executeItadoriSkill } from './fighters/itadori/skills';
+import { selectChargeTier } from './fighters/sasuke/charge';
+import { executeHebiSkill, fireHebiDragon, hebiDragonCount } from './fighters/sasuke/skills';
+import { hebiCapturedPose, hebiSkillPose } from './fighters/sasuke/visuals';
+import { HebiAwakening } from './fighters/sasuke/awakening';
+import { hebiTuning, hebiUltTuning } from './fighters/sasuke/config';
 import type { LabContact } from './labAnalysis';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
@@ -43,7 +48,8 @@ export interface CombatCallbacks {
   onFovKick: (amount: number) => void;
   onShake: (amount: number) => void;
   onHitstop: (duration: number) => void;
-  onToast: (text: string, color?: string) => void;
+  onToast: (text: string, color?: string, cue?: CombatToastCue) => void;
+  onAssistCancel?: (owner: Fighter) => void;
 }
 
 export interface ExternalCombatModifiers {
@@ -57,26 +63,73 @@ export interface ExternalCombatModifiers {
 const GRAVITY = -34;
 const M1_GUARD_DAMAGE_SCALE = 0.55;
 const COMBO_RECOVERY_HIT_LIMIT = 20;
+const BOSS_CONTROL_KNOCKBACK_MULT = 0.25;
+const BOSS_CONTROL_MAX_HITSTUN = 0.45;
 const COMBO_RECOVERY_TIME_LIMIT = 9;
 const RAW_ULTIMATE_REACTION_TIME = 0.12;
 const DASH_DURATION = 0.22;
+const AIR_CHASE_RANGE = 24;
 const ROLL_DURATION = 0.32;
 const ROLL_SPEED = 25;
 
 type CancelIntent =
   | { kind: 'm1'; route: ComboRoute }
-  | { kind: 'skill'; slot: number }
+  | { kind: 'skill'; slot: number; hold: boolean; pressedAt: number }
   | { kind: 'dash'; direction: THREE.Vector3; lateral: number; lockedOn: boolean; forward: boolean }
-  | { kind: 'ultimate' };
+  | { kind: 'assist' }
+  | { kind: 'ultimate'; selection: UltimateSelection };
 
 interface SkillCast {
   definition: SkillDef;
   awakened: boolean;
   damage: number;
   mountHeading?: number;
+  charging?: { slot: number; auto: boolean; insight: boolean };
+  boost?: ChargeTier;
+  m1Confirmed?: boolean;
+  resumeStep?: number;
+  insightEnhanced?: boolean;
+  airborne?: boolean;
 }
 
 export class Fighter {
+  public readonly hebi?: HebiAwakening;
+  public glideHeld = false;
+  public m1Awakened = false;
+  public wingDashActive = false;
+  private activeSkillCast: SkillCast | null = null;
+  private skillAdvance: ((dt: number) => boolean) | null = null;
+  public skillMotionActive = false;
+  public atmosphericPreparation = 0;
+  public guestChargeInsight?: boolean;
+  public guestChargeTier?: ChargeTier;
+
+  public get chargeStatus() {
+    return this.state === 'skill' ? this.pendingSkillCast?.charging : undefined;
+  }
+
+  public get combatTime(): number { return this.elapsed; }
+
+  public get rebirthChannel(): boolean {
+    return this.awakened && this.state === 'skill' && !!this.activeSkillCast?.definition.regeneration &&
+      !this.pendingSkillCast && !!this.skillAdvance;
+  }
+
+  public get chargeWindow(): ChargeTier | 'charging' | undefined {
+    const insight = this.chargeHasInsight ?? this.guestChargeInsight;
+    const charge = this.state === 'skill' ? this.activeSkills.find(skill => skill.id === this.activeSkillId)?.charge : undefined;
+    if (insight === undefined || !charge) return undefined;
+    return selectChargeTier(charge, this.skillElapsed, insight) ?? 'charging';
+  }
+
+  public get chargeHasInsight(): boolean | undefined {
+    const charging = this.chargeStatus;
+    return charging ? charging.insight && this.insightRemaining > 0 : undefined;
+  }
+
+  public get releasedChargeTier(): ChargeTier | undefined {
+    return this.state === 'skill' ? this.activeSkillCast?.boost ?? this.guestChargeTier : undefined;
+  }
 
   public readonly slotIndex: number; // 0 = P1, 1 = P2
   public readonly config: FighterConfig;
@@ -162,6 +215,8 @@ export class Fighter {
   public yaw = 0;
   public arenaRadius = ARENA_RADIUS;
   public towerBlackFlashFinisher = false;
+  public towerFighterEffects?: Readonly<TowerFighterEffects>;
+  public resistsControl = false;
 
   public hp: number;
   public maxHp: number;
@@ -205,6 +260,7 @@ export class Fighter {
   private dashHitConfirmed = false;
   private dashTracksTarget = false;
   private dashChasesAir = false;
+  private dashRequiresAirborneTarget = false;
   private dashPaidCancel = false;
   private dashEntryReady = false;
   private wasRollingVisual = false;
@@ -242,6 +298,8 @@ export class Fighter {
   public parryCooldown = 0;
   public isBlocking = false;
   public counterWindowTimer = 0;
+  public insightRemaining = 0;
+  public predictiveM1 = false;
   public guestParryWindow = false;
 
   public skillCooldowns = [0, 0, 0, 0];
@@ -264,6 +322,19 @@ export class Fighter {
   private pendingUltTarget: Fighter | null = null;
   private pendingUltStartPos = new THREE.Vector3();
   private pendingUltConfirmed = false;
+  private pendingMandaMark?: THREE.Vector3;
+  public guestMandaMark?: THREE.Vector3;
+  public kirinPrepared = false;
+  public get mandaMark() {
+    return this.state === 'ultimate' ? this.pendingMandaMark ?? this.guestMandaMark : undefined;
+  }
+  public get earnsStorm() {
+    return (!this.awakened || !!this.config.splitStormUltimates?.gainWhileAwakened) && this.stormExhaustionTimer <= 0;
+  }
+
+  public get preparedKirin() {
+    return this.pendingUltConfirmed && this.kirinPrepared;
+  }
   private pendingGrabTimer = 0;
   private pendingGrabTarget: Fighter | null = null;
   private pendingBisentoQuakeTimer = 0;
@@ -293,6 +364,7 @@ export class Fighter {
   public grabPhase: GrabPhase | null = null;
   public grabElapsed = 0;
   public grabStyle: FighterId | null = null;
+  public grabIsSkillCapture = false;
 
   public isBisentoSpinning(): boolean {
     return this.bisentoSpinTimer > 0;
@@ -322,6 +394,14 @@ export class Fighter {
     this.attackConnected = false;
     this.attackElapsed = 0;
     this.currentAttackStep = null;
+    this.insightRemaining = 0;
+    this.resetHebiAwakening();
+    this.atmosphericPreparation = 0;
+    this.activeSkillCast = null;
+    this.skillAdvance = null;
+    this.skillMotionActive = false;
+    this.predictiveM1 = false;
+    this.dashRequiresAirborneTarget = false;
     this.bufferedCancel = null;
     this.bufferedGrabTimer = 0;
     this.airSuspendTimer = 0;
@@ -353,6 +433,9 @@ export class Fighter {
     this.pendingUltTarget = null;
     this.pendingUltStartPos.set(0, 0, 0);
     this.pendingUltConfirmed = false;
+    this.pendingMandaMark = undefined;
+    this.guestMandaMark = undefined;
+    this.kirinPrepared = false;
     this.baseUltimateTimeline = null;
     this.pendingUltIsTrue = false;
     this.pendingGrabTimer = 0;
@@ -382,6 +465,14 @@ export class Fighter {
 
   public prepareForRoundTransition(isLoser: boolean) {
     this.finisherWakeupGrace = 0;
+    this.insightRemaining = 0;
+    this.resetHebiAwakening();
+    this.atmosphericPreparation = 0;
+    this.activeSkillCast = null;
+    this.skillAdvance = null;
+    this.skillMotionActive = false;
+    this.predictiveM1 = false;
+    this.dashRequiresAirborneTarget = false;
     this.resetGyro();
     this.releaseGrabPair();
     this.blockstunTimer = 0;
@@ -430,6 +521,9 @@ export class Fighter {
     this.pendingUltTimer = 0;
     this.pendingUltTarget = null;
     this.pendingUltConfirmed = false;
+    this.pendingMandaMark = undefined;
+    this.guestMandaMark = undefined;
+    this.kirinPrepared = false;
     this.baseUltimateTimeline = null;
     this.pendingUltIsTrue = false;
     this.pendingGrabTimer = 0;
@@ -469,6 +563,7 @@ export class Fighter {
   ) {
     this.slotIndex = slotIndex;
     this.config = config;
+    if (config.cursedSeal) this.hebi = new HebiAwakening(config.cursedSeal);
     this.hp = config.maxHp;
     this.maxHp = config.maxHp;
     this.rig = buildFighterRig(config.id, config.scale, skin);
@@ -498,7 +593,9 @@ export class Fighter {
   public externalDamageMult = 1.0;
 
   public get damageMult(): number {
-    return (this.awakened ? this.config.awakening.damageMult : 1.0) * this.externalDamageMult;
+    const form = this.awakened ? this.config.awakening.damageMult :
+      1 + (this.hebi ? this.hebi.intensity(this.stormGauge) * this.hebi.config.damageBonus : 0);
+    return form * this.externalDamageMult;
   }
 
   public get hurtboxScale(): number {
@@ -562,9 +659,24 @@ export class Fighter {
   }
 
   public get speedMult(): number {
-    return (this.awakened ? this.config.awakening.speedMult : 1.0) *
+    const form = this.awakened ? this.config.awakening.speedMult :
+      1 + (this.hebi ? this.hebi.intensity(this.stormGauge) * this.hebi.config.moveBonus : 0);
+    return form *
       this.externalCombatModifiers.movement * (this.gyro?.speed ?? 1) *
       (this.gyroAging > 0 ? gyroTuning.agingSpeed : 1);
+  }
+
+  private get dashSpeedMultiplier(): number {
+    return this.speedMult * (this.config.dashSpeedMult ?? 1) *
+      (this.wingDashActive ? this.hebi?.config.wingDashSpeed ?? 1 : 1);
+  }
+
+  private resetHebiAwakening() {
+    this.hebi?.resetForm();
+    this.hebi?.land();
+    this.glideHeld = false;
+    this.wingDashActive = false;
+    this.m1Awakened = false;
   }
 
   public get cooldownMult(): number {
@@ -589,7 +701,9 @@ export class Fighter {
         : base;
       return name === gyroGoldenBarrage.name ? { ...variant, ...gyroGoldenBarrage } : { ...variant, name, shortName: name };
     }
-    const useTrue = this.awakened || (this.state === 'ultimate' && this.pendingUltIsTrue);
+    const useTrue = this.config.splitStormUltimates
+      ? this.state === 'ultimate' ? this.activeSkillId === 'hebi_kirin' : this.awakened
+      : this.awakened || (this.state === 'ultimate' && this.pendingUltIsTrue);
     return useTrue && this.config.awakenedUltimate
       ? this.config.awakenedUltimate
       : this.config.ultimate;
@@ -645,7 +759,7 @@ export class Fighter {
 
   private grabCanReach(opponent: Fighter): boolean {
     const grab = this.config.grab;
-    return !!grab && opponent.hp > 0 && opponent.onGround && opponent.invulnTimer <= 0 && opponent.blockstunTimer <= 0 &&
+    return !!grab && !opponent.resistsControl && opponent.hp > 0 && opponent.onGround && opponent.invulnTimer <= 0 && opponent.blockstunTimer <= 0 &&
       hitboxIntersectsFighter({ shape: 'capsule', range: grab.reach * this.combatScale, radius: grab.radius * this.combatScale,
         offsetY: 1.35 * this.combatScale }, this.position, this.yaw, this.combatScale, opponent.position, opponent.hurtboxScale);
   }
@@ -661,6 +775,7 @@ export class Fighter {
     this.grabPartner = null;
     this.grabPhase = null;
     this.grabStyle = null;
+    this.grabIsSkillCapture = false;
     this.grabElapsed = 0;
     if (this.state === 'captured') this.state = this.onGround ? 'idle' : 'jump';
     if (!partner || partner.grabPartner !== this) return;
@@ -669,9 +784,71 @@ export class Fighter {
       partner.state = partner.onGround ? 'idle' : 'jump';
       partner.grabPhase = null;
       partner.grabStyle = null;
+      partner.grabIsSkillCapture = false;
     } else if (partner.state === 'grab') {
       partner.beginGrabRecovery(GRAB_WHIFF_RECOVERY);
     }
+  }
+
+  public clearGrab() {
+    this.bufferedGrabTimer = 0;
+    this.releaseGrabPair();
+    if (this.state === 'grab') this.state = this.onGround ? 'idle' : 'jump';
+  }
+
+  public pinConfirmedSkillTarget(target: Fighter, captureId?: number): boolean {
+    if ((this.state !== 'skill' && !(this.state === 'ultimate' && this.config.splitStormUltimates && this.pendingUltIsTrue)) ||
+      this.hp <= 0 || target.hp <= 0 || target.resistsControl || target.invulnTimer > 0 ||
+      (target.state !== 'hitstun' && target.state !== 'knockdown') || target.grabPartner) return false;
+    this.grabPartner = target;
+    target.grabPartner = this;
+    target.grabId = captureId ?? ++this.grabSequence * 2 + this.slotIndex;
+    target.grabStyle = this.config.id;
+    target.grabIsSkillCapture = true;
+    target.grabPhase = 'throw';
+    target.grabElapsed = 0;
+    target.state = 'captured';
+    target.stateTimer = 0;
+    target.wantBlock = false;
+    target.velocity.set(0, 0, 0);
+    return true;
+  }
+
+  public holdsConfirmedSkillTarget(target: Fighter): boolean {
+    return this.grabPartner === target && target.grabPartner === this && target.state === 'captured';
+  }
+
+  public releaseConfirmedSkillTarget(target: Fighter, continuesReaction = false): boolean {
+    if (!this.holdsConfirmedSkillTarget(target)) return false;
+    this.releaseGrabPair();
+    if (continuesReaction) target.state = 'hitstun';
+    return true;
+  }
+
+  public clearHebiMatchEffects() {
+    if (!this.hebi) return;
+    this.releaseGrabPair();
+    this.insightRemaining = 0;
+    this.atmosphericPreparation = 0;
+    this.skillAdvance = null;
+    this.skillMotionActive = false;
+    this.pendingUltTimer = 0;
+    this.pendingUltTarget = null;
+    this.pendingUltConfirmed = false;
+    this.pendingMandaMark = undefined;
+    this.guestMandaMark = undefined;
+    this.kirinPrepared = false;
+    this.resetHebiAwakening();
+  }
+
+  private grantCombatInsight(vfx: VfxManager, cb: CombatCallbacks): void {
+    const cursed = this.awakened ? this.hebi?.config.insight : undefined;
+    const insight = cursed ?? this.config.combatInsight;
+    if (!insight || this.insightRemaining > 0 || (cursed && this.hebi && this.hebi.insightLock > 0)) return;
+    this.insightRemaining = insight.duration + (this.towerFighterEffects?.insightSeconds ?? 0);
+    if (cursed && this.hebi) this.hebi.insightLock = cursed.interval;
+    vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2.1 * this.combatScale, 0)), insight.color, 8);
+    cb.onToast(cursed ? 'CURSED COMBAT INSIGHT' : 'COMBAT INSIGHT', '#fca5a5', 'combat_insight');
   }
 
   private updateGrab(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter) {
@@ -712,7 +889,8 @@ export class Fighter {
           return;
         }
         if (opponent.state === 'idle' || opponent.state === 'move' || opponent.state === 'block' ||
-          opponent.committedSkill?.projectileGuardDuration !== undefined) {
+          opponent.committedSkill?.projectileGuardDuration !== undefined ||
+          (opponent.state === 'skill' && opponent.activeSkillCast?.definition.regeneration)) {
           this.grabOrigin.copy(this.position);
           this.grabGap = this.position.distanceTo(opponent.position);
           this.faceTarget(opponent);
@@ -724,6 +902,7 @@ export class Fighter {
           opponent.grabPhase = 'throw';
           opponent.grabId = this.grabId;
           opponent.grabStyle = this.config.id;
+          opponent.grabIsSkillCapture = false;
           opponent.grabElapsed = 0;
           opponent.isBlocking = false;
           opponent.wantBlock = false;
@@ -766,7 +945,15 @@ export class Fighter {
     this.grabStyle = this.config.id;
     this.beginGrabRecovery(GRAB_RECOVERY);
     const impulse = new THREE.Vector3(Math.sin(path.yaw) * 14, 5.5, Math.cos(path.yaw) * 14);
-    target.receiveHit(this, GRAB_DAMAGE, impulse, true, vfx, cb, true, { hitstun: 0.68, throwRelease: true });
+    if (target.receiveHit(this, GRAB_DAMAGE, impulse, true, vfx, cb, true, { hitstun: 0.68, throwRelease: true }) !== 'hit') return;
+    const impact = target.position.clone().add(new THREE.Vector3(0, 1.2 * target.combatScale, 0));
+    switch (grab.impact) {
+      case 'repulsion': vfx.spawnShockwave(impact, 0xff536a, 4.1, 0.38); break;
+      case 'quake': vfx.spawnQuakeCrack(target.position, 3.8); break;
+      case 'drill': vfx.spawnSlashArc(impact, path.yaw, 0x65f4ab, 2.35, 0.45); break;
+      case 'spin': vfx.spawnGyroSpinStrike(impact, path.yaw, 0x7af0a9, 2.1); break;
+      case 'lightning': vfx.spawnHebiLightning(impact, path.yaw, 0x7bc6ff, 1.7); break;
+    }
   }
 
   public isParryWindowActive(): boolean {
@@ -785,14 +972,19 @@ export class Fighter {
     return duration !== undefined && phase >= 0 && phase < duration;
   }
 
-  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening'): boolean {
-    if (this.gyro?.guiding) return false;
+  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening' | 'assist'): boolean {
+    if (this.hp <= 0 || this.gyro?.guiding) return false;
     if (this.state === 'dash') return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady);
     if (this.state === 'skill') {
+      if (target === 'assist') return false;
+      const cast = this.activeSkillCast;
+      if (cast?.definition.recoveryCancel === 'none') return false;
+      if (cast?.definition.recoveryCancel === 'hit-m1' &&
+        (!cast.m1Confirmed || (target !== 'm1' && !(target === 'ultimate' && cast.definition.ultimateOnHit)))) return false;
       if (target === 'ultimate' && this.activeSkills.some(skill => skill.id === this.activeSkillId && skill.noUltimateCancel)) {
         return false;
       }
-      return !this.committedSkill && !this.pendingSkillCast && !this.pendingSkillContacts &&
+      return !this.committedSkill && !this.pendingSkillCast && !this.pendingSkillContacts && !this.skillAdvance &&
         this.stateTimer < (target === 'm1' ? 0.18 : 0.28);
     }
     if (this.state !== 'attack' || this.comboStep === 0 || !this.currentAttackStep?.cancelWindow) return false;
@@ -802,16 +994,20 @@ export class Fighter {
       ? this.attackStartup
       : this.attackTimeline?.eventEnd(window.afterEvent);
     if (anchor === undefined) return false;
+    if (window.afterConfirmedEvent && this.attackTimeline?.lastConfirmedEvent !== window.afterEvent) return false;
     const elapsedAfterStartup = this.attackElapsed - anchor;
+    const delay = target === 'ultimate' ? window.ultimateAfterStartup ?? window.afterStartup : window.afterStartup;
     const targetAllowed =
       (target === 'skill' && window.toSkill) ||
       (target === 'dash' && window.toDash) ||
+      (target === 'assist' && window.toAssist) ||
+      (target === 'ultimate' && window.toUltimate) ||
       (target === 'm1' && window.toM1);
     return (
       !!targetAllowed &&
-      elapsedAfterStartup >= window.afterStartup &&
-      elapsedAfterStartup <= window.afterStartup + window.duration &&
-      (target === 'm1'
+      elapsedAfterStartup >= delay &&
+      elapsedAfterStartup <= delay + window.duration &&
+      (target === 'm1' && !window.m1RequiresHit
         ? this.attackConnected || this.attackTimeline?.finished === true
         : this.attackConnected)
     );
@@ -822,12 +1018,18 @@ export class Fighter {
     if (this.bufferedCancel?.state === this.state) return false;
     if (this.state === 'attack') {
       const window = this.currentAttackStep?.cancelWindow;
-      if (!window || this.comboStep === 0) return false;
+      if (!window || this.comboStep === 0 || (intent.kind === 'assist' && !window.toAssist) ||
+        (intent.kind === 'ultimate' && !window.toUltimate)) return false;
       const anchor = window.afterEvent === undefined ? this.attackStartup : this.attackTimeline?.eventEnd(window.afterEvent);
-      if (anchor === undefined || this.attackElapsed > anchor + window.afterStartup + window.duration) return false;
+      const delay = intent.kind === 'ultimate' ? window.ultimateAfterStartup ?? window.afterStartup : window.afterStartup;
+      if (anchor === undefined || this.attackElapsed > anchor + delay + window.duration) return false;
     }
     this.bufferedCancel = { intent, state: this.state, remaining: duration };
     return true;
+  }
+
+  public bufferAssistCancel(): boolean {
+    return this.state === 'attack' && this.bufferComboCancel({ kind: 'assist' });
   }
 
   private consumeBufferedCancel(dt: number, opponent: Fighter | undefined, vfx: VfxManager, cb: CombatCallbacks) {
@@ -845,9 +1047,10 @@ export class Fighter {
     const intent = pending.intent;
     switch (intent.kind) {
       case 'm1': this.attackM1(opponent, vfx, cb, intent.route); break;
-      case 'skill': this.useSkill(intent.slot, opponent, vfx, cb); break;
+      case 'skill': this.useSkill(intent.slot, opponent, vfx, cb, intent.hold, this.elapsed - intent.pressedAt); break;
       case 'dash': this.dash(intent.direction, opponent, vfx, cb, intent.lateral, intent.lockedOn, intent.forward); break;
-      case 'ultimate': this.activateUltimate(opponent, vfx, cb); break;
+      case 'assist': cb.onAssistCancel?.(this); break;
+      case 'ultimate': this.activateUltimate(opponent, vfx, cb, intent.selection); break;
     }
   }
 
@@ -892,9 +1095,11 @@ export class Fighter {
 
   public move(moveDir: THREE.Vector3, dt: number, opponent: Fighter, lockedOn: boolean) {
     const guiding = this.gyro?.guiding && this.state === 'skill';
-    if ((!this.canAct() && !guiding) || this.isBlocking) return;
+    const charge = this.chargeStatus && this.pendingSkillCast?.definition.charge;
+    if ((!this.canAct() && !guiding && !charge) || this.isBlocking) return;
     const steeringDt = this.gyro?.mounted && moveDir.lengthSq() > 0.001 ? dt * gyroTuning.mountedSteering : dt;
-    const moving = steerLocomotion(this.velocity, moveDir, this.config.moveSpeed * this.speedMult, this.onGround, steeringDt);
+    const moving = steerLocomotion(this.velocity, moveDir, this.config.moveSpeed * this.speedMult * (charge?.walkMult ?? 1),
+      this.onGround, steeringDt);
     if (lockedOn) this.yaw = targetHeading(this.position, opponent.position, this.yaw);
     if (!this.onGround) return;
 
@@ -902,7 +1107,7 @@ export class Fighter {
     if (moving && !lockedOn) {
       this.yaw = turnLocomotion(this.yaw, Math.atan2(moveDir.x, moveDir.z), dt);
     }
-    if (guiding) return;
+    if (guiding || charge) return;
     if (moving) this.state = 'move';
     else if (this.state === 'move') this.state = 'idle';
   }
@@ -935,7 +1140,9 @@ export class Fighter {
     if (this.gyro?.guiding) return;
     const withinCancelWindow = this.canComboCancel('dash');
     if (!this.canAct() && !withinCancelWindow) {
-      if (this.stormGauge >= (this.state === 'attack' ? 10 : 0) &&
+      const wingCancel = this.awakened && this.hebi && !this.hebi.wingDashSpent &&
+        (!this.onGround || this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget);
+      if ((wingCancel || this.stormGauge >= (this.state === 'attack' ? 10 : 0)) &&
         ((this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toDash) ||
           (this.state === 'skill' && !this.committedSkill))) {
         this.bufferComboCancel({ kind: 'dash', direction: dir.clone(), lateral: lateralInput, lockedOn, forward: forwardHeld });
@@ -943,6 +1150,8 @@ export class Fighter {
       return;
     }
     if (this.dashCooldown > 0 && !withinCancelWindow) return;
+    const launcherCancel = withinCancelWindow && this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget === true;
+    if (launcherCancel && !this.canChaseLaunchedTarget(opponent)) return;
 
     const toOpp = opponent.position.clone().sub(this.position);
     const distToOpp = toOpp.length();
@@ -954,9 +1163,17 @@ export class Fighter {
       (inputMagnitude < 0.1 || forwardInput || forwardHeld);
     const freeForward = !lockedOn && Math.abs(lateralInput) <= 0.5 && (inputMagnitude < 0.1 || forwardHeld);
     const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
-    if (isCancel && this.stormGauge < 10) return;
+    const tracks = isCancel || wantsApproach;
+    const chasesAir = tracks && distToOpp < AIR_CHASE_RANGE &&
+      (launcherCancel || opponentLaunched || (!this.onGround && !opponent.onGround && opponent.position.y > 0.35));
+    const wings = this.awakened && this.hebi && (!this.onGround || chasesAir) ? this.hebi : undefined;
+    if (wings?.wingDashSpent) return;
+    const meterCost = isCancel && !wings ? 10 : 0;
+    if (this.stormGauge < meterCost) return;
+    this.wingDashActive = !!wings;
+    if (wings) wings.wingDashSpent = true;
     if (isCancel) {
-      this.stormGauge -= 10;
+      this.stormGauge -= meterCost;
       this.m1ChainTarget = null;
     }
 
@@ -970,17 +1187,17 @@ export class Fighter {
     this.dashEntryReady = false;
     this.bufferedCancel = null;
 
-    this.dashTracksTarget = isCancel || wantsApproach;
-    this.dashChasesAir = this.dashTracksTarget && distToOpp < 24 &&
-      (opponentLaunched || (!this.onGround && !opponent.onGround && opponent.position.y > 0.35));
+    this.dashTracksTarget = tracks;
+    this.dashRequiresAirborneTarget = launcherCancel;
+    this.dashChasesAir = chasesAir;
     this.dashContactPending = (this.dashTracksTarget || freeForward) && this.onGround && !this.dashChasesAir && !isCancel;
-    if (!this.dashContactPending) this.invulnTimer = 0.14;
+    if (!this.dashContactPending && !wings) this.invulnTimer = 0.14;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
     if (Math.abs(lateralInput) > 0.5 && dir.lengthSq() > 0.01 && !isCancel) {
       const sideDir = dir.clone().normalize();
-      this.velocity.x = sideDir.x * 30 * this.speedMult;
-      this.velocity.z = sideDir.z * 30 * this.speedMult;
+      this.velocity.x = sideDir.x * 30 * this.dashSpeedMultiplier;
+      this.velocity.z = sideDir.z * 30 * this.dashSpeedMultiplier;
       if (lockedOn) this.yaw = targetHeading(this.position, opponent.position, this.yaw);
       else this.yaw = Math.atan2(sideDir.x, sideDir.z);
       vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
@@ -1005,8 +1222,8 @@ export class Fighter {
       this.yaw = lockedOn
         ? targetHeading(this.position, opponent.position, this.yaw)
         : Math.atan2(dashDir.x, dashDir.z);
-      this.velocity.x = dashDir.x * 33 * this.speedMult;
-      this.velocity.z = dashDir.z * 33 * this.speedMult;
+      this.velocity.x = dashDir.x * 33 * this.dashSpeedMultiplier;
+      this.velocity.z = dashDir.z * 33 * this.dashSpeedMultiplier;
     }
 
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
@@ -1014,8 +1231,14 @@ export class Fighter {
     sound.dash();
   }
 
+  private canChaseLaunchedTarget(opponent: Fighter): boolean {
+    return !opponent.onGround && opponent.invulnTimer <= 0 && opponent.hp > 0 &&
+      (opponent.state === 'hitstun' || opponent.state === 'knockdown') &&
+      this.position.distanceToSquared(opponent.position) < AIR_CHASE_RANGE ** 2;
+  }
+
   private steerForwardDash(opponent: Fighter, dt: number, starting = false) {
-    if (opponent.state === 'roll') {
+    if (opponent.state === 'roll' || (this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent))) {
       this.dashTracksTarget = false;
       this.dashEntryReady = false;
       if (!starting) return;
@@ -1026,7 +1249,7 @@ export class Fighter {
     const heightGap = opponent.position.y - this.position.y;
     const scale = (this.combatScale + opponent.combatScale) * 0.5;
     const stopDistance = 1.42 * scale;
-    const speed = Math.min((this.dashPaidCancel ? 38 : 34) * this.speedMult, Math.max(0, distance - stopDistance) / dt);
+    const speed = Math.min((this.dashPaidCancel ? 38 : 34) * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
     if (distance >= 0.01) {
       this.velocity.x = x / distance * speed;
       this.velocity.z = z / distance * speed;
@@ -1076,8 +1299,9 @@ export class Fighter {
    * - down (holding S): 3rd/4th hit slams enemy into the ground with bounce!
    */
   public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
-    if (this.isBlocking) return;
+    if (this.hp <= 0 || opponent.hp <= 0 || this.isBlocking) return;
     if (this.gyro?.guiding) return;
+    if (this.state === 'dash' && this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent)) return;
     const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
     const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1');
     const canExtendFromSkill = this.state === 'skill' && this.canComboCancel('m1');
@@ -1106,7 +1330,8 @@ export class Fighter {
       this.comboAerial = !!this.config.aerialCombo && !this.onGround && !opponent.onGround &&
         this.position.y > 0.35 && opponent.position.y > 0.35;
     }
-    this.comboStep = isM1Cancel ? Math.min(this.comboLength, this.comboStep + 1) : 1;
+    const resumedStep = canExtendFromSkill && !this.comboAerial ? this.activeSkillCast?.resumeStep : undefined;
+    this.comboStep = isM1Cancel ? Math.min(this.comboLength, this.comboStep + 1) : (resumedStep ?? 0) + 1;
     if (this.comboAerial) {
       this.comboRoute = this.comboStep === this.comboLength ? 'down' : 'neutral';
       if (this.comboStep === 1) {
@@ -1118,6 +1343,12 @@ export class Fighter {
     } else if (this.comboStep === 1) {
       this.comboRoute = route;
     }
+    this.m1Awakened = this.awakened && !!this.config.awakenedAttackRoutes;
+    this.predictiveM1 = !!this.config.combatInsight && this.comboStep === 1 && !this.comboAerial && this.insightRemaining > 0;
+    if (this.predictiveM1) {
+      this.insightRemaining = 0;
+      cb.onToast(this.m1Awakened ? 'CURSED PREDICTIVE SLASH' : 'PREDICTIVE SLASH', '#fca5a5');
+    }
     this.currentAttackStep = this.comboStepData();
     if (isM1Cancel && !this.attackConnected) {
       const turn = targetHeading(this.position, opponent.position, this.yaw) - this.yaw;
@@ -1128,7 +1359,7 @@ export class Fighter {
     this.attackGroundHop = this.onGround && !!this.currentAttackStep.groundHop;
     const fd = this.config.frameData;
     const isFinisher = this.comboStep === this.comboLength;
-    const speedDiv = this.awakened ? 1.08 : 1.0;
+    const speedDiv = this.awakened && !this.m1Awakened ? 1.08 : 1.0;
 
     this.attackStartup =
       (isFinisher ? fd.heavyStartup : fd.lightStartup) *
@@ -1158,7 +1389,8 @@ export class Fighter {
 
   private resolveMeleeEvent(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, timeline: AttackTimeline,
     event: ScheduledHit, firstSample: boolean, stepData: ComboStepData, enemyAssist?: Fighter): boolean {
-    if (event.definition.requiresPriorHit && !this.attackConnected && !timeline.blocked) return true;
+    const priorHit = event.definition.requiresPriorHit;
+    if (priorHit && !this.attackConnected && (!timeline.blocked || priorHit === 'clean')) return true;
     const fd = this.config.frameData;
     const finisherStep = this.comboStep === this.comboLength;
     const isFinisher = finisherStep && event.dominant;
@@ -1196,7 +1428,7 @@ export class Fighter {
       if (this.gyro) {
         const direction = this.comboStep === 2 ? -0.64 : this.comboStep === 3 ? 0.46 : 0;
         vfx.withPower(getRigPower(this.rig), () => vfx.spawnGyroSpinStrike(swingPos, this.yaw + direction, this.awakened ? this.config.awakening.colorHex : this.config.accentHex, arcScale));
-      } else vfx.spawnSlashArc(swingPos, this.yaw, swingColor, arcScale);
+      } else vfx.spawnSlashArc(swingPos, this.yaw + (event.definition.swingYaw ?? 0), swingColor, arcScale, event.definition.swingTilt);
       // Tactile air whoosh (+ metallic Murakumogiri steel ring on Whitebeard Bisento swings!)
       sound.swing(isFinisher || this.config.id === 'whitebeard', this.config.id === 'whitebeard');
     }
@@ -1224,6 +1456,7 @@ export class Fighter {
       const damageBudget = Math.round(
         this.config.attackDamage *
           (finisherStep ? 1.7 : 1.0) *
+          (stepData.damageMultiplier ?? 1) *
           this.damageMult *
           this.externalCombatModifiers.meleeDamage
       );
@@ -1295,6 +1528,7 @@ export class Fighter {
       timeline.blocked ||= hitResult === 'blocked';
       this.attackConnected ||= hitResult === 'hit';
       if (hitResult === 'hit') {
+        timeline.lastConfirmedEvent = event.definition.id;
         timeline.hitstunUntil ??= hitstunUntil;
         if (stepData.hitRecoveryCap !== undefined) {
           this.stateTimer = Math.min(this.stateTimer, stepData.hitRecoveryCap);
@@ -1312,10 +1546,25 @@ export class Fighter {
           cb.onToast('KOKUSEN!', '#ef4444');
         } else if (event.definition.impactEffect === 'divergent') {
           vfx.withPower(getRigPower(this.rig), () => vfx.spawnDivergentEcho(opponent.position.clone().add(new THREE.Vector3(0, 1.36, 0)), this.yaw, 0.85));
-        } else if (event.definition.impactEffect === 'cursedPulse') {
+        } else if (event.definition.impactEffect === 'cursedPulse' || event.definition.impactEffect === 'hebiLightning') {
           const height = event.definition.hitbox?.offsetY ?? 1.2;
           const center = opponent.position.clone().add(new THREE.Vector3(0, height * opponent.combatScale, 0));
-          vfx.spawnSlashArc(center, this.yaw, 0x60dafa, event.definition.swingScale ?? 0.8);
+          if (event.definition.impactEffect === 'hebiLightning') {
+            vfx.spawnHebiLightning(center, this.yaw, this.m1Awakened ? 0xa581ff : 0x60dafa, event.definition.swingScale ?? 1.25);
+          } else {
+            vfx.spawnSlashArc(center, this.yaw, this.m1Awakened ? 0x4a286c : 0x60dafa, event.definition.swingScale ?? 0.8);
+          }
+        } else if (event.definition.impactEffect === 'hebiRead') {
+          const center = opponent.position.clone().add(new THREE.Vector3(0, 1.42 * opponent.combatScale, 0));
+          vfx.spawnSlashArc(center, this.yaw, 0xff5364, 1.65, 0.9);
+          vfx.spawnHitSparks(center, 0xff5364, 12);
+        } else if (event.definition.impactEffect === 'hebiKick') {
+          const contact = opponent.position.clone().add(new THREE.Vector3(0, event.definition.hitbox?.offsetY ?? 1.15, 0));
+          vfx.spawnShockwave(contact, 0xcde8ff, 1.8, 0.20);
+          sound.punch(false);
+        } else if (event.definition.impactEffect === 'serpentBind' || event.definition.impactEffect === 'senbon') {
+          vfx.spawnHebiFinisher(this.position.clone().add(new THREE.Vector3(0, 1.45, 0)),
+            targetHeading(this.position, opponent.position, this.yaw), flatDist, event.definition.impactEffect === 'senbon');
         } else if (event.definition.impactEffect === 'blueDraw') {
           vfx.spawnShockwave(opponent.position.clone().add(new THREE.Vector3(0, 1.38, 0)), 0x318aff, 2.6, 0.22);
         } else if (event.definition.impactEffect === 'repulsion') {
@@ -1347,13 +1596,13 @@ export class Fighter {
             this.velocity.y = Math.max(this.velocity.y, 0.8);
           }
         }
-        if (!isFinisher && !isAirGroundFinisher && !opponent.onGround) opponent.airSuspendTimer = 0.32;
+        if (!isFinisher && !isAirGroundFinisher && !opponent.onGround && !opponent.resistsControl) opponent.airSuspendTimer = 0.32;
         if (isAirGroundFinisher || (isFinisher && this.comboRoute === 'down')) {
           opponent.airSuspendTimer = 0;
           opponent.groundBouncePending = false;
-          opponent.groundSlamPending = true;
+          opponent.groundSlamPending = !opponent.resistsControl;
         }
-        if (isFinisher && this.comboRoute === 'up') opponent.airSuspendTimer = 0.15;
+        if (isFinisher && this.comboRoute === 'up' && !opponent.resistsControl) opponent.airSuspendTimer = 0.15;
       }
 
       // Gojo Awakening Finisher: KOKUSEN (Black Flash!) — only on clean unblocked/unparried hit!
@@ -1387,7 +1636,7 @@ export class Fighter {
   }
 
   public canUseSkill(slot: number): boolean {
-    if (slot < 0 || slot > 3) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3 || this.hp <= 0) return false;
     if (this.gyro && (this.gyro.guiding || !this.gyro.canCast(slot))) return false;
     if (this.isBlocking) return false;
     if (this.globalSkillLock > 0) return false;
@@ -1396,33 +1645,42 @@ export class Fighter {
     if (this.skillCooldowns[slot] > 0) return false;
 
     const skill = this.activeSkills[slot];
+    if (skill.regeneration && this.hebi?.rebirthUsed) return false;
+    if (skill.groundOnly && !this.onGround) return false;
     if (skill.skillCommitment && (!this.onGround || isCancel)) return false;
     return true;
   }
 
-  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
-    if (!Number.isInteger(slot)) return false;
+  public useSkill(slot: number, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, hold = false, bufferedFor = 0) {
+    if (!Number.isInteger(slot) || this.hp <= 0 || opponent.hp <= 0 || this.chargeStatus) return false;
     if (!this.canUseSkill(slot)) {
       if (slot < 0 || slot >= this.activeSkills.length || this.skillCooldowns[slot] > 0 ||
         this.globalSkillLock > 0 || this.activeSkills[slot].skillCommitment ||
+        (this.activeSkills[slot].groundOnly && !this.onGround) ||
         (this.gyro && !this.gyro.canCast(slot))) return false;
       if ((this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toSkill) ||
         (this.state === 'skill' && !this.committedSkill)) {
-        return this.bufferComboCancel({ kind: 'skill', slot });
+        return this.bufferComboCancel({ kind: 'skill', slot, hold: hold && !!this.activeSkills[slot].charge, pressedAt: this.elapsed });
       }
       return false;
     }
     this.bufferedCancel = null;
     const skill = this.activeSkills[slot];
+    const insightEnhanced = this.awakened && skill.cursedInsightStartup !== undefined && this.insightRemaining > 0;
+    if (insightEnhanced) this.insightRemaining = 0;
+    if (skill.regeneration && this.hebi) this.hebi.rebirthUsed = true;
+    const resumeStep = this.state === 'attack' && this.attackConnected && !this.comboAerial &&
+      this.comboStep === skill.resumeM1After ? this.comboStep : undefined;
     const mounting = skill.id === 'valkyrie_ride' && this.gyro && !this.gyro.mounted;
     const mountHeading = mounting
       ? (Math.hypot(this.velocity.x, this.velocity.z) > 0.75 ? Math.atan2(this.velocity.x, this.velocity.z) : this.yaw)
       : undefined;
     const isGuardCounter = this.counterWindowTimer > 0;
-    const skillStartup = (mounting ? gyroTuning.mountStartup : skill.startup) * (isGuardCounter ? 0.8 : 1);
+    const skillStartup = skill.charge?.maximum ?? (insightEnhanced ? skill.cursedInsightStartup : undefined) ??
+      (mounting ? gyroTuning.mountStartup : skill.startup) * (isGuardCounter && !skill.stationary ? 0.8 : 1);
     this.counterWindowTimer = 0;
     if (isGuardCounter) cb.onToast('CONTRA-ATAQUE!', '#38bdf8');
-    const deferredCooldown = this.gyro && (slot === 0 || slot === 2);
+    const deferredCooldown = skill.charge || (this.gyro && (slot === 0 || slot === 2));
     if (!deferredCooldown) this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
     this.m1ChainTarget = null;
     this.globalSkillLock = 0.9;
@@ -1432,16 +1690,29 @@ export class Fighter {
     // Real Skill Frame Data: Startup wind-up -> Active execution -> Recovery!
     this.state = 'skill';
     this.activeSkillId = skill.id;
-    this.skillElapsed = 0;
+    this.skillElapsed = hold && skill.charge ? Math.min(bufferedFor, skill.charge.maxBufferedProgress) : 0;
     this.skillStartup = skillStartup;
-    this.pendingSkillCast = { definition: skill, awakened: this.awakened, damage: Math.round(skill.damage * this.damageMult),
-      mountHeading };
+    this.pendingSkillCast = this.activeSkillCast = { definition: skill, awakened: this.awakened,
+      damage: Math.round(skill.damage * this.damageMult), mountHeading, resumeStep, insightEnhanced, airborne: !this.onGround,
+      charging: skill.charge ? { slot, auto: !hold, insight: this.insightRemaining > 0 } : undefined };
+    this.skillAdvance = null;
+    this.skillMotionActive = false;
     this.pendingSkillContacts = null;
-    this.stateTimer = skillStartup + skill.recovery;
+    this.stateTimer = skillStartup + skill.recovery - this.skillElapsed;
     this.comboStep = 0;
     this.comboResetTimer = 1.45;
-    this.velocity.x *= skill.skillCommitment ? 0 : 0.25;
-    this.velocity.z *= skill.skillCommitment ? 0 : 0.25;
+    this.velocity.x *= skill.skillCommitment || skill.stationary ? 0 : 0.25;
+    this.velocity.z *= skill.skillCommitment || skill.stationary ? 0 : 0.25;
+    if (skill.hoverStartup) {
+      if (this.onGround) {
+        this.onGround = false;
+        this.velocity.y = skill.hoverStartup.liftSpeed;
+      } else this.velocity.y = 0;
+      this.airSuspendTimer = Math.max(this.airSuspendTimer, skillStartup);
+    } else if (!this.onGround && skill.steadyAir !== undefined) {
+      this.velocity.y = Math.max(this.velocity.y, 0);
+      this.airSuspendTimer = Math.max(this.airSuspendTimer, skillStartup + skill.steadyAir);
+    }
 
     // Visual charge telegraph during Skill Startup!
     const choreography = itadoriSkillChoreography[skill.id];
@@ -1450,10 +1721,59 @@ export class Fighter {
     return true;
   }
 
+  public releaseHeldSkills(): void {
+    const charging = this.chargeStatus;
+    if (charging && !charging.auto) this.releaseSkill(charging.slot, true);
+    const intent = this.bufferedCancel?.intent;
+    if (intent?.kind === 'skill' && intent.hold) this.bufferedCancel = null;
+  }
+
+  public releaseSkill(slot: number, abort = false): boolean {
+    const intent = this.bufferedCancel?.intent;
+    if (intent?.kind === 'skill' && intent.hold && intent.slot === slot) {
+      if (!abort && this.activeSkills[slot].charge?.tapReleaseTime !== undefined) intent.hold = false;
+      else this.bufferedCancel = null;
+    }
+    const cast = this.pendingSkillCast;
+    const charging = this.chargeStatus;
+    const charge = cast?.definition.charge;
+    if (!cast || !charge || !charging || charging.slot !== slot || this.hp <= 0) return false;
+    const insight = charging.insight && this.insightRemaining > 0;
+    let tier = abort ? undefined : selectChargeTier(charge, this.skillElapsed, insight);
+    if (!abort && charge.tapReleaseTime !== undefined && (!tier || charging.auto)) {
+      if (this.skillElapsed + 1e-8 < charge.tapReleaseTime) {
+        charging.auto = true;
+        return true;
+      }
+      tier = 'quick';
+    }
+    cast.charging = undefined;
+    this.skillElapsed = 0;
+    this.velocity.x = this.velocity.z = 0;
+    if (!tier) {
+      this.pendingSkillCast = null;
+      this.skillStartup = charge.abortRecovery;
+      this.stateTimer = charge.abortRecovery;
+      return true;
+    }
+    if (insight) this.insightRemaining = 0;
+    cast.boost = tier;
+    const strike = charge.strike[tier];
+    const perfectBonus = tier === 'perfect' && charge.towerPerfectBonus ? this.towerFighterEffects?.perfectChargeDamageMult ?? 1 : 1;
+    cast.damage = Math.round(cast.damage * strike.damageMult * perfectBonus);
+    this.skillStartup = (cast.insightEnhanced ? cast.definition.cursedInsightStartup : undefined) ?? cast.definition.startup;
+    if (cast.airborne && cast.definition.steadyAir !== undefined) {
+      this.airSuspendTimer = Math.min(this.airSuspendTimer, this.skillStartup + cast.definition.steadyAir);
+    }
+    this.stateTimer = this.skillStartup + strike.recovery;
+    this.skillCooldowns[slot] = cast.definition.cooldown * this.cooldownMult;
+    return true;
+  }
+
   private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
     const { definition: skill, damage: dmg } = cast;
     if (this.gyro?.execute(skill, dmg, cast.awakened, vfx, cast.mountHeading)) return;
-    if (!itadoriSkillChoreography[skill.id] && !skill.skillCommitment) this.faceTarget(opponent);
+    if (!itadoriSkillChoreography[skill.id] && !skill.skillCommitment && !skill.cursedInsightStartup) this.faceTarget(opponent);
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const aimFromNearMuzzle = skill.id === 'red' || skill.id === 'purple';
@@ -1473,7 +1793,15 @@ export class Fighter {
       schedule: (timeline, resolve) => { this.pendingSkillContacts = { timeline, resolve }; },
       interruptAssist,
     };
-    if (executeItadoriSkill(context) || executeReworkedSkill(context)) return;
+    if ((this.config.id === 'sasuke' && executeHebiSkill({
+      ...context, tier: cast.boost,
+      confirmM1: () => {
+        if (this.state === 'skill' && this.activeSkillCast === cast) cast.m1Confirmed = true;
+      },
+      advance: step => { this.skillAdvance = step; this.skillMotionActive = true; },
+      move: (distance, dt) => this.moveSkillBody(opponent, distance, dt),
+      airborne: !!cast.airborne,
+    })) || executeItadoriSkill(context) || executeReworkedSkill(context)) return;
     const skillHitsTarget = () => {
       const hits = skillIntersects(opponent);
       if (!hits) interruptAssist();
@@ -1896,10 +2224,14 @@ export class Fighter {
   }
 
   public activateAwakening(vfx: VfxManager, cb: CombatCallbacks): boolean {
-    if (this.gyro?.guiding) return false;
+    if (this.config.formsPending || this.gyro?.guiding) return false;
     if (this.awakened || this.stormGauge < 100 || (!this.canAct() && !this.canComboCancel('awakening'))) return false;
     this.stormGauge = 0;
     this.awakened = true;
+    if (this.hebi) {
+      this.hebi.resetForm();
+      this.insightRemaining = 0;
+    }
     this.awakeningTimer = this.config.awakening.duration;
     this.rig.setAwakened(true);
     this.state = 'awakening';
@@ -1918,36 +2250,62 @@ export class Fighter {
     return true;
   }
 
-  public ultimateStartupAgainst(opponent: Fighter): number {
+  private get ultimateSelection(): UltimateSelection {
+    return this.config.splitStormUltimates && this.awakened ? 'maximum' : 'standard';
+  }
+
+  public canAffordUltimate(selection: UltimateSelection = this.ultimateSelection): boolean {
+    if (this.config.formsPending || this.config.ultimatesPending || this.hp <= 0) return false;
+    const split = this.config.splitStormUltimates;
+    if (!split) return selection === 'standard' && (this.awakened || this.stormGauge >= 50);
+    if (selection !== this.ultimateSelection) return false;
+    const cost = selection === 'maximum' ? split.maximumCost : split.standardCost;
+    return cost === 'awakening' ? this.awakened : this.stormGauge >= cost;
+  }
+
+  public ultimateStartupAgainst(opponent: Fighter, selection: UltimateSelection = this.ultimateSelection): number {
     const sequence = this.config.ultimateSequence;
-    const startup = this.awakened ? sequence.awakenedStartup : sequence.baseStartup;
+    const split = this.config.splitStormUltimates;
+    const high = split ? selection === 'maximum' : this.awakened;
+    const startup = high ? sequence.awakenedStartup : sequence.baseStartup;
+    if (split && !high) return startup;
     const committed = opponent.state === 'hitstun' || opponent.state === 'knockdown' || opponent.state === 'attack' ||
       opponent.state === 'skill' || opponent.state === 'grab' || opponent.state === 'ultimate';
     const remaining = committed ? Math.max(0, opponent.stateTimer) : 0;
     return remaining >= startup + 1 / 60 ? startup : Math.max(startup, remaining) + RAW_ULTIMATE_REACTION_TIME;
   }
 
-  public activateUltimate(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
-    if (this.gyro?.guiding || this.hp <= 0) return false;
-    const isTrueUlt = this.awakened;
-    if (!isTrueUlt && this.stormGauge < 50) return false;
+  public activateUltimate(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks,
+    selection: UltimateSelection = this.ultimateSelection): boolean {
+    if (this.gyro?.guiding || !this.canAffordUltimate(selection) || opponent.hp <= 0) return false;
+    const split = this.config.splitStormUltimates;
+    const isTrueUlt = split ? selection === 'maximum' : this.awakened;
     if (!this.canAct() && !this.canComboCancel('ultimate')) {
       const skill = this.activeSkills.find(definition => definition.id === this.activeSkillId);
-      return this.state === 'skill' && !this.committedSkill && !skill?.noUltimateCancel &&
-        this.bufferComboCancel({ kind: 'ultimate' });
+      const canBuffer = (this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toUltimate) ||
+        (this.state === 'skill' && !this.committedSkill && !skill?.noUltimateCancel &&
+          (skill?.recoveryCancel === undefined || skill.ultimateOnHit));
+      return !!canBuffer && this.bufferComboCancel({ kind: 'ultimate', selection });
     }
     this.bufferedCancel = null;
     const gyroBarraging = this.gyro && !this.gyro.mounted;
     if (this.gyro) this.gyroUltimateName = this.activeUltimate.name;
     const sequence = this.config.ultimateSequence;
-    const startup = this.ultimateStartupAgainst(opponent);
+    const startup = this.ultimateStartupAgainst(opponent, selection);
 
-    if (isTrueUlt) {
+    const cost = split && (isTrueUlt ? split.maximumCost : split.standardCost);
+    if (typeof cost === 'number') {
+      this.stormGauge -= cost;
+    } else if (isTrueUlt) {
       if (this.gyro) this.stormGauge = 0;
       // CASH-OUT: encerra o Awakening imediatamente e aplica Exaustão pós-Ult
       this.awakened = false;
       this.awakeningTimer = 0;
       this.rig.setAwakened(false);
+      if (this.hebi) {
+        this.insightRemaining = 0;
+        this.hebi.gliding = false;
+      }
       this.stormExhaustionTimer = 4.5;
     } else {
       // Ult Base custa 50% da barra de Storm
@@ -1957,14 +2315,18 @@ export class Fighter {
     this.baseUltimateTimeline = null;
     this.pendingUltIsTrue = isTrueUlt;
     this.pendingUltConfirmed = false;
+    this.pendingMandaMark = undefined;
+    this.kirinPrepared = false;
     this.pendingUltStartPos.copy(this.position);
     this.pendingUltTarget = opponent;
+    if (split) this.m1ChainTarget = null;
     this.isBlocking = false;
     this.wantBlock = false;
     this.pendingUltTimer = startup;
     this.faceTarget(opponent);
     this.state = 'ultimate';
-    this.activeSkillId = !isTrueUlt && sequence.baseFollowup ? 'ultimate_combo' : 'ultimate';
+    this.activeSkillId = split ? isTrueUlt ? 'hebi_kirin' : 'hebi_manda'
+      : !isTrueUlt && sequence.baseFollowup ? 'ultimate_combo' : 'ultimate';
     this.skillElapsed = 0;
     this.skillStartup = this.pendingUltTimer;
     this.stateTimer = this.pendingUltTimer + (isTrueUlt ? sequence.cinematicDuration * 0.25 : sequence.baseRecovery);
@@ -1982,6 +2344,14 @@ export class Fighter {
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     switch (sequence.openingStyle) {
+      case 'manda_eiso':
+        if (!isTrueUlt) {
+          const delta = opponent.position.clone().sub(this.position).setY(0)
+            .clampLength(0, sequence.baseTargetRange ?? sequence.baseOpeningHitbox.radius);
+          this.pendingMandaMark = delta.add(this.position).setY(0).clampLength(0, this.arenaRadius - 1.2);
+          vfx.spawnHebiSmoke(this.position);
+        }
+        break;
       case 'domain_pulse':
         vfx.withPower(getRigPower(this.rig), () => vfx.spawnUnlimitedVoid(this.position, isTrueUlt ? 2.2 : 1.3));
         vfx.spawnShockwave(this.position, this.config.accentHex,
@@ -2012,7 +2382,7 @@ export class Fighter {
     if (this.state === 'ultimate' || result === 'parried') this.applyUltimateWhiffRecovery(false, cb, 'LESSON 5 PUNIDA!');
   }
 
-  private detonateUltimate(vfx: VfxManager, cb: CombatCallbacks) {
+  private detonateUltimate(vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
     const target = this.pendingUltTarget;
     this.pendingUltTarget = null;
     this.pendingUltConfirmed = false;
@@ -2022,9 +2392,20 @@ export class Fighter {
     const sequence = this.config.ultimateSequence;
     const ultDef = this.config.awakenedUltimate ?? this.config.ultimate;
     const hitPos = target.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+    const kirin = sequence.cinematicStyle === 'kirin';
+    if (kirin && !target.resistsControl && !this.releaseConfirmedSkillTarget(target, true)) return;
+    const preparedMult = this.towerFighterEffects?.preparedUltimateDamageMult ?? hebiUltTuning.kirin.preparedMult;
+    const totalDamage = kirin && this.kirinPrepared ? Math.round(ultDef.damage * preparedMult) : ultDef.damage;
 
     sound.ultimateImpact(this.config.id);
     switch (sequence.cinematicStyle) {
+      case 'kirin':
+        vfx.spawnShockwave(target.position, ultDef.colorHex, ultDef.hitbox.radius, 0.51);
+        vfx.spawnHitSparks(hitPos, 0xc9eeff, 30);
+        vfx.spawnCraterDecal(target.position, 5.8, 3.2);
+        this.hitUltimateAssist(enemyAssist, target.position, ultDef.hitbox.radius,
+          Math.round(totalDamage * hebiUltTuning.kirin.secondaryMult), vfx, cb);
+        break;
       case 'gojo_domain':
         vfx.spawnHollowPurpleExplosion(hitPos);
         break;
@@ -2049,29 +2430,56 @@ export class Fighter {
     cb.onImpactFrame(0.08);
     cb.onFovKick(16);
     cb.onShake(1.4);
-    cb.onHitstop(0.14);
+    cb.onHitstop(kirin ? hebiUltTuning.kirin.hitstop : 0.14);
     const pushDir = target.position.clone().sub(this.position);
     if (pushDir.lengthSq() < 0.001) pushDir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     pushDir.normalize();
     pushDir.y = sequence.cinematicVerticalKnockback;
     const result = target.receiveHit(
       this,
-      ultDef.damage,
+      kirin ? totalDamage - sequence.awakenedOpeningDamage : ultDef.damage,
       pushDir.multiplyScalar(sequence.cinematicKnockback),
       true,
       vfx,
       cb,
       false,
-      { hitstun: sequence.cinematicHitstun, ultimateHit: this.gyro ? true : undefined }
+      { hitstun: sequence.cinematicHitstun, ultimateHit: this.gyro || kirin ? true : undefined,
+        groundEnder: kirin, hitstop: kirin ? hebiUltTuning.kirin.hitstop : undefined }
     );
     if (result === 'hit' && this.gyro) target.applyGyroAging();
+    if (result === 'hit' && kirin) {
+      target.groundSlamPending = !target.resistsControl;
+      target.airSuspendTimer = 0;
+      this.stateTimer = hebiUltTuning.kirin.riseLock;
+    }
   }
 
-  private resolveUltimateOpening(vfx: VfxManager, cb: CombatCallbacks) {
+  private hitUltimateAssist(assist: Fighter | undefined, center: THREE.Vector3, radius: number, damage: number,
+    vfx: VfxManager, cb: CombatCallbacks) {
+    if (!assist?.canInterruptAssist || !sphereHitboxIntersectsFighter(center, radius, assist.position, assist.hurtboxScale)) return;
+    if (assist.interruptAssist(vfx, cb)) assist.receiveHit(this, damage, new THREE.Vector3(), true, vfx, cb,
+      false, { environmental: true, detached: true, ultimateHit: true, hitstun: 0.25 });
+  }
+
+  private resolveUltimateOpening(vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
     const target = this.pendingUltTarget;
     if (!target) return;
     const sequence = this.config.ultimateSequence;
     const isTrueUlt = this.pendingUltIsTrue;
+    const hebi = sequence.openingStyle === 'manda_eiso';
+    const mark = this.pendingMandaMark;
+    this.pendingMandaMark = undefined;
+    if (hebi && !isTrueUlt && mark) {
+      vfx.spawnMandaEmerge(mark, this.yaw, hebiUltTuning.manda.radius);
+      vfx.spawnShockwave(mark, 0xbb8bf0, hebiUltTuning.manda.radius, 0.37);
+      vfx.spawnHebiSmoke(mark);
+      this.hitUltimateAssist(enemyAssist, mark, hebiUltTuning.manda.radius, sequence.baseOpeningDamage, vfx, cb);
+    } else if (hebi && isTrueUlt) {
+      const start = this.position.clone().add(new THREE.Vector3(0, 1.47, 0));
+      if (sequence.awakenedOpeningHitbox.shape === 'capsule') {
+        vfx.spawnHebiEiso(start, this.yaw, sequence.awakenedOpeningHitbox.range);
+      }
+    }
     if (this.gyro && !isTrueUlt && this.gyroUltimateName === 'Lesson 5') {
       this.gyro.lesson(sequence.baseOpeningDamage);
       this.pendingUltTarget = null;
@@ -2087,7 +2495,7 @@ export class Fighter {
     const intersects =
       hitboxIntersectsFighter(
         openingHitbox,
-        this.position,
+        mark ?? this.position,
         this.yaw,
         this.combatScale,
         target.position,
@@ -2110,7 +2518,8 @@ export class Fighter {
     const direction = target.position.clone().sub(this.position);
     if (direction.lengthSq() < 0.001) direction.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     direction.normalize();
-    direction.y = sequence.openingVerticalKnockback;
+    direction.y = !isTrueUlt ? sequence.baseOpeningVerticalKnockback ?? sequence.openingVerticalKnockback
+      : sequence.openingVerticalKnockback;
     const result = target.receiveHit(
       this,
       isTrueUlt ? sequence.awakenedOpeningDamage : sequence.baseOpeningDamage,
@@ -2122,9 +2531,10 @@ export class Fighter {
       cb,
       false,
       {
-        guardDamage: sequence.guardDamage,
-        ultimateHit: this.gyro ? true : !isTrueUlt && !!sequence.baseFollowup,
+        guardDamage: mark ? hebiUltTuning.manda.guardDamage : sequence.guardDamage,
+        ultimateHit: this.gyro || hebi ? true : !isTrueUlt && !!sequence.baseFollowup,
         hitstun: isTrueUlt ? sequence.awakenedOpeningHitstun : sequence.baseHitstun,
+        hitstop: mark ? hebiUltTuning.manda.hitstop : undefined,
       }
     );
 
@@ -2147,6 +2557,7 @@ export class Fighter {
       }
       this.pendingUltTarget = null;
       this.stateTimer = sequence.baseRecovery;
+      if (mark && !target.resistsControl) target.airSuspendTimer = 0.17;
       sound.ultimateImpact(this.config.id);
       cb.onImpactFrame(0.05);
       cb.onFovKick(11);
@@ -2156,6 +2567,25 @@ export class Fighter {
       return;
     }
 
+    if (hebi) {
+      if (target.hp <= 0 || this.state !== 'ultimate') {
+        this.pendingUltTarget = null;
+        return;
+      }
+      if (!target.resistsControl && !this.pinConfirmedSkillTarget(target)) {
+        this.applyUltimateWhiffRecovery(true, cb, 'CHIDORI EISŌ INTERROMPIDO!');
+        return;
+      }
+      this.kirinPrepared = this.atmosphericPreparation > 0;
+      this.atmosphericPreparation = 0;
+      if (target.resistsControl) {
+        this.pendingUltTimer = hebiUltTuning.kirin.resistantDelay;
+        this.pendingUltConfirmed = true;
+        this.stateTimer = this.pendingUltTimer;
+        vfx.spawnKirinStorm(this.position, target.position, this.pendingUltTimer, this.kirinPrepared);
+        return;
+      }
+    }
     this.pendingUltTimer = sequence.cinematicDuration * 0.25;
     this.pendingUltConfirmed = true;
     this.stateTimer = this.pendingUltTimer;
@@ -2217,6 +2647,9 @@ export class Fighter {
   private playUltimateCinematicOpening(target: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
     const sequence = this.config.ultimateSequence;
     switch (sequence.cinematicStyle) {
+      case 'kirin':
+        vfx.spawnKirinStorm(this.position, target.position, sequence.cinematicDuration * 0.25, this.kirinPrepared);
+        break;
       case 'gojo_domain':
         vfx.withPower(getRigPower(this.rig), () => vfx.spawnUnlimitedVoid(this.position, 4.5));
         break;
@@ -2260,6 +2693,11 @@ export class Fighter {
     cb.onShake(1.1);
   }
 
+  private gainCombatStorm(amount: number) {
+    const multiplier = this.awakened ? 1 : this.towerFighterEffects?.awakeningStormGainMult ?? 1;
+    this.stormGauge = Math.min(100, this.stormGauge + amount * multiplier);
+  }
+
   public receiveHit(
     attacker: Fighter,
     rawDamage: number,
@@ -2290,6 +2728,10 @@ export class Fighter {
       ultimateHit?: boolean;
     }
   ): 'hit' | 'blocked' | 'parried' | 'ignored' {
+    if ((this.config.splitStormUltimates && this.pendingUltConfirmed && this.state === 'ultimate') ||
+      (this.state === 'captured' && this.grabPartner?.config.splitStormUltimates && this.grabPartner.pendingUltConfirmed)) {
+      return 'ignored';
+    }
     if (this.invulnTimer > 0 && !unblockable) {
       if (cb.onLabContact && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('hitDebug')) {
         console.debug('[Combat Lab] impacto rejeitado: invulnerabilidade', {
@@ -2306,14 +2748,16 @@ export class Fighter {
     this.cancelAcademyWeightLift();
     const budget = hitProperties?.impactBudget;
     const punishesAttacker = !hitProperties?.environmental && !hitProperties?.detached;
+    const confirmedWhiff = this.state === 'attack' && this.attackHitDone &&
+      this.attackTimeline?.finished && !this.attackConnected && !this.attackTimeline.blocked && this.actionRecovery > 0;
 
     // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
       if (this.isParryWindowActive()) {
         sound.parry();
         this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
-        if (!this.awakened && this.stormExhaustionTimer <= 0) {
-          this.stormGauge = Math.min(100, this.stormGauge + 8);
+        if (this.earnsStorm) {
+          this.gainCombatStorm(8);
         }
         this.guard = Math.min(this.maxGuard, this.guard + 25);
         this.invulnTimer = 0.35;
@@ -2332,6 +2776,7 @@ export class Fighter {
         cb.onHitstop(0.1);
         cb.onShake(0.35);
         cb.onToast('PARRY PERFEITO!', '#facc15');
+        if (!hitProperties?.environmental) this.grantCombatInsight(vfx, cb);
         cb.onHit(attacker, this, 0, false, true, true, !!hitProperties?.environmental);
         return 'parried';
       }
@@ -2346,6 +2791,7 @@ export class Fighter {
       this.guard -= guardDamage;
       const chip = budget?.chip ?? Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
       this.hp = Math.max(0, this.hp - chip);
+      if (this.hp === 0) this.insightRemaining = 0;
       this.velocity.addScaledVector(impulse, 0.22);
       if (punishesAttacker && attacker.state === 'attack') attacker.attackConnected = false;
       if (this.guard <= 0) {
@@ -2399,6 +2845,7 @@ export class Fighter {
     if (this.state === 'ultimate' && this.pendingUltTarget && !this.pendingUltConfirmed) {
       this.pendingUltTarget = null;
       this.pendingUltTimer = 0;
+      this.pendingMandaMark = undefined;
     }
 
     // Direct Hit with Sparking! Zero Combo Damage Scaling & Anti-Infinite Protection!
@@ -2413,12 +2860,20 @@ export class Fighter {
     const scaleMult = hitProperties?.throwRelease ? 1 : isUltHit
       ? Math.max(0.75, rawScale) // Garante pelo menos 75% do dano da Ult mesmo no fim de combos longos
       : Math.max(0.35, rawScale);
-    const finalDamage = Math.max(
+    const nominalDamage = Math.max(
       budget ? 0 : 8,
       (budget ? Math.floor : Math.round)(rawDamage * scaleMult * (hitProperties?.damageMultiplier ?? 1))
     );
+    const channel = this.rebirthChannel ? this.activeSkillCast?.definition.regeneration : undefined;
+    const finalDamage = channel ? Math.round(nominalDamage * (1 - channel.damageReduction)) : nominalDamage;
+    if (confirmedWhiff && attacker.awakened && attacker.hebi && punishesAttacker &&
+      ((attacker.state === 'attack' && !attacker.predictiveM1) ||
+        (attacker.state === 'skill' && !attacker.activeSkillCast?.insightEnhanced)) && !hitProperties?.ultimateHit) {
+      attacker.grantCombatInsight(vfx, cb);
+    }
 
     this.hp = Math.max(0, this.hp - finalDamage);
+    if (this.hp === 0) this.insightRemaining = 0;
     this.groundSlamPending = false;
     this.isBlocking = false;
     this.counterWindowTimer = 0;
@@ -2426,12 +2881,16 @@ export class Fighter {
     this.comboStep = 0;
     this.comboResetTimer = 0;
     this.currentAttackStep = null;
-    this.pendingSkillCast = null;
-    this.pendingSkillContacts = null;
 
     const triggeredRecovery = hitProperties?.forceRecovery ||
       (!isUltHit && !hitProperties?.throwRelease &&
         (this.hitsTakenInCombo >= COMBO_RECOVERY_HIT_LIMIT || this.comboLockElapsed + 1e-8 >= COMBO_RECOVERY_TIME_LIMIT));
+    const maintainChannel = channel && this.hp > 0 && !isHeavy && !unblockable &&
+      !hitProperties?.throwRelease && !triggeredRecovery;
+    if (!maintainChannel) {
+      this.pendingSkillCast = null;
+      this.pendingSkillContacts = null;
+    }
     if (triggeredRecovery) {
       this.hitsTakenInCombo = 0;
       this.comboRecoveryResetTimer = 0;
@@ -2450,13 +2909,18 @@ export class Fighter {
       cb.onHitstop(0.1);
       cb.onShake(0.65);
       cb.onToast('RECUPERAÇÃO!', '#e0f2fe');
-    } else if (!(hitProperties?.preserveGroundKnockdown && this.onGround && this.state === 'knockdown')) {
+    } else if (!maintainChannel && !(hitProperties?.preserveGroundKnockdown && this.onGround && this.state === 'knockdown')) {
       this.velocity.copy(impulse);
-      if (impulse.y > 2) this.onGround = false;
-      this.state = isHeavy ? 'knockdown' : 'hitstun';
+      if (this.resistsControl) {
+        this.velocity.multiplyScalar(BOSS_CONTROL_KNOCKBACK_MULT).setY(Math.min(0, this.velocity.y));
+        this.airSuspendTimer = 0;
+      }
+      if (this.velocity.y > 2) this.onGround = false;
+      this.state = isHeavy && !this.resistsControl ? 'knockdown' : 'hitstun';
       this.stateTimer =
         hitProperties?.hitstun ??
         (isHeavy ? 0.72 : attacker.config.frameData.hitstunLight);
+      if (this.resistsControl) this.stateTimer = Math.min(BOSS_CONTROL_MAX_HITSTUN, this.stateTimer);
     }
 
     // Cadência ABA / Hinokami 2: atacante ganha ~2x mais que o defensor; Ultimates não geram barra
@@ -2471,11 +2935,11 @@ export class Fighter {
       const meterMult = dmgFactor * comboScale * (budget?.share ?? 1);
       const heavyMeter = budget?.heavy ?? isHeavy;
 
-      if (!hitProperties?.environmental && !attacker.awakened && attacker.stormExhaustionTimer <= 0) {
-        attacker.stormGauge = Math.min(100, attacker.stormGauge + (heavyMeter ? 4.0 : 2.2) * meterMult);
+      if (!hitProperties?.environmental && attacker.earnsStorm) {
+        attacker.gainCombatStorm((heavyMeter ? 4.0 : 2.2) * meterMult);
       }
-      if (!this.awakened && this.stormExhaustionTimer <= 0) {
-        this.stormGauge = Math.min(100, this.stormGauge + (heavyMeter ? 1.8 : 1.0) * meterMult);
+      if (this.earnsStorm) {
+        this.gainCombatStorm((heavyMeter ? 1.8 : 1.0) * meterMult);
       }
     }
 
@@ -2571,7 +3035,7 @@ export class Fighter {
     if (this.assistEntry) return true;
     const action = this.pendingAssistConfig;
     return this.state === 'skill' && !!action &&
-      this.assistActionHitIndex < (action.secondHitDelay === undefined ? 1 : 2);
+      this.assistActionHitIndex < (action.action === 'hebi_dragon_barrage' ? hebiDragonCount : action.secondHitDelay === undefined ? 1 : 2);
   }
 
   public clearAssistAction() {
@@ -2655,6 +3119,16 @@ export class Fighter {
     if (!target) return;
     const assist = this.pendingAssistConfig ?? this.config.assistConfig;
     this.assistActionElapsed += dt;
+    if (assist.action === 'hebi_dragon_barrage') {
+      const interval = assist.active / (hebiDragonCount - 1);
+      while (this.assistActionHitIndex < hebiDragonCount &&
+        this.assistActionElapsed + 1e-8 >= assist.startup + this.assistActionHitIndex * interval) {
+        if (this.assistActionHitIndex === 0) this.faceTarget(target);
+        fireHebiDragon(this, vfx, this.assistActionHitIndex++, Math.round(assist.damage * this.damageMult), true);
+      }
+      if (this.assistActionElapsed >= assist.startup + assist.active + assist.recovery) this.clearAssistAction();
+      return;
+    }
     const hitCount = assist.secondHitDelay === undefined ? 1 : 2;
     const actionDuration =
       assist.startup + (assist.secondHitDelay ?? 0) + assist.active + assist.recovery;
@@ -2773,12 +3247,12 @@ export class Fighter {
     this.position.z = nz * maxR;
 
     const inHitReaction = this.state === 'hitstun' || this.state === 'knockdown';
-    if (inHitReaction && outwardSpeed >= 14.5 && this.wallSplatCooldown <= 0) {
+    if (inHitReaction && this.invulnTimer <= 0 && outwardSpeed >= 14.5 && this.wallSplatCooldown <= 0) {
       this.wallSplatCooldown = 2.8;
       const wallPos = new THREE.Vector3(
         nx * (this.arenaRadius - 0.25),
         Math.max(1.5, this.position.y + 1.5),
-        nz * (ARENA_RADIUS - 0.25)
+        nz * (this.arenaRadius - 0.25)
       );
       const wallYaw = Math.atan2(-nx, -nz);
       vfx.spawnWallSplat(wallPos, wallYaw, 0xf97316);
@@ -2812,16 +3286,20 @@ export class Fighter {
 
   public update(dt: number, vfx: VfxManager, cb: CombatCallbacks, opponent?: Fighter, enemyAssist?: Fighter) {
     this.elapsed += dt;
+    if (this.hebi) this.hebi.insightLock = Math.max(0, this.hebi.insightLock - dt);
+    const heldByHebi = this.state === 'captured' && this.grabIsSkillCapture && this.grabPartner !== null;
     if (this.finisherWakeupGrace > 0 && this.state !== 'knockdown' && this.state !== 'hitstun' && this.state !== 'getup') {
       this.finisherWakeupGrace = Math.max(0, this.finisherWakeupGrace - dt);
     }
     this.blockstunTimer = Math.max(0, this.blockstunTimer - dt);
-    this.updateGrab(dt, vfx, cb, opponent);
-    this.gyroAging = Math.max(0, this.gyroAging - dt);
-    if (opponent) this.gyro?.update(dt, opponent, vfx, cb, enemyAssist);
-    if (this.m1ChainTarget?.canAct()) this.m1ChainTarget = null;
-    this.updateAssistAction(dt, vfx, cb);
-    this.updateAssistEntry(dt, vfx);
+    if (!heldByHebi) {
+      this.updateGrab(dt, vfx, cb, opponent);
+      this.gyroAging = Math.max(0, this.gyroAging - dt);
+      if (opponent) this.gyro?.update(dt, opponent, vfx, cb, enemyAssist);
+      if (this.m1ChainTarget?.canAct()) this.m1ChainTarget = null;
+      this.updateAssistAction(dt, vfx, cb);
+      this.updateAssistEntry(dt, vfx);
+    }
 
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.state === 'roll') {
@@ -2833,6 +3311,16 @@ export class Fighter {
     if (this.vanishCooldown > 0) this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
     if (this.wallSplatCooldown > 0) this.wallSplatCooldown = Math.max(0, this.wallSplatCooldown - dt);
     if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    if (this.hp <= 0) this.insightRemaining = 0;
+    else if (this.insightRemaining > 0) {
+      this.insightRemaining = this.insightRemaining > dt + 1e-8 ? this.insightRemaining - dt : 0;
+      if (this.insightRemaining === 0) cb.onToast('COMBAT INSIGHT EXPIROU', '#cbd5e1');
+    }
+    if (this.hp <= 0) this.atmosphericPreparation = 0;
+    else if (this.atmosphericPreparation > 0) {
+      this.atmosphericPreparation = Math.max(0, this.atmosphericPreparation - dt);
+      if (this.atmosphericPreparation === 0) cb.onToast('PREPARAÇÃO ATMOSFÉRICA EXPIROU', '#bfdbfe');
+    }
     if (this.counterWindowTimer > 0) this.counterWindowTimer = Math.max(0, this.counterWindowTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
@@ -2842,13 +3330,13 @@ export class Fighter {
       this.launchCeilingTimer = Math.max(0, this.launchCeilingTimer - dt);
       if (this.launchCeilingTimer === 0) this.launchCeilingY = Number.POSITIVE_INFINITY;
     }
-    if (this.comboRecoveryResetTimer > 0) {
+    if (!heldByHebi && this.comboRecoveryResetTimer > 0) {
       this.comboRecoveryResetTimer -= dt;
       if (this.comboRecoveryResetTimer <= 0 && this.state !== 'hitstun' && this.state !== 'knockdown') {
         this.hitsTakenInCombo = 0;
       }
     }
-    if (this.hitsTakenInCombo > 0 && (this.state === 'hitstun' || this.state === 'knockdown')) {
+    if (this.hitsTakenInCombo > 0 && (heldByHebi || this.state === 'hitstun' || this.state === 'knockdown')) {
       this.comboLockElapsed += dt;
     } else {
       this.comboLockElapsed = 0;
@@ -2888,13 +3376,47 @@ export class Fighter {
         this.awakeningTimer = 0;
         this.stormExhaustionTimer = 4.0;
         this.rig.setAwakened(false);
+        if (this.hebi) {
+          this.insightRemaining = 0;
+          this.hebi.gliding = false;
+        }
       }
+    }
+
+    if (heldByHebi) {
+      this.rig.root.position.copy(this.position);
+      this.rig.root.rotation.y = this.yaw;
+      this.animateRig(dt);
+      return;
     }
 
     if (this.state === 'skill') {
       const previousElapsed = this.skillElapsed;
       const previousPhase = skillPoseTime(previousElapsed, this.skillStartup);
       this.skillElapsed += dt;
+      const cast = this.pendingSkillCast;
+      const charge = cast?.definition.charge;
+      const approach = cast?.definition.approachStartup;
+      if (cast?.airborne && cast.definition.hoverStartup && !this.onGround) this.velocity.y = Math.max(this.velocity.y, -0.6);
+      if (approach && !cast?.charging && opponent && previousElapsed < this.skillStartup) {
+        const windupTime = Math.min(dt, this.skillStartup - previousElapsed);
+        this.turnDuringWindup(opponent, approach.turnRate, windupTime);
+        this.moveSkillBody(opponent, approach.distance * windupTime / this.skillStartup, windupTime);
+        const airTrack = approach.airTrack;
+        if (cast?.airborne && !this.onGround && !opponent.onGround && airTrack &&
+          this.position.distanceToSquared(opponent.position) <= airTrack.gap ** 2) {
+          const gap = opponent.position.y - this.position.y;
+          this.velocity.y = THREE.MathUtils.clamp(opponent.velocity.y + gap * 5, -airTrack.speed, airTrack.speed);
+        }
+      }
+      if (cast?.charging && charge) {
+        const releaseAt = cast.charging.auto ? charge.tapReleaseTime ?? charge.minimum : charge.maximum;
+        if (this.skillElapsed + 1e-8 >= releaseAt) this.releaseSkill(cast.charging.slot);
+      } else if (cast?.boost && charge && !approach && opponent && previousElapsed < this.skillStartup) {
+        const windupTime = Math.min(dt, this.skillStartup - previousElapsed);
+        this.turnDuringWindup(opponent, charge.turnRate, windupTime);
+        this.moveSkillBody(opponent, charge.advanceDistance * windupTime / this.skillStartup, windupTime);
+      }
       const choreography = itadoriSkillChoreography[this.activeSkillId] ??
         (this.config.id === 'gojo' && !this.pendingAssistConfig ? gojoSkillChoreography[this.activeSkillId] : undefined);
       if (choreography && opponent && this.hp > 0 && opponent.hp > 0) {
@@ -2908,13 +3430,22 @@ export class Fighter {
     }
 
     // Real Frame Data for Skills: fire Active effect when Skill Startup completes!
-    if (this.state !== 'skill') this.pendingSkillCast = null;
+    if (this.state !== 'skill' || this.hp <= 0) {
+      this.pendingSkillCast = null;
+      this.activeSkillCast = null;
+      this.skillAdvance = null;
+      this.skillMotionActive = false;
+    }
     if (this.pendingSkillCast) {
-      if (this.skillElapsed >= this.skillStartup && opponent) {
+      if (!this.pendingSkillCast.charging && this.skillElapsed + 1e-8 >= this.skillStartup && opponent) {
         const cast = this.pendingSkillCast;
         this.pendingSkillCast = null;
         this.executeSkillEffect(cast, opponent, vfx, cb, enemyAssist);
       }
+    }
+    if (this.skillAdvance && (!this.skillAdvance(dt) || this.state !== 'skill')) {
+      this.skillAdvance = null;
+      this.skillMotionActive = false;
     }
     if (this.state === 'skill' && this.activeSkillId === 'valkyrie_ride' && !this.pendingSkillCast) {
       this.gyro?.advanceMountRush(this.skillElapsed - this.skillStartup);
@@ -2942,10 +3473,16 @@ export class Fighter {
       }
     }
     if (this.pendingUltTimer > 0) {
+      if (this.activeSkillId === 'hebi_kirin' && !this.pendingUltConfirmed && this.pendingUltTarget) {
+        const elapsed = this.skillStartup - this.pendingUltTimer;
+        const aimStep = Math.min(dt, hebiUltTuning.kirin.aimTime - elapsed);
+        if (aimStep > 0) this.turnDuringWindup(this.pendingUltTarget, hebiUltTuning.kirin.aimRate, aimStep);
+      }
       this.pendingUltTimer -= dt;
-      if (this.pendingUltTimer <= 0) {
-        if (this.pendingUltConfirmed) this.detonateUltimate(vfx, cb);
-        else this.resolveUltimateOpening(vfx, cb);
+      if (this.pendingUltTimer <= 1e-8) {
+        this.pendingUltTimer = 0;
+        if (this.pendingUltConfirmed) this.detonateUltimate(vfx, cb, enemyAssist);
+        else this.resolveUltimateOpening(vfx, cb, enemyAssist);
       }
     }
 
@@ -3086,7 +3623,8 @@ export class Fighter {
     } else {
       this.getupElapsed = 0;
     }
-    const canCollideWithBody = !!this.committedSkill || this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
+    const canCollideWithBody = !!this.committedSkill || !!this.chargeStatus ||
+      this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
       this.state === 'jump' || (this.state === 'ultimate' && this.gyro?.mounted) || this.appliedGroundBrake;
     if (this.stateTimer > 0) {
       this.stateTimer -= dt;
@@ -3128,11 +3666,20 @@ export class Fighter {
     if (this.position.y > 0.01) {
       this.onGround = false;
     }
+    const wings = this.hebi;
+    if (wings) {
+      if (this.position.y > 0.10) wings.groundedReady = false;
+      wings.gliding = this.awakened && this.hp > 0 && this.glideHeld && this.state === 'jump' &&
+        !this.onGround && this.velocity.y <= 0 && wings.glideRemaining > 1e-8;
+      if (wings.gliding) wings.glideRemaining = Math.max(0, wings.glideRemaining - dt);
+      if (this.state !== 'dash') this.wingDashActive = false;
+    }
 
     // Physics integration: natural gravity, only briefly softened during connected air combos
     if (!this.onGround && !(this.state === 'attack' && this.attackGroundHop && this.attackElapsed < this.attackStartup)) {
-      const gravMult = this.airSuspendTimer > 0 ? 0.35 : 1.0;
+      const gravMult = wings?.gliding ? wings.config.glideGravity : this.airSuspendTimer > 0 ? 0.35 : 1.0;
       this.velocity.y += GRAVITY * this.gravityMultiplier * gravMult * dt;
+      if (wings?.gliding) this.velocity.y = Math.max(this.velocity.y, -wings.config.glideFallSpeed);
     }
     if (opponent && canCollideWithBody) {
       const scale = (this.combatScale + opponent.combatScale) * 0.5;
@@ -3194,6 +3741,7 @@ export class Fighter {
 
     this.resolveArenaWallCollision(vfx, cb, opponent);
     this.clampToArena();
+    if (wings && this.onGround && !wings.groundedReady) wings.land();
 
     // Update 3D Guard Shield visual
     this.guardShield.visible = this.isBlocking;
@@ -3278,6 +3826,17 @@ export class Fighter {
     this.clampToArena();
   }
 
+  private moveSkillBody(opponent: Fighter, distance: number, dt: number): boolean {
+    const speed = distance / dt;
+    const motion = this.attackMotionVelocity.set(Math.sin(this.yaw) * speed, 0, Math.cos(this.yaw) * speed);
+    const scale = (this.combatScale + opponent.combatScale) * 0.5;
+    limitBodyApproach(this.position, motion, opponent.position, 1.35 * scale, 1.65 * scale, dt);
+    this.position.addScaledVector(motion, dt);
+    const wall = Math.hypot(this.position.x, this.position.z) > this.arenaRadius - 1.2;
+    if (wall) this.clampToArena();
+    return wall;
+  }
+
   /** Smooth 60fps dead-reckoning interpolation, animation & guard shield sync for Online Guest rendering. */
   public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
     this.elapsed += dt;
@@ -3337,9 +3896,11 @@ export class Fighter {
   }
 
   private comboStepData(): ComboStepData {
-    const steps = this.comboAerial && this.config.aerialCombo
-      ? this.config.aerialCombo
-      : this.config.attackRoutes[this.comboRoute].steps;
+    const insight = this.m1Awakened ? this.hebi?.config.insight : this.config.combatInsight;
+    if (insight && this.comboStep === 1 && this.predictiveM1) return insight.starter;
+    const aerial = (this.m1Awakened ? this.config.awakenedAerialCombo : undefined) ?? this.config.aerialCombo;
+    const routes = (this.m1Awakened ? this.config.awakenedAttackRoutes : undefined) ?? this.config.attackRoutes;
+    const steps = this.comboAerial && aerial ? aerial : routes[this.comboRoute].steps;
     return steps[this.comboStep - 1];
   }
 
@@ -3418,6 +3979,32 @@ export class Fighter {
   }
 
   private animateRig(dt: number) {
+    if (this.rig.insightEyes) this.rig.insightEyes.visible = this.hp > 0 &&
+      (this.insightRemaining > 0 || (this.state === 'attack' && this.comboStep === 1 && this.predictiveM1));
+    const foldedWings = this.state === 'skill' && this.activeSkillId === 'hebi_rebirth';
+    const wingMotion = this.wingDashActive || this.hebi?.gliding ? -1
+      : this.state === 'attack' ? Math.sin(this.attackElapsed * 19) : Math.sin(this.elapsed * 4) * 0.17;
+    this.rig.updateHebiForm?.(this.stormGauge, this.hp > 0 && this.awakened, wingMotion, foldedWings);
+    this.rig.updateMandaMarker?.(this.mandaMark, this.position, this.yaw, hebiUltTuning.manda.radius, this.skillElapsed);
+    if (this.rig.updateHebiSkillVisuals) {
+      const charging = this.chargeWindow !== undefined;
+      const skilling = this.state === 'skill' && this.hp > 0;
+      const mounted = skilling && this.activeSkillId === 'hebi_serpent_rush' && this.skillMotionActive;
+      const chidoriFlash = skilling && (this.activeSkillId === 'hebi_onyx' || (this.activeSkillId === 'hebi_chidori' &&
+        (charging || (!!this.releasedChargeTier && this.skillElapsed <= this.skillStartup + 0.12))));
+      this.rig.updateHebiSkillVisuals(chidoriFlash, mounted, this.skillElapsed, this.activeSkillId === 'hebi_onyx');
+      const pose = skilling || this.state === 'ultimate' ? hebiSkillPose(this.activeSkillId) : undefined;
+      if (pose) {
+        const phase = charging ? -0.35 : mounted ? 0.2 : skillPoseTime(this.skillElapsed, this.skillStartup);
+        animatePoseAt(this.rig, pose, phase, dt);
+        if (charging && this.velocity.lengthSq() > 0.25) {
+          const swing = Math.sin(this.elapsed * 13) * 0.36;
+          this.rig.leftLeg.rotation.x = swing;
+          this.rig.rightLeg.rotation.x = -swing;
+        }
+        return;
+      }
+    }
     this.updateDrillSpiral(dt);
     const reworked = this.state === 'skill' && reworkedPose(this.activeSkillId);
     if (reworked) {
@@ -3465,6 +4052,10 @@ export class Fighter {
       this.wasRollingVisual = false;
     }
     const grab = this.grabStyle && FIGHTER_CONFIGS[this.grabStyle].grab;
+    if (this.state === 'captured' && this.grabIsSkillCapture && this.grabStyle === 'sasuke') {
+      animatePoseAt(this.rig, hebiCapturedPose, Math.min(1, this.grabElapsed / hebiTuning.predator.capture), dt);
+      return;
+    }
     if (grab && this.grabPhase && (this.state === 'grab' || this.state === 'captured')) {
       const keys = this.state === 'captured' ? grab.defender :
         this.grabPhase === 'attempt' ? grab.windup : this.grabPhase === 'throw' ? grab.attacker : grab.recovery;
