@@ -72,6 +72,7 @@ export interface Projectile {
 
 export class VfxManager {
   private scene: THREE.Scene;
+  private particleScale = 1;
   private items: VfxItem[] = [];
   public projectiles: Projectile[] = [];
   public onFxSpawn?: (payload: FxEventPayload) => void;
@@ -93,6 +94,10 @@ export class VfxManager {
       this.scene.add(light);
       this.lightPool.push({ light, age: 1, maxAge: 1, peakIntensity: 0 });
     }
+  }
+
+  public setParticleScale(scale: number) {
+    this.particleScale = Math.max(0.25, Math.min(1, scale));
   }
 
   private emitFx(payload: FxEventPayload) {
@@ -318,14 +323,15 @@ export class VfxManager {
   }
 
   public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10) {
-    count = Math.max(0, Math.floor(count));
-    if (count === 0) return;
-    this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: count });
-    const index = this.sparkPool.findIndex((burst) => burst.capacity >= count);
+    const originalCount = Math.max(0, Math.floor(count));
+    if (originalCount === 0) return;
+    this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: originalCount });
+    const scaledCount = Math.max(2, Math.round(originalCount * this.particleScale));
+    const index = this.sparkPool.findIndex((burst) => burst.capacity >= scaledCount);
     const burst = index >= 0
       ? this.sparkPool.splice(index, 1)[0]
-      : new HitSparkBurst(this.sparkGeometry, Math.max(32, count));
-    burst.reset(pos, color, count);
+      : new HitSparkBurst(this.sparkGeometry, Math.max(32, scaledCount));
+    burst.reset(pos, color, scaledCount);
     this.scene.add(burst.mesh);
 
     this.items.push({
@@ -854,6 +860,7 @@ export class VfxManager {
   }
 
   public spawnAfterimage(pos: THREE.Vector3, yaw: number, color: number) {
+    if (this.particleScale < 0.5) return;
     this.emitFx({ fx: 'afterimage', x: pos.x, y: pos.y, z: pos.z, yaw, color });
     const mat = createEnergyShaderMaterial(color, 0xffffff, 1.3);
     const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.25, 4, 8), mat);

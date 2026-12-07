@@ -22,6 +22,7 @@ import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, KirinCinematicSnapshot, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
 import { createAnimeComposer } from '../rendering/techArt';
+import { GameSettings, loadSettings, resolveGraphicsProfile, triggerHaptic } from './settings';
 import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
 import { getPortraitUrl } from '../ui/portraits';
 import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptFighterContact, sweptHitboxIntersectsFighter, sweptSphereContact } from '../combat/hitboxes';
@@ -335,6 +336,13 @@ export class BattleGame {
   private showcaseP2Flash = 0;
   private titleStageMode = false;
   private reducedEffects = false;
+  private usePostFx = true;
+  private maxPixelRatio = 2;
+  private reduceFlashes = false;
+  private reduceMotion = false;
+  private hapticsEnabled = true;
+  private analogMove = { x: 0, y: 0 };
+  public onTouchReset?: () => void;
   private p1PedestalRing!: THREE.Mesh;
   private p2PedestalRing!: THREE.Mesh;
   private armoryFocusId: FighterId | null = null;
@@ -382,6 +390,7 @@ export class BattleGame {
     buildArena(this.scene);
     this.initShowcaseStage();
     this.postFx = createAnimeComposer(this.renderer, this.scene, this.camera);
+    this.applySettings(loadSettings());
     this.vfx = new VfxManager(this.scene);
     this.vfx.onFxSpawn = (payload) => {
       if (this.matchMode === 'online_host' && this.net) {
@@ -581,6 +590,109 @@ export class BattleGame {
 
   public setReducedEffects(reduced: boolean) {
     this.reducedEffects = reduced;
+    this.reduceMotion = reduced;
+  }
+
+  public applySettings(settings: GameSettings) {
+    const profile = resolveGraphicsProfile(settings.graphics);
+    this.maxPixelRatio = profile.maxPixelRatio;
+    this.usePostFx = profile.postFx;
+    this.reduceFlashes = settings.reduceFlashes;
+    this.reduceMotion = settings.reduceMotion;
+    this.reducedEffects = settings.reduceMotion;
+    this.hapticsEnabled = settings.haptics;
+    this.vfx.setParticleScale(profile.particleScale);
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const height = typeof window !== 'undefined' ? window.innerHeight : 720;
+    this.renderer.setPixelRatio(Math.min(dpr, this.maxPixelRatio));
+    this.renderer.setSize(width, height, false);
+    this.postFx.resize(width, height);
+
+    const shadowChanged = this.renderer.shadowMap.enabled !== profile.shadows;
+    this.renderer.shadowMap.enabled = profile.shadows;
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.DirectionalLight && obj.castShadow) {
+        if (obj.shadow.mapSize.width !== profile.shadowMapSize) {
+          obj.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+          obj.shadow.map?.dispose();
+          obj.shadow.map = null;
+        }
+      }
+    });
+    if (shadowChanged || profile.shadows) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (this.reduceFlashes) {
+      this.impactFrameTimer = 0;
+      this.hud.impactFrame?.classList.add('hidden');
+    }
+  }
+
+  public setAnalogMove(x: number, y: number) {
+    this.analogMove.x = Math.max(-1, Math.min(1, x));
+    this.analogMove.y = Math.max(-1, Math.min(1, y));
+  }
+
+  public triggerActionDown(action: GameAction) {
+    const code = this.keybinds[action];
+    if (!code) return;
+    if (action.startsWith('move')) {
+      this.keys.add(code);
+      return;
+    }
+    this.handleActionDown(code);
+  }
+
+  public triggerActionUp(action: GameAction) {
+    const code = this.keybinds[action];
+    if (!code) return;
+    this.handleActionUp(code);
+  }
+
+  public isMatchRunning(): boolean {
+    return this.running && !this.matchEnded && !this.onlineDisconnectPaused && this.p1 !== null && this.p2 !== null;
+  }
+
+  public isRoundTransitioning(): boolean {
+    return this.roundTransitionTimer > 0;
+  }
+
+  public getLocalTouchHudState() {
+    const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+    const slot = this.matchMode === 'online_guest' ? 1 : 0;
+    if (!local || !this.running) return null;
+    const skills = local.activeSkills.map((s, idx) => ({
+      name: s.hudName ?? s.name,
+      cooldown: Math.max(0, local.skillCooldowns[idx] ?? 0),
+    }));
+    const storm = local.stormGauge;
+    const awakened = local.awakened;
+    const canAwaken = !awakened && !local.config.formsPending && storm >= 100;
+    const ultCost = local.config.splitStormUltimates
+      ? (awakened ? 0 : local.config.splitStormUltimates.standardCost)
+      : (awakened ? 0 : 100);
+    const canUltimate = !local.config.ultimatesPending && (awakened || storm >= ultCost);
+    const assistCharges = this.assistCharges[slot] ?? 0;
+    const assistNextSec = assistCharges < ASSIST_CHARGE_LIMIT
+      ? Math.max(0, Math.ceil(ASSIST_RECHARGE_SECONDS - (this.assistRecharge[slot] ?? 0)))
+      : 0;
+    return {
+      skills,
+      storm,
+      awakened,
+      canAwaken,
+      canUltimate,
+      assistCharges,
+      assistNextSec,
+      blocking: local.state === 'block',
+    };
+  }
+
+  private renderScene() {
+    if (this.usePostFx) this.postFx.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   public setMenuShowcase(
@@ -1729,14 +1841,15 @@ export class BattleGame {
           this.comboDamage = 0;
           this.comboTimer = 0;
         }
-        if (msg.shake) this.shakeIntensity = Math.max(this.shakeIntensity, msg.shake);
+        if (msg.shake) this.shakeIntensity = Math.max(this.shakeIntensity, this.reduceMotion ? msg.shake * 0.2 : msg.shake);
         if (msg.hitstop) this.hitstopTimer = Math.max(this.hitstopTimer, msg.hitstop);
-        if (msg.fovKick) this.fovKick = Math.max(this.fovKick, msg.fovKick);
-        if (msg.impactFrame) {
+        if (msg.fovKick) this.fovKick = Math.max(this.fovKick, this.reduceMotion ? Math.min(4, msg.fovKick * 0.25) : msg.fovKick);
+        if (msg.impactFrame && !this.reduceFlashes) {
           this.impactFrameTimer = Math.max(this.impactFrameTimer, msg.impactFrame);
           this.hud.impactFrame?.classList.remove('hidden');
         }
         if (msg.finisherSlot !== undefined) {
+          triggerHaptic(25, this.hapticsEnabled);
           sound.finisher((msg.finisherSlot === 0 ? this.p1 : this.p2).config.finisherTone);
           this.comboCameraHold = 0.32;
         }
@@ -2112,9 +2225,11 @@ export class BattleGame {
     window.addEventListener(
       'resize',
       () => {
+        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
-        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(dpr, this.maxPixelRatio));
+        this.renderer.setSize(window.innerWidth, window.innerHeight, false);
         this.postFx.resize(window.innerWidth, window.innerHeight);
       },
       { signal }
@@ -2283,14 +2398,16 @@ export class BattleGame {
     if (this.assistRescue) return;
     if (code === kb.lockon) {
       this.lockedOn = !this.lockedOn;
-      if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `LOCK-ON: ${this.lockedOn ? 'ON' : 'OFF'}`;
+      if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `TRAVAR MIRA: ${this.lockedOn ? 'LIGADO' : 'LIVRE'}`;
     } else if (code === kb.jump) {
       this.keys.add(kb.jump);
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
       else this.p1.jump();
     } else if (code === kb.dash) {
-      const lateral = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
-      const forwardHeld = this.keys.has(kb.moveUp) && !this.keys.has(kb.moveDown);
+      const keyLateral = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
+      const analogLateral = this.analogMove.x > 0.35 ? 1 : this.analogMove.x < -0.35 ? -1 : 0;
+      const lateral = keyLateral !== 0 ? keyLateral : analogLateral;
+      const forwardHeld = (this.keys.has(kb.moveUp) && !this.keys.has(kb.moveDown)) || this.analogMove.y < -0.55;
       const applyMirror = this.matchMode !== 'online_guest';
       const mv = this.getMoveVector(applyMirror, !this.lockedOn);
       const neutral = mv.lengthSq() < 0.01;
@@ -2428,20 +2545,26 @@ export class BattleGame {
       onMeleeFinisher: (attacker) => {
         if (attacker.comboStep < 2) return;
         sound.finisher(attacker.config.finisherTone);
+        triggerHaptic(25, this.hapticsEnabled);
         this.comboCameraHold = 0.32;
         emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1 });
       },
       onImpactFrame: (duration = 0.07) => {
-        this.impactFrameTimer = Math.max(this.impactFrameTimer, duration);
-        this.hud.impactFrame?.classList.remove('hidden');
+        if (!this.reduceFlashes) {
+          this.impactFrameTimer = Math.max(this.impactFrameTimer, duration);
+          this.hud.impactFrame?.classList.remove('hidden');
+        }
         emitFeel({ impactFrame: duration });
       },
       onFovKick: (amount) => {
-        this.fovKick = Math.max(this.fovKick, amount);
+        const applied = this.reduceMotion ? Math.min(4, amount * 0.25) : amount;
+        this.fovKick = Math.max(this.fovKick, applied);
         emitFeel({ fovKick: amount });
       },
       onShake: (amount) => {
-        this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+        const applied = this.reduceMotion ? amount * 0.2 : amount;
+        this.shakeIntensity = Math.max(this.shakeIntensity, applied);
+        triggerHaptic(amount >= 0.6 ? 25 : 12, this.hapticsEnabled);
         emitFeel({ shake: amount });
       },
       onHitstop: (duration) => {
@@ -2693,6 +2816,10 @@ export class BattleGame {
   }
 
   public stopMatch() {
+    this.analogMove.x = 0;
+    this.analogMove.y = 0;
+    this.keys.clear();
+    this.onTouchReset?.();
     this.stopLabRecording();
     this.labViewer?.hide();
     this.labDataElement?.classList.add('hidden');
@@ -2906,8 +3033,8 @@ export class BattleGame {
   }
 
   private getComboRoute(): ComboRoute {
-    if (this.keys.has(this.keybinds.moveUp)) return 'up';
-    if (this.keys.has(this.keybinds.moveDown)) return 'down';
+    if (this.keys.has(this.keybinds.moveUp) || this.analogMove.y < -0.55) return 'up';
+    if (this.keys.has(this.keybinds.moveDown) || this.analogMove.y > 0.55) return 'down';
     return 'neutral';
   }
 
@@ -2930,6 +3057,9 @@ export class BattleGame {
     if (this.keys.has(this.keybinds.moveDown)) this._moveDir.sub(this._camForward);
     if (this.keys.has(this.keybinds.moveRight)) this._moveDir.add(this._camRight);
     if (this.keys.has(this.keybinds.moveLeft)) this._moveDir.sub(this._camRight);
+    if (Math.abs(this.analogMove.y) > 0.01) this._moveDir.addScaledVector(this._camForward, -this.analogMove.y);
+    if (Math.abs(this.analogMove.x) > 0.01) this._moveDir.addScaledVector(this._camRight, this.analogMove.x);
+    if (this._moveDir.lengthSq() > 1) this._moveDir.normalize();
     if (applyMirror && this.mirrorMovementInverted) this._moveDir.negate();
     return this._moveDir;
   }
@@ -4254,10 +4384,13 @@ export class BattleGame {
     this.lastTime = now;
 
     if (this.onlineDisconnectPaused) {
+      this.analogMove.x = 0;
+      this.analogMove.y = 0;
+      this.onTouchReset?.();
       this.simulationAccumulator = 0;
       this.updateReconnectOverlay();
       this.updateCamera(dt);
-      this.postFx.composer.render();
+      this.renderScene();
       return;
     }
 
@@ -4266,7 +4399,7 @@ export class BattleGame {
       this.updateHud(frameDt);
       this.vfx.updateEffects(clockDt);
       this.updateCamera(frameDt);
-      this.postFx.composer.render();
+      this.renderScene();
       return;
     }
 
@@ -4297,7 +4430,7 @@ export class BattleGame {
         this.vfx.updateEffects(isKirin ? 0 : clockDt);
         if (labClock) this.updateHud(frameDt);
         this.updateCamera(frameDt);
-        this.postFx.composer.render();
+        this.renderScene();
         return;
       }
     }
@@ -4363,7 +4496,7 @@ export class BattleGame {
     this.updateShowcase(dt);
     this.vfx.updateEffects(isKirin ? dt : this.cinematicTimer > 0 && !step ? clockDt * 0.25 : clockDt);
     this.updateCamera(frameDt);
-    this.postFx.composer.render();
+    this.renderScene();
   };
 
   public dispose() {

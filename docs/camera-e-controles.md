@@ -78,3 +78,31 @@ No Selo nível 2, mantenha o comando de pulo pressionado durante a queda para pl
 O atalho de Ultimate (`R` por padrão) executa Manda por 50 Storm na forma base e troca para Kirin durante o Selo nível 2. Kirin consome o despertar, ativado com 100 Storm. Manda sinaliza no chão a posição escolhida e mantém a câmera de batalha. Kirin abre a câmera cinematográfica após o acerto de Chidori Eisō.
 
 A hotbar mostra o tempo restante no canal de Serpent Rebirth. Em **Torres**, com Sasuke selecionado, o campo **Modificador da escalada** mostra a descrição do bônus temporário. A condição da arena mostra o bônus em luta. Contra um chefe resistente, Kirin mantém a câmera de combate para o impacto curto após Eisō.
+
+---
+
+## 3. Perfis Gráficos, Acessibilidade e Gamepad (`src/engine/settings.ts`, `src/engine/gamepad.ts`)
+
+O painel **ACESS. & GRÁFICOS** no menu persiste todas as preferências em `localStorage` (`pelea_settings_v1`) e aplica cada mudança em tempo real sem recarregar a partida:
+
+- **Perfis de Desempenho (`auto` / `high` / `medium` / `low`):**
+  - Detecção automática inicial baseada em `navigator.hardwareConcurrency`, `window.devicePixelRatio`, resolução da tela e `matchMedia('(pointer: coarse)')`.
+  - **Alto (`high`):** `pixelRatio <= 2`, sombras `2048px`, pós-processamento (`postFx`) ativo, partículas em `100%`.
+  - **Médio (`medium`):** `pixelRatio <= 1.25`, sombras `1024px`, render direto sem pós-processamento, partículas em `65%`.
+  - **Baixo (`low`):** `pixelRatio = 1`, sombras desligadas, render direto sem pós-processamento, partículas em `38%` e afterimages secundárias desativadas.
+- **Acessibilidade:**
+  - **Reduzir Flashes:** desativa o `#impact-frame` P&B piscante (fotossensibilidade).
+  - **Reduzir Movimento:** reduz `shakeIntensity` em `80%`, limita `fovKick` e desativa o drift de câmera no menu (respeita `prefers-reduced-motion` por padrão).
+  - **Escala da Interface (`85%` a `125%`):** aplicada via `--ui-scale` no HUD, com suporte a `env(safe-area-inset-*)` e breakpoints compactos em telas baixas (`<= 760px` e `<= 520px`).
+  - **Feedback Háptico:** pulsos curtos de `navigator.vibrate` (`12ms` em acerto, `25ms` em Defesa Perfeita / finalizador), com fallback seguro onde não suportado.
+- **Controle (Gamepad API):**
+  - Analógico esquerdo controla movimentação, rotas direcionais de M1 (`up` / `down` / `neutral`) e dash lateral.
+  - `X/Quadrado` = M1, `A/Cross` = Pulo, `B/Círculo` = Avanço/Cancelamento, `Y/Triângulo` = Agarrão, `LB/L1` = Guarda/Defesa Perfeita, `RB/R1` = Assistência/Quebra, `LT/L2` = Despertar, `RT/R2` = Golpe Supremo, `D-Pad` = Técnicas `1`–`4`, `R3` = Travar Mira.
+
+## 4. Controles Touch Multitouch em Paisagem (`src/engine/touchControls.ts`)
+
+Ativado automaticamente em dispositivos touch (`pointer: coarse`) ou manualmente em **ACESS. & GRÁFICOS → Controles Touch (`AUTO` / `LIGADO` / `DESLIGADO`)** para testes no PC:
+
+- **Orientação Paisagem:** exibe aviso não-bloqueante em modo retrato com botão de Tela Cheia (`requestFullscreen` + `screen.orientation.lock('landscape')` com fallback seguro).
+- **Multitouch real (`PointerEvent` por `pointerId`):** joystick virtual flutuante na metade esquerda (`deadzone 12%`) integrado a `getMoveVector()`, rotas M1 (`y < -0.55` = `up`, `y > 0.55` = `down`) e dash lateral; arco ergonômico na metade direita com **M1** central, **Guarda/Defesa Perfeita**, **Avanço**, **Pulo**, **Agarrão**, **Técnicas `1`–`4`** com cooldown numérico, e botões contextuais **Assistência**, **Despertar** e **Supremo** com destaque P&B quando prontos.
+- **Customização & Segurança:** sliders de tamanho (`80%–130%`) e opacidade (`40%–100%`), **Modo Canhoto** (espelha joystick e arco), ocultação automática da hotbar de teclado em partida, e reset imediato de ponteiros em `pointerup`, `pointercancel`, `blur`, `stopMatch()`, transições de round e pausas de reconexão Online P2P.

@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Pelea De Animes</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -124,6 +124,7 @@
               <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
               <button id="btn-move-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">GUIA DE GOLPES</button>
               <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
+              <button id="btn-settings-toggle" class="settings-toggle-btn" type="button">ACESS. &amp; GRÁFICOS</button>
               <button id="btn-audio-toggle" class="audio-toggle-btn" type="button" aria-expanded="false">ÁUDIO</button>
             </div>
             <div id="audio-mixer-popover" class="audio-mixer-popover hidden" role="dialog" aria-label="Mixer de áudio">
@@ -360,6 +361,78 @@
       </div>
       <div class="move-guide-list" id="move-guide-list"></div>
     </dialog>
+
+    <section id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-dialog">
+        <div class="settings-header">
+          <div>
+            <span class="settings-kicker">DESEMPENHO • ACESSIBILIDADE • MOBILE</span>
+            <h2 id="settings-title">ACESSIBILIDADE &amp; GRÁFICOS</h2>
+          </div>
+          <button id="btn-settings-close" class="armory-close-btn" type="button">✕ FECHAR</button>
+        </div>
+
+        <div class="settings-grid">
+          <div class="settings-card">
+            <h3>Desempenho Gráfico</h3>
+            <p class="settings-desc" id="settings-graphics-detected">Perfil automático ativo.</p>
+            <div class="settings-seg-group" role="group" aria-label="Perfil gráfico">
+              <button type="button" class="settings-seg-btn" data-graphics="auto">AUTO</button>
+              <button type="button" class="settings-seg-btn" data-graphics="high">ALTO</button>
+              <button type="button" class="settings-seg-btn" data-graphics="medium">MÉDIO</button>
+              <button type="button" class="settings-seg-btn" data-graphics="low">BAIXO</button>
+            </div>
+            <p class="settings-note">Aplicado em tempo real sem recarregar a partida.</p>
+          </div>
+
+          <div class="settings-card">
+            <h3>Acessibilidade &amp; Conforto</h3>
+            <label class="settings-toggle-row">
+              <span><strong>Reduzir Flashes</strong><small>Desativa flashes P&amp;B bruscos (fotossensibilidade)</small></span>
+              <input id="setting-reduce-flashes" type="checkbox" />
+            </label>
+            <label class="settings-toggle-row">
+              <span><strong>Reduzir Movimento</strong><small>Reduz tremor de câmera em 80% e suaviza zoom</small></span>
+              <input id="setting-reduce-motion" type="checkbox" />
+            </label>
+            <label class="settings-toggle-row">
+              <span><strong>Feedback Háptico</strong><small>Vibração curta em acertos e Defesa Perfeita</small></span>
+              <input id="setting-haptics" type="checkbox" />
+            </label>
+            <label class="settings-slider-row">
+              <span>Escala da Interface <strong id="setting-ui-scale-val">100%</strong></span>
+              <input id="setting-ui-scale" type="range" min="85" max="125" step="5" value="100" />
+            </label>
+          </div>
+
+          <div class="settings-card">
+            <h3>Controles Touch (Paisagem)</h3>
+            <div class="settings-seg-group" role="group" aria-label="Modo de controles touch">
+              <button type="button" class="settings-seg-btn" data-touch-mode="auto">AUTO</button>
+              <button type="button" class="settings-seg-btn" data-touch-mode="on">LIGADO</button>
+              <button type="button" class="settings-seg-btn" data-touch-mode="off">DESLIGADO</button>
+            </div>
+            <label class="settings-slider-row">
+              <span>Tamanho dos Botões <strong id="setting-touch-scale-val">100%</strong></span>
+              <input id="setting-touch-scale" type="range" min="80" max="130" step="5" value="100" />
+            </label>
+            <label class="settings-slider-row">
+              <span>Opacidade <strong id="setting-touch-opacity-val">86%</strong></span>
+              <input id="setting-touch-opacity" type="range" min="40" max="100" step="2" value="86" />
+            </label>
+            <label class="settings-toggle-row">
+              <span><strong>Modo Canhoto</strong><small>Espelha joystick para a direita e ações para a esquerda</small></span>
+              <input id="setting-touch-left" type="checkbox" />
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-footer">
+          <button id="btn-settings-reset" class="secondary-btn" type="button">RESTAURAR PADRÕES</button>
+          <button id="btn-settings-done" class="fight-btn" type="button">CONCLUIR</button>
+        </div>
+      </div>
+    </section>
 
     <section id="keybinds-panel" class="keybinds-panel hidden" role="dialog" aria-modal="true" aria-labelledby="keybinds-title">
       <div class="keybinds-dialog">
@@ -723,6 +796,87 @@
         <div class="cine-quote" id="cine-quote">"Entre o céu e a terra, eu sou o único honrado."</div>
       </div>
       <div class="cine-bars-bottom"></div>
+    </div>
+
+    <!-- AVISO NÃO-BLOQUEANTE DE ORIENTAÇÃO PAISAGEM (MOBILE) -->
+    <div id="portrait-notice" class="portrait-notice hidden" role="status" aria-live="polite">
+      <div class="portrait-notice-box">
+        <span class="portrait-notice-title">GIRE PARA PAISAGEM</span>
+        <span class="portrait-notice-sub">Melhor ergonomia para o combate 3D em tela cheia.</span>
+        <div class="portrait-notice-actions">
+          <button id="btn-landscape-fullscreen" type="button" class="portrait-btn primary">TELA CHEIA</button>
+          <button id="btn-portrait-dismiss" type="button" class="portrait-btn">OCULTAR</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CAMADA DE CONTROLES TOUCH MULTITOUCH (PAISAGEM) -->
+    <div id="touch-controls-layer" class="touch-controls-layer hidden" aria-label="Controles de toque em combate">
+      <div id="touch-stick-zone" class="touch-stick-zone" aria-hidden="true">
+        <div id="touch-stick-base" class="touch-stick-base">
+          <div id="touch-stick-knob" class="touch-stick-knob"></div>
+        </div>
+      </div>
+
+      <div class="touch-combat-cluster">
+        <!-- Contextuais (acima do arco) -->
+        <div class="touch-context-row">
+          <button type="button" class="touch-btn touch-ctx" data-touch-action="assist" id="touch-btn-assist" aria-label="Assistência">
+            <span class="touch-btn-label">ASSIST</span>
+            <span class="touch-btn-meta" id="touch-meta-assist">2</span>
+          </button>
+          <button type="button" class="touch-btn touch-ctx touch-awaken" data-touch-action="awaken" id="touch-btn-awaken" aria-label="Despertar">
+            <span class="touch-btn-label">DESPERTAR</span>
+            <span class="touch-btn-meta" id="touch-meta-awaken">100%</span>
+          </button>
+          <button type="button" class="touch-btn touch-ctx touch-ult" data-touch-action="ultimate" id="touch-btn-ultimate" aria-label="Golpe Supremo">
+            <span class="touch-btn-label">SUPREMO</span>
+            <span class="touch-btn-meta" id="touch-meta-ultimate">100%</span>
+          </button>
+          <button type="button" class="touch-btn touch-ctx touch-mini" data-touch-action="lockon" id="touch-btn-lockon" aria-label="Travar Mira">
+            <span class="touch-btn-label">MIRA</span>
+          </button>
+        </div>
+
+        <!-- Arco Externo: Skills 1 a 4 -->
+        <div class="touch-skills-arc">
+          <button type="button" class="touch-btn touch-skill" data-touch-action="skill1" id="touch-btn-skill1" aria-label="Técnica 1">
+            <span class="touch-btn-label">1</span>
+            <span class="touch-btn-cd" id="touch-cd-0"></span>
+          </button>
+          <button type="button" class="touch-btn touch-skill" data-touch-action="skill2" id="touch-btn-skill2" aria-label="Técnica 2">
+            <span class="touch-btn-label">2</span>
+            <span class="touch-btn-cd" id="touch-cd-1"></span>
+          </button>
+          <button type="button" class="touch-btn touch-skill" data-touch-action="skill3" id="touch-btn-skill3" aria-label="Técnica 3">
+            <span class="touch-btn-label">3</span>
+            <span class="touch-btn-cd" id="touch-cd-2"></span>
+          </button>
+          <button type="button" class="touch-btn touch-skill" data-touch-action="skill4" id="touch-btn-skill4" aria-label="Técnica 4">
+            <span class="touch-btn-label">4</span>
+            <span class="touch-btn-cd" id="touch-cd-3"></span>
+          </button>
+        </div>
+
+        <!-- Anel Interno + Botão Principal M1 -->
+        <div class="touch-core-arc">
+          <button type="button" class="touch-btn touch-ring touch-block" data-touch-action="block" id="touch-btn-block" aria-label="Guarda e Defesa Perfeita">
+            <span class="touch-btn-label">GUARDA</span>
+          </button>
+          <button type="button" class="touch-btn touch-ring touch-dash" data-touch-action="dash" id="touch-btn-dash" aria-label="Avanço">
+            <span class="touch-btn-label">AVANÇO</span>
+          </button>
+          <button type="button" class="touch-btn touch-ring touch-jump" data-touch-action="jump" id="touch-btn-jump" aria-label="Pulo">
+            <span class="touch-btn-label">PULO</span>
+          </button>
+          <button type="button" class="touch-btn touch-ring touch-grab" data-touch-action="grab" id="touch-btn-grab" aria-label="Agarrão">
+            <span class="touch-btn-label">AGARRAR</span>
+          </button>
+          <button type="button" class="touch-btn touch-m1" data-touch-action="attack" id="touch-btn-attack" aria-label="Ataque básico">
+            <span class="touch-btn-label">M1</span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- KO / VICTORY OVERLAY -->

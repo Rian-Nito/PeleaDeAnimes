@@ -6,6 +6,19 @@ import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode
 import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './engine/game';
+import { GamepadCombatController } from './engine/gamepad';
+import {
+  applySettingsToDocument,
+  detectHardwareTier,
+  GameSettings,
+  GraphicsQuality,
+  loadSettings,
+  onSettingsChanged,
+  resetSettings,
+  saveSettings,
+  TouchControlsMode,
+} from './engine/settings';
+import { TouchControls } from './engine/touchControls';
 import { NetManager } from './engine/net';
 import { sound } from './engine/audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
@@ -389,6 +402,15 @@ function initFullGame() {
   }
 
   const game = new BattleGame(canvas, showKO, showMenu, net);
+  let gameSettings = loadSettings();
+  applySettingsToDocument(gameSettings);
+  game.applySettings(gameSettings);
+  const touchControls = new TouchControls(game, gameSettings);
+  const gamepadCombat = new GamepadCombatController(game);
+  game.onTouchReset = () => {
+    touchControls.reset();
+    gamepadCombat.reset();
+  };
   game.setKeybinds(keybinds);
 
   function syncKeybindLabels() {
@@ -2031,36 +2053,129 @@ function initFullGame() {
     syncAudioUi();
   });
 
-  // Preferência "Reduzir efeitos" (respeita prefers-reduced-motion por padrão)
-  const REDUCED_EFFECTS_KEY = 'pelea_reduced_effects_v1';
+  // Painel Acessibilidade & Gráficos + sincronização com botão da Tela de Título
+  const settingsPanel = document.getElementById('settings-panel');
+  const settingsToggleBtn = document.getElementById('btn-settings-toggle');
   const reducedEffectsBtn = document.getElementById('btn-reduced-effects') as HTMLButtonElement | null;
-  const mediaReduced = typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)')
-    : null;
-  const readReducedEffectsPref = (): boolean => {
-    try {
-      const saved = window.localStorage.getItem(REDUCED_EFFECTS_KEY);
-      if (saved === '1') return true;
-      if (saved === '0') return false;
-    } catch { /* ignore */ }
-    return Boolean(mediaReduced?.matches);
+  const tierLabels: Record<'high' | 'medium' | 'low', string> = {
+    high: 'Alto',
+    medium: 'Médio',
+    low: 'Baixo',
   };
-  let reducedEffects = readReducedEffectsPref();
-  const applyReducedEffects = (next: boolean, persist = false) => {
-    reducedEffects = next;
-    document.body.classList.toggle('reduced-effects', next);
-    game.setReducedEffects(next);
+
+  const syncSettingsUi = (s: GameSettings) => {
+    const detected = detectHardwareTier();
+    const detectedEl = document.getElementById('settings-graphics-detected');
+    if (detectedEl) {
+      detectedEl.textContent = s.graphics === 'auto'
+        ? `Perfil automático ativo: ${tierLabels[detected]} (detectado para este dispositivo).`
+        : `Perfil manual selecionado: ${tierLabels[s.graphics]}.`;
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-graphics]').forEach((btn) => {
+      const active = btn.dataset.graphics === s.graphics;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-touch-mode]').forEach((btn) => {
+      const active = btn.dataset.touchMode === s.touchMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    const flashesInput = document.getElementById('setting-reduce-flashes') as HTMLInputElement | null;
+    if (flashesInput) flashesInput.checked = s.reduceFlashes;
+    const motionInput = document.getElementById('setting-reduce-motion') as HTMLInputElement | null;
+    if (motionInput) motionInput.checked = s.reduceMotion;
+    const hapticsInput = document.getElementById('setting-haptics') as HTMLInputElement | null;
+    if (hapticsInput) hapticsInput.checked = s.haptics;
+    const uiScaleInput = document.getElementById('setting-ui-scale') as HTMLInputElement | null;
+    if (uiScaleInput) uiScaleInput.value = String(Math.round(s.uiScale * 100));
+    setText('setting-ui-scale-val', `${Math.round(s.uiScale * 100)}%`);
+    const touchScaleInput = document.getElementById('setting-touch-scale') as HTMLInputElement | null;
+    if (touchScaleInput) touchScaleInput.value = String(Math.round(s.touchScale * 100));
+    setText('setting-touch-scale-val', `${Math.round(s.touchScale * 100)}%`);
+    const touchOpacityInput = document.getElementById('setting-touch-opacity') as HTMLInputElement | null;
+    if (touchOpacityInput) touchOpacityInput.value = String(Math.round(s.touchOpacity * 100));
+    setText('setting-touch-opacity-val', `${Math.round(s.touchOpacity * 100)}%`);
+    const leftInput = document.getElementById('setting-touch-left') as HTMLInputElement | null;
+    if (leftInput) leftInput.checked = s.touchLeftHanded;
+
     if (reducedEffectsBtn) {
-      reducedEffectsBtn.setAttribute('aria-pressed', String(next));
-      reducedEffectsBtn.textContent = next ? 'Reduzir efeitos: ATIVO' : 'Reduzir efeitos: DESATIVADO';
-    }
-    if (persist) {
-      try { window.localStorage.setItem(REDUCED_EFFECTS_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+      reducedEffectsBtn.setAttribute('aria-pressed', String(s.reduceMotion));
+      reducedEffectsBtn.textContent = s.reduceMotion ? 'Reduzir efeitos: ATIVO' : 'Reduzir efeitos: DESATIVADO';
     }
   };
-  applyReducedEffects(reducedEffects, false);
+
+  onSettingsChanged((next) => {
+    gameSettings = next;
+    game.applySettings(next);
+    touchControls.applySettings(next);
+    syncSettingsUi(next);
+  });
+  syncSettingsUi(gameSettings);
+
+  const openSettingsPanel = (open: boolean) => {
+    settingsPanel?.classList.toggle('hidden', !open);
+    settingsToggleBtn?.classList.toggle('active', open);
+    if (open) syncSettingsUi(gameSettings);
+  };
+
+  settingsToggleBtn?.addEventListener('click', () => {
+    const isClosed = settingsPanel?.classList.contains('hidden') ?? true;
+    openSettingsPanel(isClosed);
+    sound.select();
+  });
+  document.getElementById('btn-settings-close')?.addEventListener('click', () => {
+    openSettingsPanel(false);
+    sound.select();
+  });
+  document.getElementById('btn-settings-done')?.addEventListener('click', () => {
+    openSettingsPanel(false);
+    sound.select();
+  });
+  document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
+    resetSettings();
+    sound.select();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-graphics]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = btn.dataset.graphics as GraphicsQuality | undefined;
+      if (!q) return;
+      saveSettings({ graphics: q });
+      sound.select();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.touchMode as TouchControlsMode | undefined;
+      if (!mode) return;
+      saveSettings({ touchMode: mode });
+      sound.select();
+    });
+  });
+  document.getElementById('setting-reduce-flashes')?.addEventListener('change', (e) => {
+    saveSettings({ reduceFlashes: (e.target as HTMLInputElement).checked });
+  });
+  document.getElementById('setting-reduce-motion')?.addEventListener('change', (e) => {
+    saveSettings({ reduceMotion: (e.target as HTMLInputElement).checked });
+  });
+  document.getElementById('setting-haptics')?.addEventListener('change', (e) => {
+    saveSettings({ haptics: (e.target as HTMLInputElement).checked });
+  });
+  document.getElementById('setting-ui-scale')?.addEventListener('input', (e) => {
+    saveSettings({ uiScale: Number((e.target as HTMLInputElement).value) / 100 });
+  });
+  document.getElementById('setting-touch-scale')?.addEventListener('input', (e) => {
+    saveSettings({ touchScale: Number((e.target as HTMLInputElement).value) / 100 });
+  });
+  document.getElementById('setting-touch-opacity')?.addEventListener('input', (e) => {
+    saveSettings({ touchOpacity: Number((e.target as HTMLInputElement).value) / 100 });
+  });
+  document.getElementById('setting-touch-left')?.addEventListener('change', (e) => {
+    saveSettings({ touchLeftHanded: (e.target as HTMLInputElement).checked });
+  });
   reducedEffectsBtn?.addEventListener('click', () => {
-    applyReducedEffects(!reducedEffects, true);
+    saveSettings({ reduceMotion: !gameSettings.reduceMotion });
     sound.select();
   });
 
@@ -2113,8 +2228,14 @@ function initFullGame() {
         return;
       }
 
-      // ESC na Seleção de Campeões (sem painel/modal aberto) volta ao Título
+      // ESC na Seleção de Campeões fecha Acessibilidade/Gráficos primeiro, senão volta ao Título
       if (e.key === 'Escape' && !menuOverlay.classList.contains('hidden')) {
+        if (settingsPanel && !settingsPanel.classList.contains('hidden')) {
+          e.preventDefault();
+          openSettingsPanel(false);
+          sound.select();
+          return;
+        }
         const moveGuideEl = document.getElementById('move-guide') as HTMLDialogElement | null;
         const popoverOpen = audioPopover && !audioPopover.classList.contains('hidden');
         const activeTag = document.activeElement?.tagName;

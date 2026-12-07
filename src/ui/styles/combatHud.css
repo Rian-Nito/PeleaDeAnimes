@@ -6,21 +6,26 @@
   --hud-storm: #9b9dfa;
   --hud-ready: #a0e7cf;
   --hud-special: #f3ca82;
-  --hud-safe: clamp(10px, 2vw, 36px);
-  --hud-gap: clamp(6px, 0.9vw, 16px);
+  --hud-safe: max(clamp(8px, 1.8dvw, 32px), env(safe-area-inset-left), env(safe-area-inset-right));
+  --hud-gap: clamp(5px, 0.85dvw, 14px);
   --hud-radius: 7px;
   --hud-font: Inter, system-ui, sans-serif;
   font-family: var(--hud-font);
   color: var(--hud-ink);
+  font-size: calc(16px * var(--ui-scale, 1));
 }
 
 #hud .top-bars {
-  grid-template-columns: minmax(0, 1fr) clamp(70px, 9vw, 132px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(64px, 8.8dvw, 128px) minmax(0, 1fr);
   grid-template-areas: 'left center right';
   column-gap: var(--hud-gap);
   max-width: 1640px;
   margin-inline: auto;
-  padding: max(12px, env(safe-area-inset-top)) var(--hud-safe) 0;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(clamp(8px, 1.8dvw, 32px), env(safe-area-inset-right))
+    0
+    max(clamp(8px, 1.8dvw, 32px), env(safe-area-inset-left));
 }
 
 #hud .p1-hud { grid-area: left; }
