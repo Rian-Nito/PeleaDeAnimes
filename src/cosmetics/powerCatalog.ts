@@ -1,4 +1,4 @@
-import type { FxEventPayload } from '../net';
+import type { FxEventPayload } from '../engine/net';
 import type { FighterId, GearItem, GearRarity } from '../types';
 
 export type PowerShape = 'prism' | 'orbit' | 'crystal' | 'circuit' | 'horizon' | 'glacier' | 'ember'

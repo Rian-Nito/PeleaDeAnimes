@@ -14,25 +14,25 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
+const { Fighter } = await vite.ssrLoadModule('/src/combat/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
-const { FighterAI } = await vite.ssrLoadModule('/src/ai.ts');
-const { rankAvailableSkills } = await vite.ssrLoadModule('/src/aiSkillPolicy.ts');
+const { FighterAI } = await vite.ssrLoadModule('/src/combat/ai.ts');
+const { rankAvailableSkills } = await vite.ssrLoadModule('/src/combat/aiSkillPolicy.ts');
 const { CombatLab } = await vite.ssrLoadModule('/src/lab/combatLab.ts');
-const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/assistRescue.ts');
+const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/combat/assistRescue.ts');
 const { LabInputHistory } = await vite.ssrLoadModule('/src/lab/labInputHistory.ts');
 const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
-const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
-const { NetManager } = await vite.ssrLoadModule('/src/net.ts');
+const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
+const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
 const { TIME_TOWERS, getTowerFighterModifier } = await vite.ssrLoadModule('/src/towers/catalog.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
-const { loadProgression } = await vite.ssrLoadModule('/src/progression.ts');
+const { loadProgression } = await vite.ssrLoadModule('/src/engine/progression.ts');
 const { buildFighterRig } = await vite.ssrLoadModule('/src/fighters/models.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/rendering/vfxShaders.ts');
 const { SKILL_SLOT_CATEGORY } = await vite.ssrLoadModule('/src/types.ts');
-const { loadKeybinds, saveKeybinds } = await vite.ssrLoadModule('/src/keybinds.ts');
+const { loadKeybinds, saveKeybinds } = await vite.ssrLoadModule('/src/engine/keybinds.ts');
 const { fireHebiDragon } = await vite.ssrLoadModule('/src/fighters/sasuke/skills.ts');
 
 const tick = 1 / 60;
@@ -3791,7 +3791,7 @@ test('Simon CPU intercepts a readable projectile and guards when it arrives too 
 });
 
 test('AI prioritizes Simons situational utility and filters invulnerability and cooldown', async () => {
-  const { rankAvailableSkills } = await vite.ssrLoadModule('/src/aiSkillPolicy.ts');
+  const { rankAvailableSkills } = await vite.ssrLoadModule('/src/combat/aiSkillPolicy.ts');
   const { attacker: simon, target, vfx } = makeMatch(undefined, 'neutral', true, 'simon');
   target.onGround = false;
   assert.equal(rankAvailableSkills(simon, target, 3, [])[0].skill.id, 'core_throw');
@@ -4088,7 +4088,7 @@ test('Lab observes the first available defensive tick as a one-frame gap', async
 
 test('Lab collision observer receives the actual lateral tolerance and projectile sweep', async () => {
   const { observeCollisionTests, hitboxIntersectsFighter, sweptHitboxIntersectsFighter } =
-    await vite.ssrLoadModule('/src/hitboxes.ts');
+    await vite.ssrLoadModule('/src/combat/hitboxes.ts');
   const volumes = [];
   observeCollisionTests((volume) => volumes.push(volume), () => {
     assert.equal(hitboxIntersectsFighter({ shape: 'capsule', radius: 0.75, range: 3, lateralScale: 1.42 },

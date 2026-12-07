@@ -5,7 +5,7 @@ import {
   grantCosmeticRewards,
   PlayerProgression,
   saveProgression,
-} from '../progression';
+} from '../engine/progression';
 import type { BoxId } from '../cosmetics/multiverseLoot';
 import { getTowerById, TOWER_MODIFIERS } from './catalog';
 import {

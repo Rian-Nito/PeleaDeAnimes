@@ -1,5 +1,5 @@
-import { FighterId } from './types';
-import type { FighterConfig } from './types';
+import { FighterId } from '../types';
+import type { FighterConfig } from '../types';
 
 /**
  * Senior Procedural Web Audio DSP Sound Engine for Anime Arena Fighters.

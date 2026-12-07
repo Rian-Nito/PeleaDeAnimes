@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { ComboRoute, Difficulty, FighterId } from './types';
+import { ComboRoute, Difficulty, FighterId } from '../types';
 import { Fighter, CombatCallbacks } from './fighter';
 import { canInterceptProjectile, hasIncomingProjectile, rankAvailableSkills, shouldHoldSkillCharge } from './aiSkillPolicy';
-import { VfxManager } from './rendering/vfx';
+import { VfxManager } from '../rendering/vfx';
 
 type AICombatState =
   | 'neutral'

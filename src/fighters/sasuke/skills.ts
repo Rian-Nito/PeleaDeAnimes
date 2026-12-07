@@ -1,9 +1,9 @@
 import { MathUtils, Vector3 } from 'three';
-import { AttackTimeline, impactPortion } from '../../attackTimeline';
-import { sound } from '../../audio';
-import { targetHeading } from '../../combatMovement';
-import type { Fighter } from '../../fighter';
-import { hitboxIntersectsFighter, sweptHitboxIntersectsFighter } from '../../hitboxes';
+import { AttackTimeline, impactPortion } from '../../combat/attackTimeline';
+import { sound } from '../../engine/audio';
+import { targetHeading } from '../../combat/combatMovement';
+import type { Fighter } from '../../combat/fighter';
+import { hitboxIntersectsFighter, sweptHitboxIntersectsFighter } from '../../combat/hitboxes';
 import type { ChargeTier } from '../../types';
 import type { Projectile, VfxManager } from '../../rendering/vfx';
 import type { ItadoriSkillContext } from '../itadori/skills';

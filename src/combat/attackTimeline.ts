@@ -1,4 +1,4 @@
-import type { ComboHitEvent, ComboStepData } from './types';
+import type { ComboHitEvent, ComboStepData } from '../types';
 
 export interface ScheduledHit {
   definition: ComboHitEvent;

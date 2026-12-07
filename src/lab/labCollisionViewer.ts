@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createHurtbox, type CollisionVolume } from '../hitboxes';
-import type { Fighter } from '../fighter';
+import { createHurtbox, type CollisionVolume } from '../combat/hitboxes';
+import type { Fighter } from '../combat/fighter';
 
 type Entry = { root: THREE.Group; body: THREE.Mesh; start: THREE.Mesh; end: THREE.Mesh; expires: number };
 

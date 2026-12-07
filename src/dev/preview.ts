@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FighterId } from '../types';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
 import { buildFighterRig, FighterRig } from '../fighters/models';
-import { animateWhitebeardRig, FighterAnimContext } from '../fighters/animations';
+import { animateWhitebeardRig, FighterAnimContext } from '../fighters/whitebeard/animation';
 import { buildArena } from '../rendering/arena';
 import { VfxManager } from '../rendering/vfx';
 import { createAnimeComposer } from '../rendering/techArt';

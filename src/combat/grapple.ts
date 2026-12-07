@@ -1,5 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
-import type { GrabDefinition } from './types';
+import type { GrabDefinition } from '../types';
 
 export const GRAB_STARTUP = 15 / 60;
 export const GRAB_ACTIVE = 8 / 60;

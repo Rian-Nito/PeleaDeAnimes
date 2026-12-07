@@ -1,40 +1,40 @@
 import * as THREE from 'three';
-import { createCursedCut, createFlameArrow } from './fighters/itadori/effectModels';
-import { createHebiProjectile } from './fighters/sasuke/visuals';
-import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from './types';
-import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
-import { ARENA_RADIUS, buildArena } from './rendering/arena';
-import { Fighter, CombatCallbacks } from './fighter';
-import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from './fighters/models';
-import { createPowerMotif } from './cosmetics/powerVisual';
-import { animateWhitebeardRig } from './fighters/animations';
-import { FighterAI } from './ai';
-import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from './assistRescue';
-import { VfxManager, type Projectile } from './rendering/vfx';
-import { LabRecording, type DummyInput } from './lab/labRecording';
-import { LabInputHistory } from './lab/labInputHistory';
-import { LabAnalysis, type LabMetric } from './lab/labAnalysis';
-import { LabCollisionViewer } from './lab/labCollisionViewer';
-import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from './lab/combatLab';
-import { disposeObject3D } from './rendering/vfxShaders';
-import { gyroTuning } from './fighters/gyro/config';
-import { poseValkyrieRiderLegs } from './fighters/gyro/model';
+import { createCursedCut, createFlameArrow } from '../fighters/itadori/effectModels';
+import { createHebiProjectile } from '../fighters/sasuke/visuals';
+import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
+import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
+import { ARENA_RADIUS, buildArena } from '../rendering/arena';
+import { Fighter, CombatCallbacks } from '../combat/fighter';
+import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
+import { createPowerMotif } from '../cosmetics/powerVisual';
+import { animateWhitebeardRig } from '../fighters/whitebeard/animation';
+import { FighterAI } from '../combat/ai';
+import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from '../combat/assistRescue';
+import { VfxManager, type Projectile } from '../rendering/vfx';
+import { LabRecording, type DummyInput } from '../lab/labRecording';
+import { LabInputHistory } from '../lab/labInputHistory';
+import { LabAnalysis, type LabMetric } from '../lab/labAnalysis';
+import { LabCollisionViewer } from '../lab/labCollisionViewer';
+import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from '../lab/combatLab';
+import { disposeObject3D } from '../rendering/vfxShaders';
+import { gyroTuning } from '../fighters/gyro/config';
+import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, KirinCinematicSnapshot, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
-import { createAnimeComposer } from './rendering/techArt';
+import { createAnimeComposer } from '../rendering/techArt';
 import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
-import { getPortraitUrl } from './ui/portraits';
-import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptFighterContact, sweptHitboxIntersectsFighter, sweptSphereContact } from './hitboxes';
-import { TowerArenaHazards } from './towers/arenaHazards';
+import { getPortraitUrl } from '../ui/portraits';
+import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptFighterContact, sweptHitboxIntersectsFighter, sweptSphereContact } from '../combat/hitboxes';
+import { TowerArenaHazards } from '../towers/arenaHazards';
 import {
   ACADEMY_MAX_ASSIST_STACKS,
   ACADEMY_RANGED_DAMAGE_MULTIPLIER,
   ACADEMY_TOWER_ID,
   createAcademyDumbbell,
   getAcademyCombatModifiers,
-} from './towers/academy';
-import { getTowerFighterModifier, TOWER_MODIFIERS } from './towers/catalog';
-import { advanceCameraHeading, targetHeading } from './combatMovement';
+} from '../towers/academy';
+import { getTowerFighterModifier, TOWER_MODIFIERS } from '../towers/catalog';
+import { advanceCameraHeading, targetHeading } from '../combat/combatMovement';
 
 const HP_PER_BAR = 600;
 const SIMULATION_STEP = 1 / 60;

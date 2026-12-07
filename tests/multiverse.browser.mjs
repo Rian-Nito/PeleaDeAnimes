@@ -16,7 +16,7 @@ try {
   try {
     await networkPage.goto(new URL('/@vite/client', server.resolvedUrls.local[0]).href);
     const networkResult = await networkPage.evaluate(async () => {
-      const { NetManager } = await import('/src/net.ts');
+      const { NetManager } = await import('/src/engine/net.ts');
       const host = new NetManager();
       const guest = new NetManager();
       host.simulatedLatencyMs = guest.simulatedLatencyMs = 180;
@@ -113,7 +113,7 @@ try {
   });
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' });
   const hookShowcase = () => page.evaluate(async () => {
-    const { BattleGame } = await import('/src/game.ts');
+    const { BattleGame } = await import('/src/engine/game.ts');
     const showcase = BattleGame.prototype.setMenuShowcase;
     BattleGame.prototype.setMenuShowcase = function (...args) {
       window.testShowcase = this;
@@ -315,7 +315,7 @@ try {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('#btn-armory-close').click();
   await page.evaluate(async () => {
-    const { BattleGame } = await import('/src/game.ts');
+    const { BattleGame } = await import('/src/engine/game.ts');
     const start = BattleGame.prototype.startMatch;
     BattleGame.prototype.startMatch = function (...args) {
       window.testMatch = this;

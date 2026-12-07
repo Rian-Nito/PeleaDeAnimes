@@ -1,9 +1,9 @@
-import type { GyroSnapshot } from './fighters/gyro/steelBalls';
-import type { AssistRescuePath } from './assistRescue';
+import type { GyroSnapshot } from '../fighters/gyro/steelBalls';
+import type { AssistRescuePath } from '../combat/assistRescue';
 import Peer, { DataConnection } from 'peerjs';
-import { ActionState, ChargeTier, CombatToastCue, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase, UltimateSelection } from './types';
-import type { PowerVisualSelection } from './cosmetics/powerCatalog';
-import type { VoidOrbSnapshot } from './towers/arenaHazards';
+import { ActionState, ChargeTier, CombatToastCue, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase, UltimateSelection } from '../types';
+import type { PowerVisualSelection } from '../cosmetics/powerCatalog';
+import type { VoidOrbSnapshot } from '../towers/arenaHazards';
 
 export type NetRole = 'none' | 'host' | 'guest';
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FighterId } from '../types';
-import type { GroundGait } from '../locomotion';
+import type { GroundGait } from '../combat/locomotion';
 import type { FighterRig } from './models';
 
 export interface LocomotionPoseContext {

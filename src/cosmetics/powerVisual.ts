@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { chamferedBlock } from '../fighters/shared/chamferedProfile';
-import type { FxEventPayload } from '../net';
+import type { FxEventPayload } from '../engine/net';
 import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerShape, type PowerVisualSelection } from './powerCatalog';
 
 interface Motif {

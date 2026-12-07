@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { sound } from '../../audio';
-import type { CombatCallbacks, Fighter } from '../../fighter';
+import { sound } from '../../engine/audio';
+import type { CombatCallbacks, Fighter } from '../../combat/fighter';
 import type { ComboRoute, SkillDef } from '../../types';
 import type { VfxManager } from '../../rendering/vfx';
-import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../hitboxes';
+import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../combat/hitboxes';
 import { gyroTuning as t } from './config';
 import { createSpinRibbon } from './spinRibbon';
 import { createBallAwakening, createBallSurface, getSteelBallStyle } from './steelBallVisual';

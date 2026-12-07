@@ -1,4 +1,4 @@
-import { sound } from '../audio';
+import { sound } from '../engine/audio';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
 import { GEAR_SLOT_LABELS, RARITY_LABELS } from '../cosmetics/multiverseCatalog';
 import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, MULTIVERSE_REWARDS } from '../cosmetics/multiverseLoot';
@@ -6,8 +6,8 @@ import type { BoxId } from '../cosmetics/multiverseLoot';
 import {
   acknowledgeLoot, getGearById, grantCosmeticRewards, openMultiverseBox,
   resetMultiverseForDevelopment, saveProgression, transactProgression,
-} from '../progression';
-import type { PlayerProgression } from '../progression';
+} from '../engine/progression';
+import type { PlayerProgression } from '../engine/progression';
 import type { GearItem } from '../types';
 
 function create<K extends keyof HTMLElementTagNameMap>(tag: K, label = '', className = '') {

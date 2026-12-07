@@ -1,4 +1,4 @@
-import type { GameAction } from '../keybinds';
+import type { GameAction } from '../engine/keybinds';
 
 export type DummyInput = { action: GameAction; down: boolean };
 type Frame = readonly DummyInput[] | undefined;

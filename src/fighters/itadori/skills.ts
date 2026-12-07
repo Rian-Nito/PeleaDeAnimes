@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
-import { AttackTimeline, impactPortion, type ScheduledHit } from '../../attackTimeline';
-import { sound } from '../../audio';
-import type { CombatCallbacks, Fighter } from '../../fighter';
-import { hitboxIntersectsFighter } from '../../hitboxes';
+import { AttackTimeline, impactPortion, type ScheduledHit } from '../../combat/attackTimeline';
+import { sound } from '../../engine/audio';
+import type { CombatCallbacks, Fighter } from '../../combat/fighter';
+import { hitboxIntersectsFighter } from '../../combat/hitboxes';
 import type { ComboHitEvent, SkillDef } from '../../types';
 import type { VfxManager } from '../../rendering/vfx';
 import { SKILL_BEATS } from './skillChoreography';

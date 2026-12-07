@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { Fighter } from '../fighter';
-import { sound } from '../audio';
+import type { Fighter } from '../combat/fighter';
+import { sound } from '../engine/audio';
 import type { VfxManager } from '../rendering/vfx';
 
 export type VoidOrbKind = 'blue' | 'purple' | 'red';

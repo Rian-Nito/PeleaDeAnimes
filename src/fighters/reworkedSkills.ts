@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
-import { AttackTimeline, impactPortion } from '../attackTimeline';
-import { sound } from '../audio';
+import { AttackTimeline, impactPortion } from '../combat/attackTimeline';
+import { sound } from '../engine/audio';
 import type { ItadoriSkillContext as SkillContext } from './itadori/skills';
-import { hitboxIntersectsFighter } from '../hitboxes';
+import { hitboxIntersectsFighter } from '../combat/hitboxes';
 import { pose } from './itadori/comboAuthoring';
 import { seaquakeTiming } from './whitebeard/seaquake';
 

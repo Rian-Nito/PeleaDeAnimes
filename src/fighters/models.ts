@@ -6,7 +6,7 @@ import { FighterId, FighterLoadout, FighterSkin, GearSlot, GearItem } from '../t
 import { SpringBone } from '../rendering/techArt';
 import { createFaceDecalTexture, type FaceExpression } from '../rendering/textures';
 import { createAnimeAuraMaterial, createEnergyShaderMaterial, disposeObject3D } from '../rendering/vfxShaders';
-import { getGearById, sanitizeLoadout } from '../progression';
+import { getGearById, sanitizeLoadout } from '../engine/progression';
 import { GEAR_SLOTS } from '../cosmetics/multiverseCatalog';
 import { LEGACY_GEOMETRIC_GEAR } from '../cosmetics/legacyAppearance';
 import { readTint, type PaletteChannels } from '../cosmetics/paletteChannels';

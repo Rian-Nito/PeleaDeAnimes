@@ -6,14 +6,14 @@ import {
   GearItem,
   GearSlot,
   MatchMode,
-} from './types';
-import { GEAR_SLOTS, MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from './cosmetics/multiverseCatalog';
-import { POWER_PROFILES } from './cosmetics/powerCatalog';
-import { applyOutfitPieces, EXPANSION_OUTFITS } from './cosmetics/expansionCatalog';
-import { ALTERNATE_SKINS, MAGALHAES_LOADOUT } from './cosmetics/skins';
-import { getRecolorMigration, LEGACY_GEOMETRIC_GEAR, legacyPaletteId, RECOLOR_MIGRATIONS } from './cosmetics/legacyAppearance';
-import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from './cosmetics/multiverseLoot';
-import type { BoxId, LootReceipt } from './cosmetics/multiverseLoot';
+} from '../types';
+import { GEAR_SLOTS, MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from '../cosmetics/multiverseCatalog';
+import { POWER_PROFILES } from '../cosmetics/powerCatalog';
+import { applyOutfitPieces, EXPANSION_OUTFITS } from '../cosmetics/expansionCatalog';
+import { ALTERNATE_SKINS, MAGALHAES_LOADOUT } from '../cosmetics/skins';
+import { getRecolorMigration, LEGACY_GEOMETRIC_GEAR, legacyPaletteId, RECOLOR_MIGRATIONS } from '../cosmetics/legacyAppearance';
+import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from '../cosmetics/multiverseLoot';
+import type { BoxId, LootReceipt } from '../cosmetics/multiverseLoot';
 
 const STORAGE_KEY = 'ab3d_progression_v1';
 

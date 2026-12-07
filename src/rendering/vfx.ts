@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { createSpinRibbon } from '../fighters/gyro/spinRibbon';
 import { createCursedCut, createFlameArrow, createMalevolentShrine } from '../fighters/itadori/effectModels';
 import { createHebiProjectile } from '../fighters/sasuke/visuals';
-import type { Fighter } from '../fighter';
-import type { FxEventPayload } from '../net';
+import type { Fighter } from '../combat/fighter';
+import type { FxEventPayload } from '../engine/net';
 import { HitSparkBurst } from './hitSparks';
-import { sound } from '../audio';
+import { sound } from '../engine/audio';
 import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from '../cosmetics/powerCatalog';
 import { addPowerEventMotif, createPowerMotif } from '../cosmetics/powerVisual';
 import {

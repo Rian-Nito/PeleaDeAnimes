@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { ActionState, type ComboPoseKey } from '../types';
-import { FighterRig } from './models';
-import { easeInOutCubic, easeOutBack } from '../rendering/techArt';
-import type { GroundGait } from '../locomotion';
-import { animateComboPose } from './comboPose';
+import { ActionState, type ComboPoseKey } from '../../types';
+import { FighterRig } from '../models';
+import { easeInOutCubic, easeOutBack } from '../../rendering/techArt';
+import type { GroundGait } from '../../combat/locomotion';
+import { animateComboPose } from '../comboPose';
 
 export interface FighterAnimContext {
   state: ActionState;

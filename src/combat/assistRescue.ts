@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import type { Fighter } from './fighter';
-import { animatePoseAt } from './fighters/comboPose';
-import type { ComboPoseKey } from './types';
+import { animatePoseAt } from '../fighters/comboPose';
+import type { ComboPoseKey } from '../types';
 
 export const ASSIST_RESCUE_DURATION = 0.46;
 type Point = [number, number, number];

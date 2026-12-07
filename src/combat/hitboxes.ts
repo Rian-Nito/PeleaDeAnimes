@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { HitboxDefinition } from './types';
+import type { HitboxDefinition } from '../types';
 
 export interface CollisionVolume {
   start: THREE.Vector3;

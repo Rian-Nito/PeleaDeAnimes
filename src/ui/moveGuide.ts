@@ -1,5 +1,5 @@
 ﻿import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
-import { formatBindLabel, type GameAction, type KeybindMap } from '../keybinds';
+import { formatBindLabel, type GameAction, type KeybindMap } from '../engine/keybinds';
 import type { FighterId, SkillCategory } from '../types';
 
 const CATEGORY_LABELS: Record<SkillCategory, string> = {

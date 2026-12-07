@@ -5,9 +5,9 @@ import './ui/styles/multiverse.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
-import { BattleGame } from './game';
-import { NetManager } from './net';
-import { sound } from './audio';
+import { BattleGame } from './engine/game';
+import { NetManager } from './engine/net';
+import { sound } from './engine/audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
@@ -25,7 +25,7 @@ import {
   loadKeybinds,
   resetKeybinds,
   saveKeybinds,
-} from './keybinds';
+} from './engine/keybinds';
 import {
   buildStageMatchConfig,
   getTowerCompletionBox,
@@ -54,7 +54,7 @@ import {
   sanitizeLoadout,
   saveCosmeticPreset,
   SessionScoreboard,
-} from './progression';
+} from './engine/progression';
 
 // 4-angle model preview OR VFX Bloom preview route
 const params = new URLSearchParams(window.location.search);
