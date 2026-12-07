@@ -216,6 +216,16 @@ function initFullGame() {
     if (fillEl) fillEl.style.width = `${info.pct}%`;
     setText('prog-meta', `${info.currentXp} / ${info.nextLevelXp} XP • 🏆 ${progression.totalWins} Vitórias`);
 
+    setText('title-prog-level', `NV. ${info.level}`);
+    const titleRankEl = document.getElementById('title-prog-rank');
+    if (titleRankEl) {
+      titleRankEl.textContent = info.rankTitle;
+      titleRankEl.style.color = info.rankColor;
+    }
+    const titleFillEl = document.getElementById('title-prog-xp-fill');
+    if (titleFillEl) titleFillEl.style.width = `${info.pct}%`;
+    setText('title-prog-meta', `${info.currentXp} / ${info.nextLevelXp} XP • ${progression.totalWins} Vitórias`);
+
     setText('menu-p1-wins', String(sessionScore.p1Wins));
     setText('menu-p2-wins', String(sessionScore.p2Wins));
     setText('hud-score-pill', `P1 ${sessionScore.p1Wins} — ${sessionScore.p2Wins} P2`);

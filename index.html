@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pelea De Animes — 3D Arena Fighter</title>
+  <title>Pelea De Animes</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Chakra+Petch:ital,wght@0,600;0,700;1,700&display=swap"
@@ -14,32 +14,68 @@
 <body>
   <div id="app">
     <canvas id="game-canvas"></canvas>
-    <!-- HIGH-IMPACT SHONEN TITLE SCREEN -->
-    <div id="title-overlay" class="title-overlay hidden" role="dialog" aria-label="Tela inicial Pelea De Animes">
-      <div class="title-slash-bg" aria-hidden="true"></div>
-      <div class="title-stage-card">
-        <div class="title-kicker">ARENA FIGHTER 3D CROSSOVER • 60 HZ</div>
-        <img class="title-hero-logo" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea De Animes" />
-        <p class="title-tagline">Combate 3D shonen-urbano de alto impacto. Escolha seu lutador, domine o Parry e libere o Awakening.</p>
-        <div class="title-cta-grid">
-          <button id="title-btn-ai" class="title-cta primary" type="button">
-            <span class="title-cta-main">JOGAR VS IA</span>
-            <span class="title-cta-sub">Duelo MD3 • Seleção 3D</span>
-          </button>
-          <button id="title-btn-online" class="title-cta" type="button">
-            <span class="title-cta-main">SALA ONLINE P2P</span>
-            <span class="title-cta-sub">Crie ou entre por código/link</span>
-          </button>
-          <button id="title-btn-training" class="title-cta" type="button">
-            <span class="title-cta-main">TREINO • COMBAT LAB</span>
-            <span class="title-cta-sub">Frame data, dummy e combos</span>
-          </button>
-          <button id="title-btn-towers" class="title-cta accent" type="button">
-            <span class="title-cta-main">TORRES DO TEMPO</span>
-            <span class="title-cta-sub">Desafios e recompensas exclusivas</span>
-          </button>
+    <!-- TELA INICIAL ASSIMÉTRICA SOBRE O PALCO 3D VIVO -->
+    <div id="title-overlay" class="title-overlay hidden" role="region" aria-label="Tela inicial Pelea De Animes">
+      <div class="title-scrim" aria-hidden="true"></div>
+      <div class="title-layout">
+        <div class="title-rail">
+          <header class="title-brand">
+            <img class="title-hero-logo" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea De Animes" />
+          </header>
+
+          <nav class="title-menu" aria-label="Modos de jogo">
+            <button id="title-btn-ai" class="title-cta is-active" type="button" data-title-index="0">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">JOGAR CONTRA A IA</span>
+                <span class="title-cta-sub">Duelo melhor de 3 • Seleção 3D</span>
+              </span>
+            </button>
+            <button id="title-btn-online" class="title-cta" type="button" data-title-index="1">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">SALA ONLINE</span>
+                <span class="title-cta-sub">Crie ou entre por código ou link</span>
+              </span>
+            </button>
+            <button id="title-btn-training" class="title-cta" type="button" data-title-index="2">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">MODO TREINO</span>
+                <span class="title-cta-sub">Dados de quadros, boneco de treino e combos</span>
+              </span>
+            </button>
+            <button id="title-btn-towers" class="title-cta" type="button" data-title-index="3">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">TORRES DO TEMPO</span>
+                <span class="title-cta-sub">Desafios e recompensas exclusivas</span>
+              </span>
+            </button>
+          </nav>
+
+          <footer class="title-footer">
+            <div class="title-prog-strip" aria-label="Progresso do jogador">
+              <div class="title-prog-head">
+                <span class="title-prog-lvl" id="title-prog-level">NV. 1</span>
+                <span class="title-prog-rank" id="title-prog-rank">Novato da Arena</span>
+              </div>
+              <div class="title-prog-bar" aria-hidden="true">
+                <div class="title-prog-fill" id="title-prog-xp-fill"></div>
+              </div>
+              <div class="title-prog-meta" id="title-prog-meta">0 / 250 XP • 0 Vitórias</div>
+            </div>
+
+            <div class="title-meta-row">
+              <div class="title-press-hint">
+                <kbd>↑</kbd><kbd>↓</kbd> Navegar · <kbd>ENTER</kbd> Confirmar
+              </div>
+              <button id="btn-reduced-effects" class="title-effects-toggle" type="button" aria-pressed="false">
+                Reduzir efeitos: OFF
+              </button>
+            </div>
+          </footer>
         </div>
-        <div class="title-press-hint">Pressione <kbd>ENTER</kbd> para ir direto à Seleção de Campeões</div>
       </div>
     </div>
 
