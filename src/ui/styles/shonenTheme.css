@@ -139,9 +139,7 @@ body {
 }
 
 /* Hierarquia de foco único: apenas o item ativo/focado ganha contraste editorial pleno */
-.title-cta.is-active,
-.title-cta:hover,
-.title-cta:focus-visible {
+.title-cta.is-active {
   background: var(--paper);
   color: var(--ink);
   border-color: var(--ink);
@@ -152,19 +150,16 @@ body {
 }
 
 .title-cta:focus-visible {
+  outline: none;
   box-shadow: 6px 6px 0 var(--ink), 0 0 0 3px var(--gold);
 }
 
-.title-cta.is-active .title-cta-marker,
-.title-cta:hover .title-cta-marker,
-.title-cta:focus-visible .title-cta-marker {
+.title-cta.is-active .title-cta-marker {
   background: var(--crimson);
   transform: skewX(-12deg) scaleY(1.15);
 }
 
-.title-cta.is-active .title-cta-sub,
-.title-cta:hover .title-cta-sub,
-.title-cta:focus-visible .title-cta-sub {
+.title-cta.is-active .title-cta-sub {
   color: #2b3140;
 }
 
@@ -380,6 +375,13 @@ body.reduced-effects .title-cta:focus-visible {
   font-weight: 700;
   letter-spacing: 0.14em;
   transform: skewX(-10deg);
+}
+
+#menu-overlay .menu-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 #menu-overlay .mode-tab,

@@ -3415,13 +3415,13 @@ export class BattleGame {
           this.camera.updateProjectionMatrix();
         }
         if (narrow) {
-          this._desiredPos.set(driftX * 0.5, 2.35 + driftY, 12.2);
+          this._desiredPos.set(driftX * 0.4, 2.45 + driftY, 15.2);
           this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-6 * dt));
-          this.camera.lookAt(0, 1.35, 3.5);
+          this.camera.lookAt(0, 0.9, 3.5);
         } else {
-          this._desiredPos.set(-2.35 + driftX, 2.25 + driftY, 10.65);
+          this._desiredPos.set(-3.35 + driftX, 2.35 + driftY, 11.4);
           this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-6 * dt));
-          this.camera.lookAt(-1.25, 1.85, 3.5);
+          this.camera.lookAt(-2.15, 1.85, 3.5);
         }
         return;
       }
