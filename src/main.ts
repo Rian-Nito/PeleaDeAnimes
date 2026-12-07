@@ -270,6 +270,8 @@ function initFullGame() {
   }
 
   function showMenu() {
+    document.getElementById('title-overlay')?.classList.add('hidden');
+    game.setTitleStageMode(false);
     if (armoryOpen) setArmoryOpen(false);
     setFocusPanel(null);
     menuOverlay.classList.remove('hidden');
@@ -1911,17 +1913,39 @@ function initFullGame() {
   const skipTitle = params.get('skipTitle') === '1' || Boolean(inviteRoom && inviteRoom.trim().length >= 4)
     || (navigator.webdriver && !forceTitle);
 
+  const openTitleScreen = () => {
+    if (!titleOverlay) return;
+    if (armoryOpen) setArmoryOpen(false);
+    if (activeMenuPanel) setFocusPanel(null);
+    audioPopover?.classList.add('hidden');
+    audioToggleBtn?.setAttribute('aria-expanded', 'false');
+    menuOverlay.classList.add('hidden');
+    menuOverlay.classList.remove('active');
+    titleOverlay.classList.remove('hidden');
+    game.setTitleStageMode(true);
+    const firstBtn = titleOverlay.querySelector<HTMLButtonElement>('.title-cta');
+    firstBtn?.focus({ preventScroll: true });
+  };
+
   const dismissTitle = (targetMode?: 'ai' | 'training' | 'online', openTowers = false) => {
     if (!titleOverlay || titleOverlay.classList.contains('hidden')) return;
     sound.select();
     sound.setBgmMode('menu');
     titleOverlay.classList.add('hidden');
+    menuOverlay.classList.remove('hidden');
+    menuOverlay.classList.add('active');
+    game.setTitleStageMode(false);
     if (targetMode) activateModeTab(targetMode);
     if (openTowers) {
       renderTowersPanel();
       setFocusPanel('towers');
     }
   };
+
+  document.getElementById('btn-back-title')?.addEventListener('click', () => {
+    sound.select();
+    openTitleScreen();
+  });
 
   // Mixer de Áudio (3 canais independentes: Música, SFX, Voz/Locutor)
   const audioToggleBtn = document.getElementById('btn-audio-toggle');
@@ -1966,18 +1990,15 @@ function initFullGame() {
     syncAudioUi();
   });
 
-  if (titleOverlay && !skipTitle) {
-    titleOverlay.classList.remove('hidden');
+  if (titleOverlay) {
     document.getElementById('title-btn-ai')?.addEventListener('click', () => dismissTitle('ai'));
     document.getElementById('title-btn-online')?.addEventListener('click', () => dismissTitle('online'));
     document.getElementById('title-btn-training')?.addEventListener('click', () => dismissTitle('training'));
     document.getElementById('title-btn-towers')?.addEventListener('click', () => dismissTitle('ai', true));
-    window.addEventListener('keydown', (e) => {
-      if (titleOverlay.classList.contains('hidden')) return;
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        dismissTitle('ai');
-      }
-    });
+    if (!skipTitle) {
+      openTitleScreen();
+    } else {
+      game.setTitleStageMode(false);
+    }
   }
 }

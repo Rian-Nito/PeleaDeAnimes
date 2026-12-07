@@ -333,6 +333,8 @@ export class BattleGame {
   private showcaseElapsed = 0;
   private showcaseP1Flash = 0;
   private showcaseP2Flash = 0;
+  private titleStageMode = false;
+  private reducedEffects = false;
   private p1PedestalRing!: THREE.Mesh;
   private p2PedestalRing!: THREE.Mesh;
   private armoryFocusId: FighterId | null = null;
@@ -573,6 +575,14 @@ export class BattleGame {
     this.armorySpinYaw += Math.PI / 2;
   }
 
+  public setTitleStageMode(active: boolean) {
+    this.titleStageMode = active;
+  }
+
+  public setReducedEffects(reduced: boolean) {
+    this.reducedEffects = reduced;
+  }
+
   public setMenuShowcase(
     p1Id: FighterId,
     p2Id: FighterId,
@@ -724,8 +734,9 @@ export class BattleGame {
       );
     }
 
-    this.p1PedestalRing.rotation.z += dt * 0.9;
-    this.p2PedestalRing.rotation.z -= dt * 0.9;
+    const ringSpeed = this.reducedEffects ? 0 : 0.9;
+    this.p1PedestalRing.rotation.z += dt * ringSpeed;
+    this.p2PedestalRing.rotation.z -= dt * ringSpeed;
   }
   private syncTrainingPanel() {
     const training = this.matchMode === 'training' && this.running;
@@ -3394,7 +3405,31 @@ export class BattleGame {
         this.camera.lookAt(focusX + offsetX, targetY + offsetY, 3.5);
         return;
       }
-      this._desiredPos.set(Math.sin(t * 0.55) * 0.42, 2.55 + Math.cos(t * 0.8) * 0.06, 12.65);
+      const driftX = this.reducedEffects ? 0 : Math.sin(t * 0.45) * 0.32;
+      const driftY = this.reducedEffects ? 0 : Math.cos(t * 0.65) * 0.05;
+      if (this.titleStageMode) {
+        const narrow = window.innerWidth <= 820;
+        const targetFov = narrow ? 54 : 48;
+        if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+          this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-6 * dt));
+          this.camera.updateProjectionMatrix();
+        }
+        if (narrow) {
+          this._desiredPos.set(driftX * 0.5, 2.35 + driftY, 12.2);
+          this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-6 * dt));
+          this.camera.lookAt(0, 1.35, 3.5);
+        } else {
+          this._desiredPos.set(-2.35 + driftX, 2.25 + driftY, 10.65);
+          this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-6 * dt));
+          this.camera.lookAt(-1.25, 1.85, 3.5);
+        }
+        return;
+      }
+      this._desiredPos.set(
+        this.reducedEffects ? 0 : Math.sin(t * 0.55) * 0.42,
+        2.55 + (this.reducedEffects ? 0 : Math.cos(t * 0.8) * 0.06),
+        12.65
+      );
       if (Math.abs(this.camera.fov - 52) > 0.1) {
         this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 52, 1 - Math.exp(-8 * dt));
         this.camera.updateProjectionMatrix();
