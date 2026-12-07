@@ -97,11 +97,11 @@
 
           <div class="title-block">
             <img class="game-logo-img" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea de Animes" />
-            <div class="subtitle-tag">ESCOLHA SEU CAMPEÃO • ARENA CROSSOVER</div>
+            <div class="subtitle-tag">ESCOLHA SEU CAMPEÃO</div>
             <div class="mode-tabs">
               <button class="mode-tab active" data-mode="ai">VS IA</button>
               <button class="mode-tab" data-mode="training">TREINO</button>
-              <button class="mode-tab" data-mode="online">ONLINE P2P (SALA)</button>
+              <button class="mode-tab" data-mode="online">SALA ONLINE</button>
             </div>
           </div>
 
@@ -129,7 +129,7 @@
             <div id="audio-mixer-popover" class="audio-mixer-popover hidden" role="dialog" aria-label="Mixer de áudio">
               <div class="audio-mixer-title">MIXER DE ÁUDIO</div>
               <label class="audio-slider-row"><span>MÚSICA</span><input id="audio-music-slider" type="range" min="0" max="100" value="36" /><strong id="audio-music-val">36%</strong></label>
-              <label class="audio-slider-row"><span>SFX</span><input id="audio-sfx-slider" type="range" min="0" max="100" value="85" /><strong id="audio-sfx-val">85%</strong></label>
+              <label class="audio-slider-row"><span>EFEITOS</span><input id="audio-sfx-slider" type="range" min="0" max="100" value="85" /><strong id="audio-sfx-val">85%</strong></label>
               <label class="audio-slider-row"><span>VOZ / LOCUTOR</span><input id="audio-voice-slider" type="range" min="0" max="100" value="82" /><strong id="audio-voice-val">82%</strong></label>
               <button id="audio-mute-btn" class="audio-mute-btn" type="button">SILENCIAR TUDO</button>
             </div>
@@ -164,7 +164,7 @@
             <span class="side-stripe-slot" id="p1-side-slot">P1</span>
             <span class="side-stripe-title" id="p1-side-name">GOJO SATORU</span>
             <span class="side-stripe-meta" id="p1-side-meta">VOCÊ • PADRÃO</span>
-            <span id="p1-ready-pill" class="ready-pill ready hidden">HOST PRONTO ✓</span>
+            <span id="p1-ready-pill" class="ready-pill ready hidden">ANFITRIÃO PRONTO ✓</span>
             <span class="side-stripe-loadout" id="p1-side-loadout"></span>
           </aside>
 
@@ -174,8 +174,8 @@
             </div>
             <div class="stage-dock">
               <button id="btn-awaken-preview" class="awaken-preview-btn"
-                title="Visualizar forma e skills de Awakening em 3D">
-                ✨ AWAKENING: OFF
+                title="Visualizar forma e técnicas de Despertar em 3D">
+                DESPERTAR: DESLIGADO
               </button>
               <div class="difficulty-box" id="difficulty-box">
                 <span class="diff-label">DIFICULDADE DA IA</span>
@@ -190,7 +190,7 @@
           </div>
 
           <aside class="side-stripe p2-side-stripe" aria-label="Status do jogador 2">
-            <span class="side-stripe-slot" id="p2-side-slot">BOT</span>
+            <span class="side-stripe-slot" id="p2-side-slot">IA</span>
             <span class="side-stripe-title" id="p2-side-name">BARBA BRANCA</span>
             <span class="side-stripe-meta" id="p2-side-meta">OPONENTE • PADRÃO</span>
             <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
@@ -210,15 +210,15 @@
           <div class="mv-row">
             <button id="mv-boxes" type="button">Caixas</button>
             <button id="mv-base" type="button" aria-pressed="true">Forma base</button>
-            <button id="mv-awaken" type="button" aria-pressed="false">Awakening</button>
+            <button id="mv-awaken" type="button" aria-pressed="false">Despertar</button>
             <button id="mv-play-awakening" type="button">Animar transformação</button>
             <button id="mv-turn" type="button">Girar</button>
             <button id="mv-zoom" type="button" aria-pressed="false">Zoom</button>
             <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
           </div>
           <div class="mv-row">
-            <select id="mv-presets" aria-label="Loadout"></select>
-            <input id="mv-preset-name" type="text" maxlength="28" placeholder="Nome do loadout" aria-label="Nome do loadout" />
+            <select id="mv-presets" aria-label="Conjunto"></select>
+            <input id="mv-preset-name" type="text" maxlength="28" placeholder="Nome do conjunto" aria-label="Nome do conjunto" />
             <button id="mv-preset-save" type="button">Salvar</button>
             <button id="mv-preset-restore" type="button">Carregar</button>
           </div>
@@ -293,47 +293,53 @@
               <div class="roster-side-header">
                 <span id="p1-col-label">P1 • SEU LUTADOR</span>
                 <div class="roster-side-actions">
-                  <button class="skin-toggle-btn" id="p1-skin-toggle" type="button" disabled>SKIN: PADRÃO</button>
+                  <button class="skin-toggle-btn" id="p1-skin-toggle" type="button" disabled>VISUAL: PADRÃO</button>
                   <span class="ready-pill ready">P1</span>
                 </div>
               </div>
               <div id="p1-roster-grid" class="roster-grid"></div>
-              <label class="assist-pick-row" for="p1-assist-select">
-                <span>ASSIST P1</span>
-                <select id="p1-assist-select" aria-label="Escolher assistência do jogador 1"></select>
-              </label>
+              <div class="assist-picker" id="p1-assist-picker" role="group" aria-label="Escolher assistência do jogador 1">
+                <div class="assist-picker-head">
+                  <span class="assist-picker-tag">ASSISTÊNCIA P1</span>
+                  <span class="assist-picker-info" id="p1-assist-info">Automática (Elenco)</span>
+                </div>
+                <div class="assist-portrait-strip" id="p1-assist-grid"></div>
+              </div>
             </section>
             <div class="roster-action">
               <span class="roster-action-vs">VS</span>
               <button id="btn-fight" class="fight-btn">LUTA!</button>
-              <span id="p2-col-label" class="roster-opponent-label">BOT • BARBA BRANCA</span>
+              <span id="p2-col-label" class="roster-opponent-label">IA • BARBA BRANCA</span>
             </div>
             <section class="roster-side roster-p2">
             <div class="roster-side-header">
               <span>ELENCO DO OPONENTE</span>
               <div class="roster-side-actions">
-                <button class="skin-toggle-btn" id="p2-skin-toggle" type="button" disabled>SKIN: PADRÃO</button>
+                <button class="skin-toggle-btn" id="p2-skin-toggle" type="button" disabled>VISUAL: PADRÃO</button>
               </div>
             </div>
               <div id="p2-roster-grid" class="roster-grid"></div>
-              <label class="assist-pick-row" for="p2-assist-select">
-                <span>ASSIST P2</span>
-                <select id="p2-assist-select" aria-label="Escolher assistência do jogador 2"></select>
-              </label>
+              <div class="assist-picker" id="p2-assist-picker" role="group" aria-label="Escolher assistência do jogador 2">
+                <div class="assist-picker-head">
+                  <span class="assist-picker-tag">ASSISTÊNCIA P2</span>
+                  <span class="assist-picker-info" id="p2-assist-info">Automática (Elenco)</span>
+                </div>
+                <div class="assist-portrait-strip" id="p2-assist-grid"></div>
+              </div>
             </section>
           </div>
           <div class="controls-strip">
             <span><kbd id="bind-move-up"></kbd><kbd id="bind-move-down"></kbd><kbd id="bind-move-left"></kbd><kbd id="bind-move-right"></kbd> Mover</span>
             <span><kbd id="bind-jump"></kbd> Pulo</span>
-            <span><kbd id="bind-dash"></kbd> Dash &amp; Cancel</span>
+            <span><kbd id="bind-dash"></kbd> Avanço e Cancelamento</span>
             <span><kbd id="bind-attack"></kbd> Ataque (Neutro / <kbd id="bind-move-up-route"></kbd>↑ / <kbd id="bind-move-down-route"></kbd>↓)</span>
-            <span><kbd id="bind-block"></kbd> Guarda &amp; Parry</span>
+            <span><kbd id="bind-block"></kbd> Guarda e Defesa Perfeita</span>
             <span><kbd id="bind-grab"></kbd> Agarrão</span>
-            <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Skills</span>
+            <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Técnicas</span>
             <span><kbd id="bind-assist"></kbd> Assistência</span>
-            <span><kbd id="bind-awaken"></kbd> Awakening</span>
-            <span><kbd id="bind-ultimate"></kbd> Ultimate</span>
-            <span><kbd id="bind-lockon"></kbd> Lock-On</span>
+            <span><kbd id="bind-awaken"></kbd> Despertar</span>
+            <span><kbd id="bind-ultimate"></kbd> Golpe Supremo</span>
+            <span><kbd id="bind-lockon"></kbd> Travar Mira</span>
           </div>
         </div>
 
@@ -385,7 +391,7 @@
                 <div class="fighter-name" id="p1-name">GOJO</div>
                 <div class="fighter-title" id="p1-title">O Mais Forte</div>
               </div>
-              <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
+              <div class="awaken-badge hidden" id="p1-awaken-badge">DESPERTAR</div>
               <div class="insight-badge hidden" id="p1-insight-badge" aria-label="Leitura Sharingan disponível">LEITURA</div>
               <div class="insight-badge atmosphere-badge hidden" id="p1-atmosphere-badge" aria-label="Atmosfera preparada">ATMOSFERA</div>
             </div>
@@ -400,7 +406,7 @@
               <div class="guard-bar-outer" title="Guarda">
                 <div class="guard-bar-fill" id="p1-guard-fill"></div>
               </div>
-              <div class="storm-bar-outer" title="Barra de Awakening / Ultimate">
+              <div class="storm-bar-outer" title="Barra de Despertar / Golpe Supremo">
                 <div class="storm-bar-fill" id="p1-storm-fill"></div>
                 <span class="storm-label" id="p1-storm-text">STORM 0%</span>
               </div>
@@ -433,7 +439,7 @@
             <div class="tower-condition-details hidden" id="tower-condition-details" role="status"></div>
           </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
-          <div class="lockon-pill" id="lockon-indicator">LOCK-ON: ON</div>
+          <div class="lockon-pill" id="lockon-indicator">TRAVAR MIRA: LIGADO</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
           <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
         </div>
@@ -447,7 +453,7 @@
                 <div class="fighter-name" id="p2-name">BARBA BRANCA</div>
                 <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
               </div>
-              <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
+              <div class="awaken-badge hidden" id="p2-awaken-badge">DESPERTAR</div>
               <div class="insight-badge hidden" id="p2-insight-badge" aria-label="Leitura Sharingan disponível">LEITURA</div>
               <div class="insight-badge atmosphere-badge hidden" id="p2-atmosphere-badge" aria-label="Atmosfera preparada">ATMOSFERA</div>
             </div>
@@ -493,12 +499,12 @@
         <div class="combo-dmg" id="combo-dmg">180 DMG</div>
       </div>
 
-      <!-- Status Toast (PARRY!, GUARD BREAK!, etc.) -->
-      <div id="status-toast" class="status-toast hidden">PARRY PERFEITO!</div>
+      <!-- Status Toast (DEFESA PERFEITA!, QUEBRA DE GUARDA!, etc.) -->
+      <div id="status-toast" class="status-toast hidden">DEFESA PERFEITA!</div>
 
       <section id="combat-debug" class="combat-debug hidden" aria-labelledby="debug-title">
         <header class="debug-header">
-          <strong id="debug-title">Combat Lab</strong>
+          <strong id="debug-title">Laboratório de Combate</strong>
           <button id="debug-close" type="button" aria-label="Fechar menu de treino">Fechar <kbd>F2</kbd></button>
         </header>
         <details id="debug-frames" open>
@@ -511,7 +517,7 @@
       <button type="button" id="training-toggle" class="training-toggle hidden" aria-controls="training-panel" aria-expanded="false">Treino <kbd>T</kbd></button>
       <div id="training-panel" class="training-panel hidden">
         <div class="tp-header">
-          <span>Combat Lab</span>
+          <span>Laboratório de Combate</span>
           <span class="tp-hint">[T] Ocultar</span>
         </div>
         <div class="lab-scenario">
@@ -519,12 +525,12 @@
             <option value="free">Treino livre</option><option value="combo">Combos</option>
             <option value="defense">Defesa</option><option value="movement">Movimentação</option>
             <option value="wakeup">Levantada</option><option value="punish">Punição</option>
-            <option value="resources">Economia de Storm</option><option value="assist">Assist e Breaker</option>
+            <option value="resources">Economia de Storm</option><option value="assist">Assistência e Quebra</option>
           </select></label>
           <button type="button" class="tp-btn" id="lab-apply-preset">Aplicar</button>
         </div>
-        <div class="lab-tabs" role="tablist" aria-label="Combat Lab">
-          <button id="lab-tab-dummy-button" type="button" role="tab" aria-controls="lab-tab-dummy" aria-selected="true" tabindex="0">Dummy</button>
+        <div class="lab-tabs" role="tablist" aria-label="Laboratório de Combate">
+          <button id="lab-tab-dummy-button" type="button" role="tab" aria-controls="lab-tab-dummy" aria-selected="true" tabindex="0">Boneco</button>
           <button id="lab-tab-resources-button" type="button" role="tab" aria-controls="lab-tab-resources" aria-selected="false" tabindex="-1">Recursos</button>
           <button id="lab-tab-positions-button" type="button" role="tab" aria-controls="lab-tab-positions" aria-selected="false" tabindex="-1">Posição</button>
           <button id="lab-tab-data-button" type="button" role="tab" aria-controls="lab-tab-data" aria-selected="false" tabindex="-1">Dados</button>
@@ -533,16 +539,16 @@
         </div>
         <section id="lab-tab-dummy" role="tabpanel" aria-labelledby="lab-tab-dummy-button">
         <div class="tp-section">
-          <div class="tp-label">DUMMY (P2)</div>
+          <div class="tp-label">BONECO DE TREINO (P2)</div>
           <div class="tp-grid">
             <button class="tp-btn active" data-dummy="stand">PARADO</button>
             <button class="tp-btn" data-dummy="block">BLOQUEIO</button>
-            <button class="tp-btn" data-dummy="block_after_hit">GUARDA APÓS HIT</button>
+            <button class="tp-btn" data-dummy="block_after_hit">GUARDA APÓS GOLPE</button>
             <button class="tp-btn" data-dummy="counter">CONTRA-ATQ</button>
             <button class="tp-btn" data-dummy="attack">AGRESSIVO</button>
             <button class="tp-btn" data-dummy="jump">PULAR</button>
-            <button class="tp-btn" data-dummy="parry">PARRY</button>
-            <button class="tp-btn" data-dummy="backdash">BACKDASH</button>
+            <button class="tp-btn" data-dummy="parry">DEFESA PERFEITA</button>
+            <button class="tp-btn" data-dummy="backdash">RECUO RÁPIDO</button>
           </div>
           <label class="tp-distance">Após bloquear <select id="lab-block-response">
             <option value="off">Sem resposta</option><option value="on">Contra-atacar</option>
@@ -572,7 +578,7 @@
             <option value="0">0/2</option><option value="1">1/2</option><option value="2" selected>2/2</option><option value="infinite">Infinitas</option>
           </select></label>
           <button id="lab-reset-charges" type="button" class="tp-btn">Resetar cargas Q</button>
-          <label class="tp-distance">Vida do dummy <select id="lab-health">
+          <label class="tp-distance">Vida do boneco <select id="lab-health">
             <option value="normal">Normal</option><option value="regen" selected>Regenera</option><option value="infinite">Infinita</option>
           </select></label>
           <label class="tp-distance">Vida inicial P2 (%) <input id="lab-initial-health" type="number" min="1" max="100" value="100" /></label>
@@ -603,7 +609,7 @@
           <div class="lab-input-options">
             <label class="lab-check"><input type="checkbox" id="lab-show-inputs" /> Mostrar histórico de inputs</label>
             <label class="tp-label" for="lab-input-side">Origem</label>
-            <select id="lab-input-side"><option value="player">P1</option><option value="dummy">Dummy</option></select>
+            <select id="lab-input-side"><option value="player">P1</option><option value="dummy">Boneco</option></select>
             <label class="lab-check"><input type="checkbox" id="lab-rejected-inputs" /> Mostrar rejeitados com debug (F2)</label>
           </div>
           <label class="lab-check"><input type="checkbox" id="lab-show-data" /> Mostrar dados na tela</label>
@@ -635,7 +641,7 @@
             <label class="tp-label" for="lab-record-delay">Atraso (s)</label>
             <input type="number" id="lab-record-delay" min="0" max="10" step="0.1" value="0" />
           </div>
-          <small id="lab-record-status" role="status">Ao gravar, seus comandos controlam o dummy.</small>
+          <small id="lab-record-status" role="status">Ao gravar, seus comandos controlam o boneco.</small>
         </section>
         <section id="lab-tab-volumes" role="tabpanel" aria-labelledby="lab-tab-volumes-button" hidden>
           <label class="lab-check"><input type="checkbox" id="lab-view-hitboxes" /> Hitboxes</label>
@@ -647,7 +653,7 @@
 
       <pre id="lab-input-history" class="lab-overlay hidden" aria-label="Histórico de inputs"></pre>
       <div id="lab-record-indicator" class="lab-overlay hidden"></div>
-      <pre id="lab-combat-data" class="lab-overlay hidden" aria-label="Dados do Combat Lab"></pre>
+      <pre id="lab-combat-data" class="lab-overlay hidden" aria-label="Dados do Laboratório de Combate"></pre>
 
       <!-- Local skill dock -->
       <div class="hotbar-container combat-skills" aria-label="Habilidades do jogador local">
@@ -689,7 +695,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="square" stroke-linejoin="miter"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>
           </span>
           <div class="skill-key" id="awaken-key">G</div>
-          <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
+          <div class="skill-name" id="awaken-slot-name">DESPERTAR</div>
           <div class="skill-cd" id="awaken-cd"></div>
         </div>
         <div class="skill-slot ult-slot" id="slot-ult">

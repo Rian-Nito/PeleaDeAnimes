@@ -136,10 +136,10 @@ const LAB_INPUT_LABELS = {
   "skill2": "Skill 2",
   "skill3": "Skill 3",
   "skill4": "Skill 4",
-  "assist": "Assist",
-  "awaken": "Awakening",
-  "ultimate": "Ultimate",
-  "lockon": "Lock-on"
+  "assist": "Assistência",
+  "awaken": "Despertar",
+  "ultimate": "Golpe Supremo",
+  "lockon": "Travar Mira"
 } satisfies Record<keyof KeybindMap, string>;
 
 export class BattleGame {

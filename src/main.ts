@@ -251,7 +251,7 @@ function initFullGame() {
     const previewAwakened = awakenPreview && !f.formsPending;
     const skills = previewAwakened && f.awakenedSkills ? f.awakenedSkills : f.skills;
     const ultimate = previewAwakened ? f.awakenedUltimate ?? f.ultimate : f.ultimate;
-    const modeTag = previewAwakened ? 'KIT AWAKENING' : 'KIT BASE';
+    const modeTag = previewAwakened ? 'KIT DESPERTAR' : 'KIT BASE';
     box.innerHTML = `
       <div class="kit-who" style="color:${f.primaryColor}">
         ${f.name}
@@ -649,9 +649,9 @@ function initFullGame() {
       const remoteSkinVisible = locked && skin === alternate;
       button.disabled = locked || !unlocked;
       button.textContent = !alternate
-        ? 'SKIN: —'
+        ? 'VISUAL: —'
         : unlocked || remoteSkinVisible
-          ? `SKIN: ${skinName(skin)}${skin === alternate ? ' ✓' : ''}`
+          ? `VISUAL: ${skinName(skin)}${skin === alternate ? ' ✓' : ''}`
           : `${skinName(alternate)} BLOQUEADO`;
       button.classList.toggle('active', skin !== 'default');
     }
@@ -663,7 +663,7 @@ function initFullGame() {
             : `CONVIDADO • ${p2Config.name}`
           : uiMode === 'training'
             ? `DUMMY • ${p2Config.name}`
-            : `BOT • ${p2Config.name}`;
+            : `IA • ${p2Config.name}`;
     }
 
     if (uiMode === 'online') {
@@ -1170,7 +1170,7 @@ function initFullGame() {
 
     if (uiMode === 'ai') {
       p1ColLabel.textContent = 'SEU LUTADOR (P1)';
-      p2ColLabel.textContent = `BOT • ${FIGHTER_CONFIGS[selectedP2].name}`;
+      p2ColLabel.textContent = `IA • ${FIGHTER_CONFIGS[selectedP2].name}`;
       p1ReadyPill.classList.add('hidden');
       p2ReadyPill.classList.add('hidden');
       fightBtn.disabled = false;
@@ -1203,7 +1203,7 @@ function initFullGame() {
     p2ReadyPill.classList.toggle('hidden', !net.connected);
 
     if (net.connected) {
-      p1ReadyPill.textContent = 'HOST PRONTO ✓';
+      p1ReadyPill.textContent = 'ANFITRIÃO PRONTO ✓';
       p1ReadyPill.classList.add('ready');
       p2ReadyPill.textContent = guestReady ? 'PRONTO ✓' : 'ESCOLHENDO...';
       p2ReadyPill.classList.toggle('ready', guestReady);
@@ -1446,18 +1446,52 @@ function initFullGame() {
       { side: 'p2' as const, fighter: selectedP2, selected: selectedP2Assist },
     ];
     for (const { side, fighter, selected } of selectors) {
-      const select = document.getElementById(`${side}-assist-select`) as HTMLSelectElement | null;
-      if (!select) continue;
-      const options = [new Option('AUTO • ROSTER', '')];
-      for (const candidate of FIGHTER_LIST) {
-        if (candidate.id === fighter) continue;
-        options.push(new Option(candidate.name, candidate.id));
-      }
-      select.replaceChildren(...options);
-      select.value = selected && selected !== fighter ? selected : '';
-      select.disabled =
+      const grid = document.getElementById(`${side}-assist-grid`);
+      const infoEl = document.getElementById(`${side}-assist-info`);
+      if (!grid) continue;
+
+      const locked =
         uiMode === 'online' &&
         ((side === 'p1' && net.role === 'guest') || (side === 'p2' && net.role === 'host'));
+      const activeId = selected && selected !== fighter ? selected : null;
+      const activeCfg = activeId ? FIGHTER_CONFIGS[activeId] : null;
+      if (infoEl) {
+        infoEl.textContent = activeCfg
+          ? `${activeCfg.name} • ${activeCfg.title}`
+          : 'Automática (Elenco)';
+      }
+
+      const nodes: HTMLButtonElement[] = [];
+
+      const autoBtn = document.createElement('button');
+      autoBtn.type = 'button';
+      autoBtn.className = `assist-chip assist-chip-auto${activeId === null ? ' is-selected' : ''}`;
+      autoBtn.disabled = locked;
+      autoBtn.setAttribute('aria-pressed', String(activeId === null));
+      autoBtn.title = 'Escolher assistência automaticamente';
+      autoBtn.innerHTML = '<span class="assist-chip-auto-label">AUTO</span>';
+      autoBtn.addEventListener('click', () => setSelectedAssist(side, null));
+      nodes.push(autoBtn);
+
+      for (const candidate of FIGHTER_LIST) {
+        if (candidate.id === fighter) continue;
+        const isSelected = activeId === candidate.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `assist-chip${isSelected ? ' is-selected' : ''}`;
+        btn.disabled = locked;
+        btn.setAttribute('aria-pressed', String(isSelected));
+        btn.title = `${candidate.name} — ${candidate.title}`;
+        btn.style.setProperty('--assist-accent', candidate.primaryColor);
+        btn.innerHTML = `
+          <img class="assist-chip-img" src="${getPortraitUrl(candidate.id)}" alt="${candidate.name}" loading="lazy" />
+          <span class="assist-chip-name">${candidate.name.split(' ')[0]}</span>
+        `;
+        btn.addEventListener('click', () => setSelectedAssist(side, candidate.id));
+        nodes.push(btn);
+      }
+
+      grid.replaceChildren(...nodes);
     }
   }
 
@@ -1468,18 +1502,17 @@ function initFullGame() {
     renderStageStatus();
   }
 
-  function setSelectedAssist(side: 'p1' | 'p2') {
-    const select = document.getElementById(`${side}-assist-select`) as HTMLSelectElement | null;
-    if (!select) return;
+  function setSelectedAssist(side: 'p1' | 'p2', nextAssist: FighterId | null) {
     const mainId = side === 'p1' ? selectedP1 : selectedP2;
-    const selected = FIGHTER_LIST.find((fighter) => fighter.id === select.value)?.id ?? null;
-    if (side === 'p1') selectedP1Assist = selected && selected !== mainId ? selected : null;
-    else selectedP2Assist = selected && selected !== mainId ? selected : null;
+    const selected = nextAssist && nextAssist !== mainId ? nextAssist : null;
+    if (side === 'p1') selectedP1Assist = selected;
+    else selectedP2Assist = selected;
 
     if (uiMode === 'online' && ((side === 'p1' && net.role === 'host') || (side === 'p2' && net.role === 'guest'))) {
       if (side === 'p2') guestReady = false;
       sendLocalLobbySelection();
     }
+    sound.select();
     renderAllCards();
     updateLobbyUiState();
   }
@@ -1502,8 +1535,6 @@ function initFullGame() {
 
   p1SkinToggle?.addEventListener('click', () => toggleFighterSkin('p1'));
   p2SkinToggle?.addEventListener('click', () => toggleFighterSkin('p2'));
-  document.getElementById('p1-assist-select')?.addEventListener('change', () => setSelectedAssist('p1'));
-  document.getElementById('p2-assist-select')?.addEventListener('change', () => setSelectedAssist('p2'));
 
   function activateModeTab(mode: 'ai' | 'training' | 'online') {
     uiMode = mode;
@@ -1532,7 +1563,7 @@ function initFullGame() {
   awakenPreviewBtn.addEventListener('click', () => {
     awakenPreview = !awakenPreview;
     awakenPreviewBtn.classList.toggle('active', awakenPreview);
-    awakenPreviewBtn.textContent = awakenPreview ? '✨ VER AWAKENING: ON' : '✨ VER AWAKENING: OFF';
+    awakenPreviewBtn.textContent = awakenPreview ? 'DESPERTAR: LIGADO' : 'DESPERTAR: DESLIGADO';
     if (awakenPreview) sound.awaken();
     else sound.select();
     syncShowcase();
