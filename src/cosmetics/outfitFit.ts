@@ -1,6 +1,6 @@
 import type { Object3D } from 'three';
-import type { ExpansionAppearance } from '../expansionCatalog';
-import type { FighterRig } from '../models';
+import type { ExpansionAppearance } from './expansionCatalog';
+import type { FighterRig } from '../fighters/models';
 
 const faceFit: Partial<Record<FighterRig['fighterId'], { eyes: number; front: number; brim: number }>> = {
   gojo: { eyes: .024, front: .273, brim: .39 },

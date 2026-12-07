@@ -6,8 +6,8 @@ import type { Fighter } from '../fighter';
 import type { FxEventPayload } from '../net';
 import { HitSparkBurst } from './hitSparks';
 import { sound } from '../audio';
-import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from '../fighters/powerCatalog';
-import { addPowerEventMotif, createPowerMotif } from '../fighters/powerVisual';
+import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from '../cosmetics/powerCatalog';
+import { addPowerEventMotif, createPowerMotif } from '../cosmetics/powerVisual';
 import {
   createCosmicDomainMaterial,
   createCurvedWaveGeometry,

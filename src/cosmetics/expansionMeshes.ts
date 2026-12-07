@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import type { GearMeshFactory, MountedGearHandle } from './gearMeshes';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import type { PaletteChannel } from './paletteChannels';
 import {
   EXPANSION_PIECES, type AccessoryPattern, type CoatPattern, type ExpansionItem, type FistPattern,
   type HeadPattern, type LegPattern, type MountPattern, type WeaponPattern,
 } from './expansionCatalog';
-import { createBallSurface, getSteelBallStyle } from './gyro/steelBallVisual';
-import { inferMeshSlot, mergeParts } from './shared';
-import { chamferedBand, chamferedBlock, chamferedProfile } from './shared/chamferedProfile';
-import { faceOutfitFit, fitOutfitSocket, footwearFloor } from './appearance/outfitFit';
+import { createBallSurface, getSteelBallStyle } from '../fighters/gyro/steelBallVisual';
+import { inferMeshSlot, mergeParts } from '../fighters/shared';
+import { chamferedBand, chamferedBlock, chamferedProfile } from '../fighters/shared/chamferedProfile';
+import { faceOutfitFit, fitOutfitSocket, footwearFloor } from './outfitFit';
 
 type Point = [number, number];
 type Band = [height: number, width: number, depth: number];

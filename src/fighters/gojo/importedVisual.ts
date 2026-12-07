@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { GltfModelProvider } from '../providers/GltfModelProvider';
 import type { FighterRig } from '../models';
-import { readTint, type PaletteChannel, type PaletteChannels } from '../paletteChannels';
+import { readTint, type PaletteChannel, type PaletteChannels } from '../../cosmetics/paletteChannels';
 
 export const GOJO_GLB_URL = import.meta.env.BASE_URL + 'models/fighters/gojo.glb';
 const GOJO_CLOTHING_MASK_URL = import.meta.env.BASE_URL + 'models/fighters/gojo_clothing_mask.png';

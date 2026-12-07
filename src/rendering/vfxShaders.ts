@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { paletteOriginalMaterial } from '../fighters/paletteMaterials';
+import { paletteOriginalMaterial } from '../cosmetics/paletteMaterials';
 
 const SHARED_TAG = '__sharedAsset';
 

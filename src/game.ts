@@ -6,7 +6,7 @@ import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { ARENA_RADIUS, buildArena } from './rendering/arena';
 import { Fighter, CombatCallbacks } from './fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from './fighters/models';
-import { createPowerMotif } from './fighters/powerVisual';
+import { createPowerMotif } from './cosmetics/powerVisual';
 import { animateWhitebeardRig } from './fighters/animations';
 import { FighterAI } from './ai';
 import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from './assistRescue';

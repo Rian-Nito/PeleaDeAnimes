@@ -1,7 +1,7 @@
-import type { FighterId, GearItem, GearRarity, GearSlot } from './types';
-import { MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from './fighters/multiverseCatalog';
-import { RECOLOR_MIGRATIONS } from './fighters/legacyAppearance';
-import { POWER_PROFILES } from './fighters/powerCatalog';
+import type { FighterId, GearItem, GearRarity, GearSlot } from '../types';
+import { MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from './multiverseCatalog';
+import { RECOLOR_MIGRATIONS } from './legacyAppearance';
+import { POWER_PROFILES } from './powerCatalog';
 
 export const BOX_IDS = ['bronze', 'silver', 'gold', 'epic', 'legendary'] as const;
 export type BoxId = (typeof BOX_IDS)[number];

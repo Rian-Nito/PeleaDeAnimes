@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { chamferedBlock } from './shared/chamferedProfile';
+import { chamferedBlock } from '../fighters/shared/chamferedProfile';
 import type { FxEventPayload } from '../net';
 import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerShape, type PowerVisualSelection } from './powerCatalog';
 

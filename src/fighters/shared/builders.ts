@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FighterId, GearSlot } from '../../types';
 import { createFaceDecalTexture, getToonGradient } from '../../rendering/textures';
-import type { PaletteChannel } from '../paletteChannels';
+import type { PaletteChannel } from '../../cosmetics/paletteChannels';
 import {
   addNormalOutline,
   createSculptedHandGeometry,

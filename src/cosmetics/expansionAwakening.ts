@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import type { AwakeningAttachment, AwakeningRule } from './awakeningAppearance';
 import type { ExpansionAppearance, ExpansionItem } from './expansionCatalog';
 import type { MountedGearHandle } from './gearMeshes';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import type { PaletteChannel } from './paletteChannels';
-import { createBallAwakening } from './gyro/steelBallVisual';
-import { faceOutfitFit, fitOutfitSocket } from './appearance/outfitFit';
-import { chamferedBlock } from './shared/chamferedProfile';
+import { createBallAwakening } from '../fighters/gyro/steelBallVisual';
+import { faceOutfitFit, fitOutfitSocket } from './outfitFit';
+import { chamferedBlock } from '../fighters/shared/chamferedProfile';
 
 const OPEN_FACE = new Set(['scrub', 'tracker', 'visor', 'tactical', 'sport', 'goggles', 'slit', 'pilot', 'monocle']);
 const MASKS = new Set(['hood', 'oni', 'specter', 'seal']);

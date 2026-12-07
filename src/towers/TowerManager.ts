@@ -6,7 +6,7 @@ import {
   PlayerProgression,
   saveProgression,
 } from '../progression';
-import type { BoxId } from '../multiverseLoot';
+import type { BoxId } from '../cosmetics/multiverseLoot';
 import { getTowerById, TOWER_MODIFIERS } from './catalog';
 import {
   TowerDefinition,

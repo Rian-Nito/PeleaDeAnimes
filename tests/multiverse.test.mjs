@@ -13,17 +13,17 @@ const {
   acknowledgeLoot, equipGear, getFighterLoadout, grantCosmeticRewards, loadProgression,
   openMultiverseBox, restoreCosmeticPreset, sanitizeLoadout, saveCosmeticPreset, getGearById, GEAR_CATALOG, equipExpansionOutfit,
 } = await vite.ssrLoadModule('/src/progression.ts');
-const { LOOT_TABLES, MULTIVERSE_REWARDS, rollRewards } = await vite.ssrLoadModule('/src/multiverseLoot.ts');
-const { RECOLOR_MIGRATIONS } = await vite.ssrLoadModule('/src/fighters/legacyAppearance.ts');
+const { LOOT_TABLES, MULTIVERSE_REWARDS, rollRewards } = await vite.ssrLoadModule('/src/cosmetics/multiverseLoot.ts');
+const { RECOLOR_MIGRATIONS } = await vite.ssrLoadModule('/src/cosmetics/legacyAppearance.ts');
 const { applyFighterLoadout, buildFighterRig, getRigPower } = await vite.ssrLoadModule('/src/fighters/models.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/rendering/vfxShaders.ts');
 const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
-const { getAwakeningRule } = await vite.ssrLoadModule('/src/fighters/awakeningAppearance.ts');
-const { EXPANSION_OUTFITS, EXPANSION_PIECES, SASUKE_OUTFITS } = await vite.ssrLoadModule('/src/fighters/expansionCatalog.ts');
+const { getAwakeningRule } = await vite.ssrLoadModule('/src/cosmetics/awakeningAppearance.ts');
+const { EXPANSION_OUTFITS, EXPANSION_PIECES, SASUKE_OUTFITS } = await vite.ssrLoadModule('/src/cosmetics/expansionCatalog.ts');
 const { getSteelBallStyle, createBallSurface } = await vite.ssrLoadModule('/src/fighters/gyro/steelBallVisual.ts');
-const { POWER_PROFILES, getPowerProfile, resolvePowerAppearance } = await vite.ssrLoadModule('/src/fighters/powerCatalog.ts');
+const { POWER_PROFILES, getPowerProfile, resolvePowerAppearance } = await vite.ssrLoadModule('/src/cosmetics/powerCatalog.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
 

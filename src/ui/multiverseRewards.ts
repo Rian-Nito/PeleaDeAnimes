@@ -1,8 +1,8 @@
 import { sound } from '../audio';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
-import { GEAR_SLOT_LABELS, RARITY_LABELS } from '../fighters/multiverseCatalog';
-import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, MULTIVERSE_REWARDS } from '../multiverseLoot';
-import type { BoxId } from '../multiverseLoot';
+import { GEAR_SLOT_LABELS, RARITY_LABELS } from '../cosmetics/multiverseCatalog';
+import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, MULTIVERSE_REWARDS } from '../cosmetics/multiverseLoot';
+import type { BoxId } from '../cosmetics/multiverseLoot';
 import {
   acknowledgeLoot, getGearById, grantCosmeticRewards, openMultiverseBox,
   resetMultiverseForDevelopment, saveProgression, transactProgression,

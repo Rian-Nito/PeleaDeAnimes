@@ -7,14 +7,14 @@ import { SpringBone } from '../rendering/techArt';
 import { createFaceDecalTexture, type FaceExpression } from '../rendering/textures';
 import { createAnimeAuraMaterial, createEnergyShaderMaterial, disposeObject3D } from '../rendering/vfxShaders';
 import { getGearById, sanitizeLoadout } from '../progression';
-import { GEAR_SLOTS } from './multiverseCatalog';
-import { LEGACY_GEOMETRIC_GEAR } from './legacyAppearance';
-import { readTint, type PaletteChannels } from './paletteChannels';
-import { applyPaletteMesh, getPaletteChannel, inheritsFormColor } from './paletteMaterials';
-import { mountAwakeningAppearance, mountBaseGojoAwakening } from './awakeningAppearance';
-import { getPowerProfile, resolvePowerAppearance, type PowerProfile, type PowerVisualSelection } from './powerCatalog';
-import { createPowerMotif } from './powerVisual';
-import { GEAR_MESH_FACTORIES, MountedGearHandle } from './gearMeshes';
+import { GEAR_SLOTS } from '../cosmetics/multiverseCatalog';
+import { LEGACY_GEOMETRIC_GEAR } from '../cosmetics/legacyAppearance';
+import { readTint, type PaletteChannels } from '../cosmetics/paletteChannels';
+import { applyPaletteMesh, getPaletteChannel, inheritsFormColor } from '../cosmetics/paletteMaterials';
+import { mountAwakeningAppearance, mountBaseGojoAwakening } from '../cosmetics/awakeningAppearance';
+import { getPowerProfile, resolvePowerAppearance, type PowerProfile, type PowerVisualSelection } from '../cosmetics/powerCatalog';
+import { createPowerMotif } from '../cosmetics/powerVisual';
+import { GEAR_MESH_FACTORIES, MountedGearHandle } from '../cosmetics/gearMeshes';
 import {
   addNormalOutline,
   applyUniformInkOutlines,

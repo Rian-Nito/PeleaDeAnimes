@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import type { GearMeshFactory, MountedGearHandle } from './gearMeshes';
 import { MULTIVERSE_PIECES } from './multiverseCatalog';
-import { ARMILLARY_BALL_ID } from './gyro/steelBallVisual';
+import { ARMILLARY_BALL_ID } from '../fighters/gyro/steelBallVisual';
 import { getExpansionItem } from './expansionCatalog';
 import { SLOT_CHANNELS, type PaletteChannel } from './paletteChannels';
-import { footwearFloor } from './appearance/outfitFit';
-import { chamferedBand, chamferedBlock } from './shared/chamferedProfile';
+import { footwearFloor } from './outfitFit';
+import { chamferedBand, chamferedBlock } from '../fighters/shared/chamferedProfile';
 
 const material = (color: number) => new THREE.MeshPhongMaterial({ color, flatShading: true, shininess: 14, specular: 0x171717 });
 const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);

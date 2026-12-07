@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildAnimeHead, buildArticulatedLimb, tagPart, toonMat } from '../shared';
 import { blockyBoot, blockyGrip, blockySegments } from '../shared/blockyLimbs';
 import { chamferedProfile } from '../shared/chamferedProfile';
-import type { PaletteChannel } from '../paletteChannels';
+import type { PaletteChannel } from '../../cosmetics/paletteChannels';
 import type { FighterRig } from '../models';
 
 export function poseValkyrieRiderLegs(rig: Pick<FighterRig, 'leftLeg' | 'rightLeg' | 'leftShin' | 'rightShin'>) {

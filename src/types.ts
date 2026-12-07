@@ -1,4 +1,4 @@
-import type { PaletteChannels } from './fighters/paletteChannels';
+import type { PaletteChannels } from './cosmetics/paletteChannels';
 
 export type FighterId = 'gojo' | 'whitebeard' | 'simon' | 'itadori' | 'gyro' | 'sasuke';
 

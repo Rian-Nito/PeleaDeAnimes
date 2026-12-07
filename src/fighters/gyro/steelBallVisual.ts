@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeParts } from '../shared';
-import { getExpansionItem, type BallPattern } from '../expansionCatalog';
+import { getExpansionItem, type BallPattern } from '../../cosmetics/expansionCatalog';
 
 export const ARMILLARY_BALL_ID = 'mv_gyro_ball';
 export type SteelBallPattern = BallPattern | 'armillary';

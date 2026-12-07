@@ -1,5 +1,5 @@
 import { TowerDefinition, TowerModifier, TowerModifierId } from './types';
-import { SASUKE_CRIMSON_REWARD_IDS } from '../fighters/expansionCatalog';
+import { SASUKE_CRIMSON_REWARD_IDS } from '../cosmetics/expansionCatalog';
 
 export const TOWER_MODIFIERS: Record<TowerModifierId, TowerModifier> = {
   none: {

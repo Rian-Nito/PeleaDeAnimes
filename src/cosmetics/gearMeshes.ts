@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { addNormalOutline, mergeParts } from '../rendering/techArt';
-import { FighterRig } from './models';
-import { buildFighterArcadeHair } from './shared/arcadeHair';
+import { FighterRig } from '../fighters/models';
+import { buildFighterArcadeHair } from '../fighters/shared/arcadeHair';
 import { MULTIVERSE_MESHES } from './multiverseMeshes';
 import { REWORK_MESHES } from './legacyMeshes';
 import { EXPANSION_MESHES, mountSteelBall } from './expansionMeshes';
-import { ARMILLARY_BALL_ID } from './gyro/steelBallVisual';
+import { ARMILLARY_BALL_ID } from '../fighters/gyro/steelBallVisual';
 import type { AwakeningAttachment } from './awakeningAppearance';
-import { chamferedBlock, chamferedProfile } from './shared/chamferedProfile';
+import { chamferedBlock, chamferedProfile } from '../fighters/shared/chamferedProfile';
 
 export interface MountedGearHandle {
   /** Objetos raiz adicionados ao rig para remoção/dispose automático ao desequipar */

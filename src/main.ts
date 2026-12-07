@@ -3,7 +3,7 @@ import './ui/styles/combatHud.css';
 import './ui/styles/shonenTheme.css';
 import './ui/styles/multiverse.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
-import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
+import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
@@ -12,11 +12,11 @@ import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/p
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
-import { getAwakeningRule } from './fighters/awakeningAppearance';
-import { applyOutfitPieces, EXPANSION_OUTFITS, getExpansionCollection, getExpansionItem, type OutfitTheme } from './fighters/expansionCatalog';
-import { GEAR_SLOT_LABELS, GEAR_SLOTS, RARITY_LABELS } from './fighters/multiverseCatalog';
-import { classicPowerName } from './fighters/powerCatalog';
-import { BOX_IDS, LOOT_TABLES } from './multiverseLoot';
+import { getAwakeningRule } from './cosmetics/awakeningAppearance';
+import { applyOutfitPieces, EXPANSION_OUTFITS, getExpansionCollection, getExpansionItem, type OutfitTheme } from './cosmetics/expansionCatalog';
+import { GEAR_SLOT_LABELS, GEAR_SLOTS, RARITY_LABELS } from './cosmetics/multiverseCatalog';
+import { classicPowerName } from './cosmetics/powerCatalog';
+import { BOX_IDS, LOOT_TABLES } from './cosmetics/multiverseLoot';
 import {
   ACTION_LABELS,
   formatBindLabel,

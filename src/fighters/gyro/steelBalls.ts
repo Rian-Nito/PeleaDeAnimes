@@ -7,9 +7,9 @@ import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphe
 import { gyroTuning as t } from './config';
 import { createSpinRibbon } from './spinRibbon';
 import { createBallAwakening, createBallSurface, getSteelBallStyle } from './steelBallVisual';
-import { readTint } from '../paletteChannels';
+import { readTint } from '../../cosmetics/paletteChannels';
 import { getRigPower } from '../models';
-import { createPowerMotif } from '../powerVisual';
+import { createPowerMotif } from '../../cosmetics/powerVisual';
 import { disposeObject3D } from '../../rendering/vfxShaders';
 
 type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'lesson' | 'breaker';

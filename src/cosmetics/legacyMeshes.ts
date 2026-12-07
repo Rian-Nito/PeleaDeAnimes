@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import type { GearMeshFactory, MountedGearHandle } from './gearMeshes';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import { RECOLOR_MIGRATIONS, type RecolorId } from './legacyAppearance';
 import type { PaletteChannel } from './paletteChannels';
-import { footwearFloor } from './appearance/outfitFit';
-import { chamferedBand, chamferedBlock, chamferedProfile } from './shared/chamferedProfile';
+import { footwearFloor } from './outfitFit';
+import { chamferedBand, chamferedBlock, chamferedProfile } from '../fighters/shared/chamferedProfile';
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const tube = (top: number, base: number, h: number, sides = 8) => new THREE.CylinderGeometry(top, base, h, sides);

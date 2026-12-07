@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createFaceDecalTexture } from '../rendering/textures';
 import type { GearSlot } from '../types';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import { readTint, SLOT_CHANNELS, type PaletteChannel, type PaletteChannels, type PaletteTint } from './paletteChannels';
 
 type ColorMaterial = THREE.Material & {

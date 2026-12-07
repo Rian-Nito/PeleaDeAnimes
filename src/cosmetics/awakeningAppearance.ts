@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { chamferedBand, chamferedBlock } from './shared/chamferedProfile';
+import { chamferedBand, chamferedBlock } from '../fighters/shared/chamferedProfile';
 import type { FighterId, GearItem, GearSlot } from '../types';
 import type { MountedGearHandle } from './gearMeshes';
-import type { FighterRig } from './models';
+import type { FighterRig } from '../fighters/models';
 import type { PaletteChannel } from './paletteChannels';
-import { createArmillaryAwakening } from './gyro/steelBallVisual';
+import { createArmillaryAwakening } from '../fighters/gyro/steelBallVisual';
 import { getExpansionItem } from './expansionCatalog';
 import { expansionAwakeningRule, mountExpansionAwakening } from './expansionAwakening';
 
