@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAnimeAuraMaterial } from '../../vfxShaders';
+import { createAnimeAuraMaterial } from '../../rendering/vfxShaders';
 
 export interface GojoAwakeningHandle {
   auraGroup: THREE.Group;

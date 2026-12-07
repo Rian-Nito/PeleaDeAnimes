@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { FighterId, GearSlot } from '../../types';
-import { createFaceDecalTexture, getToonGradient } from '../../textures';
+import { createFaceDecalTexture, getToonGradient } from '../../rendering/textures';
 import type { PaletteChannel } from '../paletteChannels';
 import {
   addNormalOutline,
   createSculptedHandGeometry,
   mergeParts,
-} from '../../techArt';
+} from '../../rendering/techArt';
 
 export interface PartTagOptions {
   isSkin?: boolean;

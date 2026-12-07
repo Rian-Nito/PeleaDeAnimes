@@ -1,4 +1,4 @@
-import { SpringBone } from '../../techArt';
+import { SpringBone } from '../../rendering/techArt';
 import { WhitebeardAwakeningHandle } from './awakening';
 
 export function updateWhitebeardVisuals(

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAnimeAuraMaterial, createEnergyShaderMaterial } from '../../vfxShaders';
+import { createAnimeAuraMaterial, createEnergyShaderMaterial } from '../../rendering/vfxShaders';
 
 export interface WhitebeardAwakeningHandle {
   auraGroup: THREE.Group;

@@ -5,7 +5,7 @@ import { targetHeading } from '../../combatMovement';
 import type { Fighter } from '../../fighter';
 import { hitboxIntersectsFighter, sweptHitboxIntersectsFighter } from '../../hitboxes';
 import type { ChargeTier } from '../../types';
-import type { Projectile, VfxManager } from '../../vfx';
+import type { Projectile, VfxManager } from '../../rendering/vfx';
 import type { ItadoriSkillContext } from '../itadori/skills';
 import { hebiTuning } from './config';
 

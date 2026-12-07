@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addNormalOutline, mergeParts } from '../techArt';
+import { addNormalOutline, mergeParts } from '../rendering/techArt';
 import { FighterRig } from './models';
 import { buildFighterArcadeHair } from './shared/arcadeHair';
 import { MULTIVERSE_MESHES } from './multiverseMeshes';

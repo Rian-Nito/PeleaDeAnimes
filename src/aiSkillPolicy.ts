@@ -1,6 +1,6 @@
 import type { Fighter } from './fighter';
 import type { SkillDef } from './types';
-import type { Projectile } from './vfx';
+import type { Projectile } from './rendering/vfx';
 import { sweptSphereContact } from './hitboxes';
 
 interface SkillSituation {

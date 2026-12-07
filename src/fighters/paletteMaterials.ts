@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createFaceDecalTexture } from '../textures';
+import { createFaceDecalTexture } from '../rendering/textures';
 import type { GearSlot } from '../types';
 import type { FighterRig } from './models';
 import { readTint, SLOT_CHANNELS, type PaletteChannel, type PaletteChannels, type PaletteTint } from './paletteChannels';

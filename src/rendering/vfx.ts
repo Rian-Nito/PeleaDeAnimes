@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { createSpinRibbon } from './fighters/gyro/spinRibbon';
-import { createCursedCut, createFlameArrow, createMalevolentShrine } from './fighters/itadori/effectModels';
-import { createHebiProjectile } from './fighters/sasuke/visuals';
-import type { Fighter } from './fighter';
-import type { FxEventPayload } from './net';
+import { createSpinRibbon } from '../fighters/gyro/spinRibbon';
+import { createCursedCut, createFlameArrow, createMalevolentShrine } from '../fighters/itadori/effectModels';
+import { createHebiProjectile } from '../fighters/sasuke/visuals';
+import type { Fighter } from '../fighter';
+import type { FxEventPayload } from '../net';
 import { HitSparkBurst } from './hitSparks';
-import { sound } from './audio';
-import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from './fighters/powerCatalog';
-import { addPowerEventMotif, createPowerMotif } from './fighters/powerVisual';
+import { sound } from '../audio';
+import { getPowerProfile, POWER_EVENTS, resolvePowerAppearance, type PowerVisualSelection } from '../fighters/powerCatalog';
+import { addPowerEventMotif, createPowerMotif } from '../fighters/powerVisual';
 import {
   createCosmicDomainMaterial,
   createCurvedWaveGeometry,

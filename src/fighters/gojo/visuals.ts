@@ -1,4 +1,4 @@
-import { SpringBone } from '../../techArt';
+import { SpringBone } from '../../rendering/techArt';
 import { GojoAwakeningHandle } from './awakening';
 
 export function updateGojoVisuals(

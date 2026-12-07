@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SpringBone } from '../../techArt';
+import { SpringBone } from '../../rendering/techArt';
 import {
   addNormalOutline,
   buildAnimeHead,

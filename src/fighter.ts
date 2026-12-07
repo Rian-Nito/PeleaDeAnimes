@@ -7,10 +7,10 @@ import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboRoute, Comb
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower, stabilizeRigHips } from './fighters/models';
 import { applyCharacterDashPose, applyCharacterIdlePose, applyCharacterWalkPose } from './fighters/locomotionPoses';
 import { animateWhitebeardRig } from './fighters/animations';
-import { ARENA_RADIUS } from './arena';
-import { VfxManager } from './vfx';
+import { ARENA_RADIUS } from './rendering/arena';
+import { VfxManager } from './rendering/vfx';
 import { sound, type ImpactMaterial } from './audio';
-import { easeInOutCubic, easeOutBack } from './techArt';
+import { easeInOutCubic, easeOutBack } from './rendering/techArt';
 import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
 import { limitBodyApproach, targetHeading } from './combatMovement';

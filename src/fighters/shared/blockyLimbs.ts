@@ -1,5 +1,5 @@
 import { chamferedProfile } from './chamferedProfile';
-import { mergeParts } from '../../techArt';
+import { mergeParts } from '../../rendering/techArt';
 
 /** Half widths share the existing shoulder/elbow or hip/knee dimensions. */
 export function blockySegments(

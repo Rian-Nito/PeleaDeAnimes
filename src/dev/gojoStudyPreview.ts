@@ -7,8 +7,8 @@ import { applyFighterLoadout, buildFighterRig, type FighterRig } from '../fighte
 import { gojoSkillChoreography } from '../fighters/gojo/combo';
 import { loadGojoImportedVisual } from '../fighters/gojo/importedVisual';
 import type { GojoVisualStudy } from '../fighters/gojo/visualStudy';
-import { disposeObject3D } from '../vfxShaders';
-import { buildArena } from '../arena';
+import { disposeObject3D } from '../rendering/vfxShaders';
+import { buildArena } from '../rendering/arena';
 import type { FighterId, FighterLoadout, FighterSkin } from '../types';
 import './gojoStudyPreview.css';
 

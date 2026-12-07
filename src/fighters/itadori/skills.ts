@@ -4,7 +4,7 @@ import { sound } from '../../audio';
 import type { CombatCallbacks, Fighter } from '../../fighter';
 import { hitboxIntersectsFighter } from '../../hitboxes';
 import type { ComboHitEvent, SkillDef } from '../../types';
-import type { VfxManager } from '../../vfx';
+import type { VfxManager } from '../../rendering/vfx';
 import { SKILL_BEATS } from './skillChoreography';
 import { getRigPower } from '../models';
 

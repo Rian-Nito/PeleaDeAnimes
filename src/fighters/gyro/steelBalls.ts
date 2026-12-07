@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { sound } from '../../audio';
 import type { CombatCallbacks, Fighter } from '../../fighter';
 import type { ComboRoute, SkillDef } from '../../types';
-import type { VfxManager } from '../../vfx';
+import type { VfxManager } from '../../rendering/vfx';
 import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../hitboxes';
 import { gyroTuning as t } from './config';
 import { createSpinRibbon } from './spinRibbon';
@@ -10,7 +10,7 @@ import { createBallAwakening, createBallSurface, getSteelBallStyle } from './ste
 import { readTint } from '../paletteChannels';
 import { getRigPower } from '../models';
 import { createPowerMotif } from '../powerVisual';
-import { disposeObject3D } from '../../vfxShaders';
+import { disposeObject3D } from '../../rendering/vfxShaders';
 
 type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'lesson' | 'breaker';
 interface Ball {

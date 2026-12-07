@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FighterId } from './types';
+import { FighterId } from '../types';
 
 let cachedToonGradient: THREE.DataTexture | null = null;
 

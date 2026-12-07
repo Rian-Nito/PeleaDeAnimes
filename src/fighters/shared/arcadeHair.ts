@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeParts } from '../../techArt';
+import { mergeParts } from '../../rendering/techArt';
 
 export type HairLock = {
   root: [number, number, number];

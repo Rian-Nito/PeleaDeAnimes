@@ -1,7 +1,7 @@
-import './style.css';
-import './ui/combatHud.css';
-import './ui/shonenTheme.css';
-import './ui/multiverse.css';
+import './ui/styles/style.css';
+import './ui/styles/combatHud.css';
+import './ui/styles/shonenTheme.css';
+import './ui/styles/multiverse.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
