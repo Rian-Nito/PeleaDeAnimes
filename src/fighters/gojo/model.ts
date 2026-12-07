@@ -51,14 +51,17 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy, geometry: Goj
   const blocky = arcadeV2 && geometry === 'blocky-v3';
   const angular = blocky || (arcadeV2 && geometry === 'angular-retro');
   const segments = arcade ? 8 : 12;
-  const skinMat = study ? studyMaterial(study, 0xebc9b7) : toonMat(0xfae0cf);
-  const bootMat = study ? studyMaterial(study, 0x161c2a) : toonMat(0x111827);
+  const useStudyMat = Boolean(study && !blocky);
+  const skinMat = useStudyMat ? studyMaterial(study!, 0xebc9b7) : toonMat(blocky ? 0xebc9b7 : 0xfae0cf);
+  const bootMat = useStudyMat ? studyMaterial(study!, 0x161c2a) : toonMat(blocky ? 0x161c2a : 0x111827);
   const jacketColor = battlegrounds || blocky ? 0x303e5c : angular ? 0x3a4967 : arcadeV2 ? 0x455574 : arcade ? 0x303b63 : 0x303a5d;
-  const suitMat = study ? studyMaterial(study, jacketColor) : toonMat(0x24315e, 0x0f172a, 0.12);
-  const trousersMat = angular || battlegrounds ? studyMaterial('arcade-v2', blocky || battlegrounds ? 0x29364f : 0x33405a) : suitMat;
-  const goldMat = study ? studyMaterial(study, 0xc9a86a) : toonMat(0xfbbf24, 0x92400e, 0.25);
-  const hairMat = study ? studyMaterial(study, 0xe1e9f4, true) : toonMat(0xf8fafc, 0xbae6fd, 0.22);
-  const blindMat = study ? studyMaterial(study, 0x151928) : toonMat(0x10131e);
+  const suitMat = useStudyMat ? studyMaterial(study!, jacketColor) : toonMat(blocky ? jacketColor : 0x24315e, blocky ? 0x000000 : 0x0f172a, blocky ? 0 : 0.12);
+  const trousersMat = angular || battlegrounds
+    ? (blocky ? toonMat(0x29364f) : studyMaterial('arcade-v2', battlegrounds ? 0x29364f : 0x33405a))
+    : suitMat;
+  const goldMat = useStudyMat ? studyMaterial(study!, 0xc9a86a) : toonMat(blocky ? 0xc9a86a : 0xfbbf24, 0x92400e, 0.25);
+  const hairMat = useStudyMat ? studyMaterial(study!, 0xe1e9f4, true) : toonMat(blocky ? 0xe1e9f4 : 0xf8fafc, 0xbae6fd, blocky ? 0.12 : 0.22);
+  const blindMat = useStudyMat ? studyMaterial(study!, 0x151928) : toonMat(blocky ? 0x151928 : 0x10131e);
   const sculptedProfileSegments = study ? segments : undefined;
 
   const torsoPts = [
@@ -98,7 +101,7 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy, geometry: Goj
         [1.99, .014, .006, .003, .275, .095],
         [2.105, .014, .006, .003, .204, .086],
         [2.20, .012, .006, .003, .152, .078],
-      ]), studyMaterial('arcade-v2', 0x3b4966));
+      ]), toonMat(0x3b4966));
       body.add(tagPart(closure, 'torso', { isDefaultMesh: true, paletteChannel: 'upperBody.secondary' }));
     }
   }
@@ -300,7 +303,7 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy, geometry: Goj
   body.add(leftLeg, rightLeg);
   if (angular) {
     const sole = gojoSole(legLength / 2, blocky);
-    const rubber = studyMaterial('arcade-v2', 0x0d111b);
+    const rubber = blocky ? toonMat(0x0d111b) : studyMaterial('arcade-v2', 0x0d111b);
     for (const shin of [leftShin, rightShin]) {
       const mesh = tagPart(new THREE.Mesh(sole, rubber), 'body', { paletteChannel: 'footwear.details' });
       mesh.castShadow = true;

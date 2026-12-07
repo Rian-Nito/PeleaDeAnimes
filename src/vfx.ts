@@ -241,29 +241,43 @@ export class VfxManager {
 
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
     this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius, duration });
-    const geo = new THREE.RingGeometry(0.42, 0.95, 36);
-    const mat = new THREE.MeshBasicMaterial({
+    const group = new THREE.Group();
+    const outerGeo = new THREE.RingGeometry(0.62, 0.96, 36);
+    const outerMat = new THREE.MeshBasicMaterial({
       color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const innerGeo = new THREE.RingGeometry(0.46, 0.64, 36);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(pos);
-    mesh.position.y = Math.max(0.14, mesh.position.y);
-    mesh.rotation.x = -Math.PI / 2;
-    this.scene.add(mesh);
+    const outer = new THREE.Mesh(outerGeo, outerMat);
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+    inner.position.z = 0.01;
+    group.add(outer, inner);
+    group.position.copy(pos);
+    group.position.y = Math.max(0.14, group.position.y);
+    group.rotation.x = -Math.PI / 2;
+    this.scene.add(group);
 
     this.items.push({
-      mesh,
+      mesh: group,
       age: 0,
       maxAge: duration,
       update: (_dt, t) => {
-        const ease = 1 - Math.pow(1 - t, 2);
-        mesh.scale.setScalar(1 + ease * maxRadius);
-        mat.opacity = (1 - t) * 0.95;
+        const ease = 1 - Math.pow(1 - t, 2.4);
+        group.scale.setScalar(1 + ease * maxRadius);
+        outerMat.opacity = (1 - t) * 0.92;
+        innerMat.opacity = Math.max(0, 1 - t * 1.45) * 0.95;
       },
     });
   }

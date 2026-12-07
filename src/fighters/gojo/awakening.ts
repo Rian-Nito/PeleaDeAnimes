@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createAnimeAuraMaterial } from '../../vfxShaders';
 
 export interface GojoAwakeningHandle {
   auraGroup: THREE.Group;
@@ -34,16 +35,10 @@ export function createGojoAwakening(
   auraRing.position.y = 0.08;
   auraGroup.add(auraRing);
 
+  const auraShellMat = createAnimeAuraMaterial(auraColor);
   const auraShell = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 1.38, 3.05, 16, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: auraColor,
-      transparent: true,
-      opacity: 0.24,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
+    new THREE.CylinderGeometry(1.15, 1.42, 3.25, 24, 1, true),
+    auraShellMat
   );
   auraShell.name = 'awakening-aura-shell';
   auraShell.position.y = 1.55;
@@ -90,8 +85,9 @@ export function createGojoAwakening(
     updateAwakeningVisuals(dt: number, elapsed: number, awakened: boolean) {
       if (!awakened) return;
       auraRing.rotation.z += dt * 3.5;
-      auraShell.rotation.y -= dt * 2.5;
-      const pulse = 1 + Math.sin(elapsed * 12) * 0.08;
+      auraShell.rotation.y -= dt * 1.4;
+      auraShellMat.uniforms.uTime.value = elapsed;
+      const pulse = 1 + Math.sin(elapsed * 12) * 0.06;
       auraShell.scale.set(pulse, 1, pulse);
 
       if (awakeningExtras.length >= 3) {

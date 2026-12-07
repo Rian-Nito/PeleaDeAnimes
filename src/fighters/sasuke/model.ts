@@ -6,7 +6,7 @@ import { chamferedProfile } from '../shared/chamferedProfile';
 
 export function buildSasuke(body: THREE.Group) {
   const skin = toonMat(0xcfa78e);
-  const cloth = new THREE.MeshStandardMaterial({ color: 0xe2e2df, roughness: .96 });
+  const cloth = toonMat(0xe2e2df);
   const pants = toonMat(0x30374c);
   const rope = toonMat(0x79619b);
   const hair = toonMat(0x202330, 0, 0, THREE.FrontSide, true);

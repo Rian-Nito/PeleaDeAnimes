@@ -16,7 +16,7 @@ Na locomoção livre, a velocidade horizontal aproxima-se do alvo com amortecime
 Com Lock-On, o movimento em frente e para trás usa o eixo entre os lutadores e o strafe usa sua tangente. Dash direcional mantém a orientação inicial para o alvo com Lock-On. A locomoção e o dash testam o deslocamento horizontal contra um volume corporal independente das hitboxes de ataque. A aproximação para no contato e permite deslizar lateralmente, considerando a separação vertical. O limite de contato usa raio `1,35` e altura `1,65`, multiplicados pela escala média dos lutadores.
 
 Definidos em `src/types.ts` (`ActionState`) e controlados em `src/fighter.ts`:
-- `idle`, `move`, `jump`, `dash`, `attack`, `block`, `hitstun`, `knockdown`, `skill`, `awakening`, `ultimate`.
+- `idle`, `move`, `jump`, `dash`, `roll`, `attack`, `skill`, `ultimate`, `awakening`, `block`, `hitstun`, `knockdown`, `getup`, `grab`, `captured`.
 
 ### Janelas de Cancelamento (`canComboCancel(target)`)
 - Em `attack`, M1/Skill/Dash cancelam apenas na janela da etapa descrita em `attackRoutes`. Skill e Dash exigem hit-confirm. O lutador guarda uma intenção antecipada e a consome na primeira janela legal, revalidando as condições da ação. O primeiro comando guardado ocupa o buffer até ser consumido, expirar ou a ação terminar. Repetições não renovam o prazo. M1 usa `0.20s` por padrão e Skill/Dash usam `0.30s`. Uma etapa pode definir seu próprio prazo para os três comandos.
@@ -39,11 +39,14 @@ Os atalhos de teclado e mouse podem ser reatribuídos pelo botão **ATALHOS** no
 ## 3. Sistema de Combos, Frame Data por Arquétipo & Proteção Anti-Infinito
 Todo lutador possui `frameData` própria em `src/fighters/configs.ts` (**Startup → Active → Recovery**):
 
-| Lutador | Arquétipo | Startup (Leve / Finisher) | Total (Leve / Finisher) | Dano M1 (L / F) | Dano na Guarda (L / F) | Alcance | Especial |
+| Lutador | Arquétipo | Startup (Leve / Finisher) | Total (Leve / Finisher) | Dano M1 Base | Dano na Guarda (L / F) | Alcance | Especial |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Simon** | Rushdown | `0.09s / 0.18s` | `0.31s / 0.48s` | `47 / 80` | `10 / 22` | `3.6` | Valores base antes dos multiplicadores da string terrestre |
-| **Gojo** | Técnico | `0.14s / 0.24s` | `0.36s / 0.56s` | `50 / 85` | `12 / 26` | `3.8` | Valores base antes de multiplicadores por etapa e rota |
-| **Barba Branca** | Heavy Brawler | **`0.34s / 0.50s`** | **`0.72s / 0.87s`** | **`66 / 112`** | **`22 / 40`** | **`4.4`** base | Os cortes de bisento alcançam mais à frente. M1, finalizadores e skills são interrompíveis por golpes leves. |
+| **Simon** | Rushdown | `0.09s / 0.18s` | `0.31s / 0.48s` | `47` | `10 / 22` | `3.6` | 8 contatos em 4 etapas + Barreira anti-projétil no despertar |
+| **Itadori** | Brawler / Install | `0.11s / 0.21s` | `0.31s / 0.52s` | `52` | `14 / 28` | `3.7` | Uppercut cancelável por Dash + desperta como Sukuna |
+| **Gojo** | Técnico | `0.14s / 0.24s` | `0.36s / 0.56s` | `50` | `12 / 26` | `3.8` | Fusão Azul + Vermelho gerando Vazio Roxo Ilimitado |
+| **Gyro** | Trap / Postura | `0.14s / 0.24s` | `0.37s / 0.57s` | `48` | `12 / 24` | `3.65` | 2 Steel Balls + alternância montada em Valkyrie |
+| **Sasuke (Hebi)** | Duelista Técnico | `0.14s / 0.26s` | `0.55s / 0.95s` | `62` | `12 / 24` | `3.5` | Chidori carregável + Combat Insight + Selo Nv. 2 |
+| **Barba Branca** | Heavy Brawler | **`0.22s / 0.36s`** | **`0.58s / 0.72s`** | **`66`** | **`22 / 40`** | **`4.4`** base | Escala `1.28x`; cortes de bisento alcançam mais à frente; M1/skills interrompíveis por leves |
 
 - **Skills com Frame Data (`startup` + `recovery`):** toda skill em `src/fighters/configs.ts` tem tempo de carga visual antes de disparar (ex.: Barba Branca `0.28s–0.48s`, Gojo `0.34s–0.85s`, Simon `0.14s–0.36s`) e pode ser interrompida durante o startup por golpes pesados/skills.
 
@@ -84,7 +87,7 @@ O M1 terrestre usa quatro comandos. Cada etapa em `FighterConfig.attackRoutes` p
 
 ---
 
-## 4. Defesa, Parry Perfeito & Z-Vanish
+## 4. Defesa, Parry Perfeito, Agarrão & Evasão
 
 - **Agarrão universal (`E`).** A tentativa terrestre tem 15 quadros de startup interrompível, 8 ativos e 37 de recuperação no erro, a 60 Hz. A cápsula frontal exige alvo no chão, com controle e vulnerável a captura. O agarrão vence guarda e parry. Pulo, recuo e ataque durante o startup podem frustrar a tentativa. E pode entrar no buffer nos últimos 0,14 s das três primeiras etapas de M1 terrestre após acerto. O agarrão começa depois da recuperação do M1.
 - **Arremesso por lutador.** A confirmação usa 0,75 s de poses e movimento em dupla. Todos causam um contato de 108 de dano, knockdown protegido de 0,68 s e 0,30 s de recuperação. Cada lutador define sua trajetória, poses e efeito pelo próprio kit. Uma interrupção solta os dois participantes. O Host resolve a captura e replica a fase, a posição e a animação. O agarrão de Sasuke é distinto da captura após acerto de Cursed Predator.
@@ -93,7 +96,7 @@ O M1 terrestre usa quatro comandos. Cada etapa em `FighterConfig.attackRoutes` p
   - Levanta escudo 3D de energia (`guard = 100`, regenera `18/s` quando solto).
   - **Bloqueia M1, Skills (`1`–`4`) e Ultimates (`R`)!**
   - Dano na guarda: `12` (leve), `28` (pesado/skill), `55` (Ultimate). Chip damage: `10%–12%`.
-  - Se `guard <= 0`: **GUARDA QUEBRADA** (`hitstun = 1.15s`).
+  - **Blockstop e impacto de guarda:** bloqueios normais aplicam *blockstop* (`0.045s` leve / `0.075s` pesado) + shake leve e faíscas no ponto real de contato; **GUARDA QUEBRADA** (`guard <= 0`) aplica `hitstun = 1.15s`, *hitstop* de `0.13s` e onda de choque. Hitstop limpo base: `0.055s` (leve), `0.095s` (pesado) e `0.075s / 0.11s` (Heavy Brawler).
   - Guarda só entra em `idle`, `move`, `jump` ou `block`; pressionar durante startup/recovery de ataque ou skill não fica armazenado e não interrompe uma sequência M1.
 - **Leitura da recuperação:** depois do último contato previsto do finalizador M1 e na parte final das skills no chão, o lutador inclina o tronco e firma os pés até recuperar o controle. A pose deriva do timer da luta e é replicada no P2P.
 - **Dash ofensivo:** em solo, Shift neutro ou em direção ao adversário aciona um impacto de aproximação uma vez por dash. Tem startup de cerca de `0.035s`, parte ativa até os `0.04s` finais, `22` de dano base, `10` de dano de guarda, entre `0.32s` e `0.46s` de hitstun conforme o startup do M1 do lutador e impulso leve. O teste varrido de hitbox respeita defesa e invulnerabilidade. Somente após acertar e causar hitstun pode cancelar o restante do dash em M1, inclusive com buffer. Bloqueio aplica `0.24s` de recovery e recuo, parry aplica a punição usual. O dash ofensivo não concede i-frames e usa o cooldown comum. Sidestep, recuo, Dash Cancel e perseguição aérea não disparam o impacto.
@@ -104,12 +107,12 @@ O M1 terrestre usa quatro comandos. Cada etapa em `FighterConfig.attackRoutes` p
 - **Parry Perfeito:**
   - Bloquear dentro dos primeiros **0.15s** (9 frames) de um impacto (incluindo Skills e Ultimates!).
   - Tentar Parry consome `8` de guarda e entra em cooldown anti-spam de `0.65s` se errar (ainda permite bloqueio normal, mas sem Parry; acertar um Parry reseta o cooldown para permitir chain-parry).
-  - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+20%` de barra Storm.
+  - Zera o dano, atordoa o atacante (`0.72s`), recupera `+25` de guarda e `+18%` de barra Storm.
 - **Sinal visual de Parry no Online P2P:** o Host envia o estado da janela amarela de parry no snapshot; o Guest aplica a mesma cor no escudo remoto em vez de estimá-la pelo relógio local.
 - **Guarda contra uma string terrestre.** O M1 usa 55% do orçamento nominal de dano à guarda por etapa, arredondado antes de dividir entre os contatos. Cada contato bloqueado cobra guarda e chip. O atacante pode continuar com M1 na janela da etapa. Skill e Dash Cancel exigem acerto limpo. Se a guarda resistir ao último contato do finalizador, o atacante sofre pelo menos 0,56 s de recuperação com recuo de 2 unidades/s. O defensor tem 0,16 s de blockstun e uma janela de contra-ataque de 0,35 s a partir do bloqueio, com startup de M1 ou skill reduzido em 20%. Parry interrompe no contato e a quebra de guarda segue sua própria reação.
 - **Defesa após receber um finalizador.** No acerto terrestre neutro ou para baixo, o defensor fica protegido de novo M1 e contato de dash durante a reação e nos primeiros seis ticks após recuperar o controle. Guarda segurada na queda sobe como guarda comum. A janela permite iniciar uma skill com seus custos e startup habituais. A rota ascendente permite perseguição aérea.
 - **Avanço Perfurador.** A investida base de Simon começa com impulso de 46 unidades/s e respeita a colisão corporal no chão enquanto a broca segue como projétil. A IA considera a chegada da broca dentro da janela ofensiva e evita avançar contra disparos em rota de colisão.
-- **Movimentação Terrestre (Naruto Storm 4 / Demon Slayer):** pulo único (`jumpsRemaining = 1`), sem voo livre e sem Z-Vanish. A perseguição aérea só ativa quando o oponente é lançado. Gojo, Simon e Barba Branca encerram automaticamente no terceiro hit aéreo.
+- **Movimentação Terrestre (Naruto Storm 4 / Demon Slayer):** pulo único (`jumpsRemaining = 1`), sem voo livre (exceto planeio temporário no Selo Nv. 2 do Sasuke) e escape em combo via **Combo Breaker de Assistência (`Q`)** ou limite anti-infinito. A perseguição aérea só ativa quando o oponente é lançado. Gojo, Simon e Barba Branca encerram automaticamente no terceiro hit aéreo.
 - **Combo aéreo do Itadori:** quando Itadori inicia M1 com os dois lutadores no ar, usa uma joelhada com um contato. Se a joelhada acerta, o segundo M1 usa um golpe descendente de duas mãos, com impulso vertical `-30`, sem quique e sem cancelamento posterior. A direção pressionada no segundo M1 não altera o finalizador. Os dois ataques respeitam alcance, defesa, parry e invulnerabilidade. Se o finalizador atingir um dos limites de recuperação, a fuga usa lançamento para baixo.
 - **Wall Splat (Colisão na Barreira da Arena):** ser arremessado em `hitstun` ou `knockdown` contra a borda (`r >= ARENA_RADIUS - 1.2`) com velocidade radial `>= 14.5` dispara **WALL SPLAT!** (`+28` de dano de impacto não-letal, efeito de fratura na barreira, ricochete curto para 1 extensão de combo e cooldown anti-infinito de `2.8s`).
 - **Câmera de M1, Impact Frame e FOV Kick:** com Lock-On, a câmera abre lateralmente durante o M1 e mantém os dois lutadores em quadro no finalizador. O M1 comum continua em tempo normal fora do hitstop. Parries e Ultimates têm FOV Kick próprio. Golpes supremos e críticos como Kokusen podem disparar Impact Frame ou crateras temporárias.
@@ -119,8 +122,8 @@ O M1 terrestre usa quatro comandos. Cada etapa em `FighterConfig.attackRoutes` p
 ## 5. Barra de Vida Multi-Camadas (Sparking! Zero), Storm, Awakening & Ultimate
 - **Barras de Vida Empilhadas (`600 HP / barra`, timer `99s`):**
   - Camadas de cor de cima para baixo: **Azul Ciano → Verde → Amarelo → Vermelho-Laranja**, mostrando a camada inferior por baixo conforme a barra atual esvazia + marcadores (pips) coloridos embaixo do HP.
-  - HP base atual: Gojo `1800`, Barba Branca `2100`, Simon `1920` e Itadori `1980`.
-- **Storm Gauge (`0%` a `100%`):** começa em `40%`; enche ao bater (`+5%` leve / `+9%` pesado), ao apanhar (`+9%` / `+14%`, mecânica de comeback) e no Parry (`+20%`).
+  - HP base atual: Gojo `1800`, Gyro `1900`, Sasuke `1900`, Simon `1920`, Itadori `1980` e Barba Branca `2100`.
+- **Storm Gauge (`0%` a `100%`):** começa em **`30%`** no Round 1 das partidas reais e persiste entre os rounds da MD3; enche proporcionalmente ao dano base (`48 DMG = 1.0x`), concedendo `+2.2% / +4.0%` ao atacante e `+1.7% / +2.8%` ao defensor (com bônus de `+25%` de comeback abaixo de `40%` de vida; reduzido a `0.45x` após o 4º hit do combo) e **`+18%`** no Parry Perfeito. Ultimates Base de todo o elenco custam `50%` Storm.
 - **Awakening (atalho configurável; padrão `G`, com `100%` Storm):** dura 15 s para Gojo e Itadori, 16 s para Barba Branca, Simon e Sasuke, e 18 s para Gyro. A contagem começa após a pose de ativação e avança com o tempo de simulação. Usar a Ultimate desperta consome a forma. O Awakening muda o visual 3D do personagem, **troca as 4 habilidades para o kit desperto (`awakenedSkills`)**, zera imediatamente todos os cooldowns, dá buffs de velocidade, dano e redução de cooldown, e restaura a guarda.
 - **Ultimate (atalho configurável; padrão `R`, com `100%` Storm ou durante Awakening):** golpe de abertura bloqueável/parriável; somente a versão desperta inicia a cut-in após hit-confirm. Erro, bloqueio, Parry ou alvo invulnerável não iniciam a cena e punem o atacante com recovery.
 - Durante o Awakening, o combate deixa de gerar Storm para o lutador desperto. A regra vale para causar dano, receber dano, parry e bônus de Storm no contato. O HUD mostra o tempo restante da forma. Sasuke usa essa mesma regra no Selo nível 2.

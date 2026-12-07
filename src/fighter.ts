@@ -4,11 +4,12 @@ import { spinReturnBeat } from './fighters/gyro/combo';
 import { gyroGoldenBarrage, gyroTuning } from './fighters/gyro/config';
 import { poseValkyrieRiderLegs } from './fighters/gyro/model';
 import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef, TowerFighterEffects, UltimateSelection } from './types';
-import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from './fighters/models';
+import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower, stabilizeRigHips } from './fighters/models';
+import { applyCharacterDashPose, applyCharacterIdlePose, applyCharacterWalkPose } from './fighters/locomotionPoses';
 import { animateWhitebeardRig } from './fighters/animations';
 import { ARENA_RADIUS } from './arena';
 import { VfxManager } from './vfx';
-import { sound } from './audio';
+import { sound, type ImpactMaterial } from './audio';
 import { easeInOutCubic, easeOutBack } from './techArt';
 import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
@@ -698,10 +699,10 @@ export class Fighter {
       const golden = this.awakened;
       const base = golden ? this.config.awakenedUltimate ?? this.config.ultimate : this.config.ultimate;
       const name = this.state === 'ultimate' && this.gyroUltimateName ? this.gyroUltimateName :
-        this.gyro.mounted ? (this.awakened ? 'Infinite Rotation' : 'Lesson 5') :
+        this.gyro.mounted ? (this.awakened ? 'Rotação Infinita' : 'Lição 5') :
           this.awakened ? gyroGoldenBarrage.name : base.name;
       const variant = this.state === 'ultimate' && this.gyroUltimateName
-        ? [gyroGoldenBarrage.name, 'Infinite Rotation'].includes(name) ? this.config.awakenedUltimate ?? base : this.config.ultimate
+        ? [gyroGoldenBarrage.name, 'Rotação Infinita'].includes(name) ? this.config.awakenedUltimate ?? base : this.config.ultimate
         : base;
       return name === gyroGoldenBarrage.name ? { ...variant, ...gyroGoldenBarrage } : { ...variant, name, shortName: name };
     }
@@ -1194,7 +1195,7 @@ export class Fighter {
     this.dashTracksTarget = tracks;
     this.dashRequiresAirborneTarget = launcherCancel;
     this.dashChasesAir = chasesAir;
-    this.dashContactPending = (this.dashTracksTarget || freeForward) && !isCancel;
+    this.dashContactPending = this.onGround && !chasesAir && (this.dashTracksTarget || freeForward) && !isCancel;
     if (!this.dashContactPending && !wings) this.invulnTimer = 0.14;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
@@ -2033,6 +2034,8 @@ export class Fighter {
       // === BARBA BRANCA AWAKENING SKILLS ===
       case 'conqueror_haki': {
         sound.awaken();
+    sound.announce('awakening');
+    sound.setBgmMode('awakening');
         sound.quake();
         this.stateTimer = 0.42;
         vfx.spawnConquerorHaki(this.position, skill.range);
@@ -2252,6 +2255,8 @@ export class Fighter {
     vfx.spawnPowerCue('awakening_power', this.position, getRigPower(this.rig));
     vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), this.config.awakening.colorHex, 20);
     sound.awaken();
+    sound.announce('awakening');
+    sound.setBgmMode('awakening');
     cb.onShake(0.7);
     cb.onCinematic(this, 'awakening');
     return true;
@@ -2383,10 +2388,10 @@ export class Fighter {
   public resolveGyroLesson(result: 'hit' | 'blocked' | 'parried', cb: CombatCallbacks) {
     if (result === 'hit' && this.state === 'ultimate') {
       this.stateTimer = this.config.ultimateSequence.baseRecovery;
-      cb.onToast('LESSON 5 CONFIRMADA!', this.config.primaryColor);
+      cb.onToast('LIÇÃO 5 CONFIRMADA!', this.config.primaryColor);
       return;
     }
-    if (this.state === 'ultimate' || result === 'parried') this.applyUltimateWhiffRecovery(false, cb, 'LESSON 5 PUNIDA!');
+    if (this.state === 'ultimate' || result === 'parried') this.applyUltimateWhiffRecovery(false, cb, 'LIÇÃO 5 PUNIDA!');
   }
 
   private detonateUltimate(vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
@@ -2487,7 +2492,7 @@ export class Fighter {
         vfx.spawnHebiEiso(start, this.yaw, sequence.awakenedOpeningHitbox.range);
       }
     }
-    if (this.gyro && !isTrueUlt && this.gyroUltimateName === 'Lesson 5') {
+    if (this.gyro && !isTrueUlt && this.gyroUltimateName === 'Lição 5') {
       this.gyro.lesson(sequence.baseOpeningDamage);
       this.pendingUltTarget = null;
       this.velocity.set(0, 0, 0);
@@ -2758,13 +2763,24 @@ export class Fighter {
     const confirmedWhiff = this.state === 'attack' && this.attackHitDone &&
       this.attackTimeline?.finished && !this.attackConnected && !this.attackTimeline.blocked && this.actionRecovery > 0;
 
+    // Ponto real de contato entre atacante e defensor (evita faíscas travadas no centro do peito)
+    const contactPoint = this.position.clone().add(new THREE.Vector3(0, 1.55 * this.combatScale, 0));
+    if (!hitProperties?.environmental) {
+      const toAttacker = attacker.position.clone().sub(this.position);
+      const dist = toAttacker.length();
+      if (dist > 0.05) {
+        contactPoint.addScaledVector(toAttacker.divideScalar(dist), Math.min(0.85, dist * 0.32));
+      }
+    }
+
     // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
       if (this.isParryWindowActive()) {
         sound.parry();
+        sound.announce('parry');
         this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
         if (this.earnsStorm) {
-          this.gainCombatStorm(8);
+          this.gainCombatStorm(18);
         }
         this.guard = Math.min(this.maxGuard, this.guard + 25);
         this.invulnTimer = 0.35;
@@ -2777,10 +2793,10 @@ export class Fighter {
           attacker.comboResetTimer = 0;
         }
 
-        vfx.spawnShockwave(this.position, 0xfacc15, 8.5, 0.42);
-        vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.7, 0)), 0xfacc15, 20);
+        vfx.spawnShockwave(contactPoint, 0xfacc15, 8.5, 0.42);
+        vfx.spawnHitSparks(contactPoint, 0xfacc15, 22);
         cb.onFovKick(11);
-        cb.onHitstop(0.1);
+        cb.onHitstop(0.11);
         cb.onShake(0.35);
         cb.onToast('PARRY PERFEITO!', '#facc15');
         if (!hitProperties?.environmental) this.grantCombatInsight(vfx, cb);
@@ -2812,11 +2828,16 @@ export class Fighter {
           attacker.comboResetTimer = 0;
         }
         sound.guardBreak();
-        cb.onFovKick(10);
+        sound.announce('guard_break');
+        vfx.spawnShockwave(contactPoint, 0xef4444, 7.5, 0.42);
+        cb.onFovKick(11);
+        cb.onHitstop(0.13);
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
-        cb.onShake(0.55);
+        cb.onShake(0.58);
       } else {
         sound.block();
+        cb.onHitstop(isHeavy ? 0.075 : 0.045);
+        cb.onShake(isHeavy ? 0.24 : 0.12);
         if (punishesAttacker && attacker.state === 'attack' && hitProperties?.groundStringBlock !== 'continue') {
           this.counterWindowTimer = 0.35;
           const pushback = attacker.position.clone().sub(this.position).setY(0);
@@ -2833,7 +2854,7 @@ export class Fighter {
           attacker.attackHitDone = true;
         }
       }
-      vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x38bdf8, 8);
+      vfx.spawnHitSparks(contactPoint, 0x38bdf8, isHeavy ? 14 : 9);
       if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
         result: 'block', damage: chip, guardDamage: guardBefore - Math.max(0, this.guard), ...hitProperties?.labTiming,
       });
@@ -2948,29 +2969,43 @@ export class Fighter {
         attacker.gainCombatStorm((heavyMeter ? 4.0 : 2.2) * meterMult);
       }
       if (this.earnsStorm) {
-        this.gainCombatStorm((heavyMeter ? 1.8 : 1.0) * meterMult);
+        const comebackMult = this.hp < this.maxHp * 0.4 ? 1.25 : 1.0;
+        this.gainCombatStorm((heavyMeter ? 2.8 : 1.7) * meterMult * comebackMult);
       }
     }
 
     const isHeavyBrawlerHit = !hitProperties?.environmental && !!attacker.config.frameData.heavyBrawler;
     vfx.spawnHitSparks(
-      this.position.clone().add(new THREE.Vector3(0, 1.6, 0)),
+      contactPoint,
       attacker.config.accentHex,
-      hitProperties?.impactSparks ?? (isHeavy || isHeavyBrawlerHit ? 16 : 8)
+      hitProperties?.impactSparks ?? (isHeavy || isHeavyBrawlerHit ? 16 : 10)
     );
     if (isHeavy) {
-      vfx.spawnShockwave(this.position, attacker.config.secondaryHex, isHeavyBrawlerHit ? 7.5 : 5.2, 0.42);
-      cb.onShake(isHeavyBrawlerHit ? 0.62 : 0.38);
-      cb.onHitstop(hitProperties?.hitstop ?? (isHeavyBrawlerHit ? 0.1 : 0.06));
+      vfx.spawnShockwave(contactPoint, attacker.config.secondaryHex, isHeavyBrawlerHit ? 7.5 : 5.2, 0.42);
+      cb.onShake(isHeavyBrawlerHit ? 0.62 : 0.42);
+      cb.onHitstop(hitProperties?.hitstop ?? (isHeavyBrawlerHit ? 0.11 : 0.095));
     } else if (isHeavyBrawlerHit) {
-      vfx.spawnShockwave(this.position, 0xbae6fd, 4.4, 0.3);
-      cb.onShake(0.28 * (hitProperties?.feelScale ?? 1));
-      cb.onHitstop(hitProperties?.hitstop ?? 0.065 * (hitProperties?.feelScale ?? 1));
+      vfx.spawnShockwave(contactPoint, 0xbae6fd, 4.4, 0.3);
+      cb.onShake(0.32 * (hitProperties?.feelScale ?? 1));
+      cb.onHitstop(hitProperties?.hitstop ?? 0.075 * (hitProperties?.feelScale ?? 1));
     } else {
-      cb.onShake(0.12 * (hitProperties?.feelScale ?? 1));
-      cb.onHitstop(hitProperties?.hitstop ?? 0.025 * (hitProperties?.feelScale ?? 1));
+      cb.onShake(0.16 * (hitProperties?.feelScale ?? 1));
+      cb.onHitstop(hitProperties?.hitstop ?? 0.055 * (hitProperties?.feelScale ?? 1));
     }
-    sound.punch(isHeavy || isHeavyBrawlerHit);
+    const impactMaterial: ImpactMaterial = attacker.config.id === 'simon'
+      ? 'drill'
+      : attacker.config.id === 'gyro'
+        ? 'spin'
+        : attacker.config.id === 'sasuke'
+          ? (attacker.state === 'skill' || attacker.state === 'ultimate' ? 'elemental' : 'slash')
+          : attacker.config.id === 'whitebeard'
+            ? (attacker.state === 'attack' && attacker.comboStep <= 2 ? 'slash' : 'blunt')
+            : attacker.config.id === 'gojo'
+              ? (attacker.state === 'skill' || attacker.state === 'ultimate' || attacker.awakened ? 'elemental' : 'blunt')
+              : attacker.config.id === 'itadori' && attacker.awakened && (attacker.state === 'skill' || attacker.state === 'ultimate')
+                ? 'slash'
+                : 'blunt';
+    sound.impact(impactMaterial, isHeavy || isHeavyBrawlerHit);
     if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
       result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
     });
@@ -4049,6 +4084,27 @@ export class Fighter {
       animatePoseAt(this.rig, choreography.poses, phase < 0 ? phase : phase + assistOffset, dt, 165);
       return;
     }
+    // Expressão facial dinâmica (neutral / attack / hit) + leitura visual de Wakeup/Counter
+    const faceExpr = (this.state === 'hitstun' || this.state === 'knockdown' || this.state === 'captured')
+      ? 'hit'
+      : (this.state === 'attack' || this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening' || this.state === 'grab')
+        ? 'attack'
+        : 'neutral';
+    this.rig.setFaceExpression?.(faceExpr);
+
+    if (!this.isBlocking && this.guardShield) {
+      const shieldMat = this.guardShield.material as THREE.MeshBasicMaterial;
+      if (this.invulnTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xe2e8f0);
+        shieldMat.opacity = 0.14 + Math.sin(this.elapsed * 24) * 0.06;
+      } else if (this.counterWindowTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xfacc15);
+        shieldMat.opacity = 0.18 + Math.sin(this.elapsed * 22) * 0.06;
+      }
+    }
+
     if (this.state === 'roll') {
       const { body, leftLeg, rightLeg, leftShin, rightShin, leftArm, rightArm } = this.rig;
       const phase = this.rollElapsed / ROLL_DURATION;
@@ -4060,6 +4116,7 @@ export class Fighter {
       leftLeg.rotation.x = rightLeg.rotation.x = -1.3 * tuck;
       leftShin.rotation.x = rightShin.rotation.x = 1.8 * tuck;
       leftArm.rotation.x = rightArm.rotation.x = -1.35 * tuck;
+      stabilizeRigHips(this.rig, false);
       this.wasRollingVisual = true;
       return;
     }
@@ -4086,6 +4143,7 @@ export class Fighter {
       : undefined;
     if (poseKeys?.length && this.config.id !== 'whitebeard') {
       animateComboPose(this.rig, poseKeys, this.attackElapsed, this.attackStartup, this.attackDuration, dt);
+      stabilizeRigHips(this.rig, true);
       return;
     }
 
@@ -4093,6 +4151,7 @@ export class Fighter {
     const lerp = Math.min(1, dt * 16);
     const {
       body,
+      head,
       leftArm,
       leftForearm,
       rightArm,
@@ -4102,6 +4161,16 @@ export class Fighter {
       rightLeg,
       rightShin,
     } = this.rig;
+
+    if (this.state !== 'block' && this.state !== 'skill' && this.state !== 'ultimate' && this.state !== 'awakening') {
+      leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0, lerp);
+      rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, 0, lerp);
+      leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, 0, lerp);
+      rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0, lerp);
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0, lerp);
+      head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, 0, lerp);
+      head.rotation.z = THREE.MathUtils.lerp(head.rotation.z, 0, lerp);
+    }
 
     if (this.config.m1ComboMode === 'finisherInput') {
       leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0, lerp);
@@ -4141,6 +4210,7 @@ export class Fighter {
       leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.38, floorLerp);
       rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.08, floorLerp);
       rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.22, floorLerp);
+      stabilizeRigHips(this.rig, false);
       return;
     }
 
@@ -4177,6 +4247,7 @@ export class Fighter {
         rightLeg.rotation.x = THREE.MathUtils.lerp(0.32, 0.28, clampedK);
         rightShin.rotation.x = THREE.MathUtils.lerp(0.72, 0.42, clampedK);
       }
+      stabilizeRigHips(this.rig, false);
       return;
     }
 
@@ -4207,6 +4278,7 @@ export class Fighter {
         },
         dt
       );
+      stabilizeRigHips(this.rig, this.state !== 'knockdown');
       return;
     }
     const targetBodyY = this.config.id === 'gojo' && this.awakened ? 0.35 + Math.sin(t * 4) * 0.12 : 0;
@@ -4216,50 +4288,17 @@ export class Fighter {
       leftLeg.rotation.z = THREE.MathUtils.lerp(leftLeg.rotation.z, 0, lerp);
       rightLeg.rotation.z = THREE.MathUtils.lerp(rightLeg.rotation.z, 0, lerp);
     }
-    if (this.config.id === 'gojo' && this.state === 'idle' && !gait) {
-      const blend = locomotionBlend(16, dt);
-      const breath = Math.sin(t * 2.6);
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.06 + breath * 0.022, blend);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.05, blend);
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.13, blend);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.4 + breath * 0.025, blend);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.23 - breath * 0.02, blend);
-      leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.035, blend);
-      rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.045, blend);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.82, blend);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.53, blend);
-      leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, -0.2, blend);
-      rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0.16, blend);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.18, blend);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.13, blend);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.31, blend);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.21, blend);
-    } else if (gait) {
-      const blend = locomotionBlend(22, dt);
-      const swing = gait.forwardStride * 0.85;
-      const lateral = gait.sideStride * 0.32;
-      const gojo = this.config.id === 'gojo';
-      const kneeStride = swing + (gojo ? lateral * 1.2 : 0);
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08 + gait.bounce * 0.12, blend);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.06 + gait.forwardLean * 0.18, blend);
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.32 * (1 - gait.amount), blend);
-      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, -gait.sideLean * 0.14, blend);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, swing, blend);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, -swing, blend);
-      leftLeg.rotation.z = THREE.MathUtils.lerp(leftLeg.rotation.z, -0.10 - lateral, blend);
-      rightLeg.rotation.z = THREE.MathUtils.lerp(rightLeg.rotation.z, 0.10 - lateral, blend);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, Math.max(0.15, -kneeStride * 0.9 + 0.35), blend);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, Math.max(0.15, kneeStride * 0.9 + 0.35), blend);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.48 - swing * 0.62, blend);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 + swing * 0.62, blend);
-      if (gojo) {
-        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.06 + lateral * 0.15, blend);
-        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.06 + lateral * 0.15, blend);
-        leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, -0.09, blend);
-        rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0.09, blend);
-      }
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.15, blend);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.15, blend);
+    const locoCtx = {
+      fighterId: this.config.id,
+      elapsed: t,
+      awakened: this.awakened,
+      targetBodyY,
+      dt,
+      gait,
+    };
+
+    if (gait) {
+      applyCharacterWalkPose(this.rig, locoCtx, gait);
     } else if (this.state === 'jump') {
       const ascending = this.velocity.y > 0;
       body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY, lerp);
@@ -4274,16 +4313,7 @@ export class Fighter {
       leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.1, lerp);
       rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.95, lerp);
     } else if (this.state === 'dash') {
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.12, lerp);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.48, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.95, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.95, lerp);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.35, lerp);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.35, lerp);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.45, lerp);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.85, lerp);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.55, lerp);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.6, lerp);
+      applyCharacterDashPose(this.rig, locoCtx);
     } else if (this.state === 'attack') {
       const dir = this.comboStep % 2 === 0 ? -1 : 1;
       const inStartup = this.attackElapsed < this.attackStartup;
@@ -4332,29 +4362,153 @@ export class Fighter {
         rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.45, followLerp);
         rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.35, followLerp);
       }
-    } else if (this.state === 'skill' || this.state === 'ultimate' || this.state === 'awakening') {
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.14, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.65, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.65, lerp);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.4, lerp);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.4, lerp);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.25, lerp);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.45, lerp);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.3, lerp);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.4, lerp);
+    } else if (this.state === 'awakening') {
+      const surge = Math.min(1, this.skillElapsed / 0.22);
+      const snap = Math.min(1, dt * 22);
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.06 + surge * 0.08, snap);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.24, snap);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0, snap);
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, -0.24, snap);
+      head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, 0, snap);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.32, snap);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32, snap);
+      leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0.24, snap);
+      rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, -0.24, snap);
+      leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, -0.68, snap);
+      rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, 0.68, snap);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.08, snap);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.08, snap);
+      leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, -0.18, snap);
+      rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, 0.18, snap);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.34, snap);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.56, snap);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.34, snap);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.52, snap);
+    } else if (this.state === 'skill' || this.state === 'ultimate') {
+      const activeSkill = this.activeSkills.find((s) => s.id === this.activeSkillId);
+      const tags = activeSkill?.tags ?? [];
+      const inWindup = this.skillElapsed < Math.max(0.08, this.skillStartup * 0.92);
+      const snap = inWindup ? Math.min(1, dt * 18) : Math.min(1, dt * 28);
+      const isDefense = tags.includes('counter') || tags.includes('defense');
+      const isProjectile = tags.includes('projectile') || tags.includes('area-control');
+      const isEngage = activeSkill?.category === 'engage' || tags.includes('mobility');
+
+      if (this.state === 'ultimate') {
+        const yawTarget = inWindup ? -0.68 : 0.64;
+        body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - (inWindup ? 0.12 : 0.04), snap);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, inWindup ? -0.18 : 0.24, snap);
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, yawTarget, snap);
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, inWindup ? 0.08 : -0.06, snap);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, -yawTarget * 0.72, snap);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, inWindup ? -2.25 : -1.52, snap);
+        rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, inWindup ? -0.35 : -0.24, snap);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, inWindup ? -0.28 : -0.12, snap);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, inWindup ? -0.68 : -0.18, snap);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, inWindup ? -0.82 : 0.48, snap);
+        leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, inWindup ? 0.36 : 0.28, snap);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, inWindup ? -0.16 : 0.32, snap);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, inWindup ? -1.28 : -0.64, snap);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, inWindup ? -0.28 : -0.52, snap);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, inWindup ? 0.52 : 0.78, snap);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, inWindup ? 0.32 : 0.48, snap);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.46, snap);
+      } else if (isDefense) {
+        body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.16, snap);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.12, snap);
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.48, snap);
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0.08, snap);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, -0.36, snap);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.08, snap);
+        leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0.44, snap);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, -0.22, snap);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.36, snap);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.28, snap);
+        rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, -0.24, snap);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.18, snap);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.42, snap);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.46, snap);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.82, snap);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.38, snap);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.64, snap);
+      } else if (isProjectile) {
+        const yawTarget = inWindup ? -0.56 : 0.58;
+        body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08, snap);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, inWindup ? -0.08 : 0.14, snap);
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, yawTarget, snap);
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0.04, snap);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, -yawTarget * 0.78, snap);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, inWindup ? -0.65 : -1.54, snap);
+        rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, inWindup ? -0.55 : -0.22, snap);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, inWindup ? -0.32 : -0.08, snap);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, inWindup ? -1.25 : -0.14, snap);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, inWindup ? -0.45 : 0.38, snap);
+        leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0.22, snap);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.24, snap);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.92, snap);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.36, snap);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.62, snap);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.34, snap);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.44, snap);
+      } else if (isEngage) {
+        body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.14, snap);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, inWindup ? 0.12 : 0.18, snap);
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, inWindup ? -0.32 : 0.36, snap);
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, -0.18, snap);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, inWindup ? 0.24 : -0.28, snap);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, inWindup ? -0.55 : -1.38, snap);
+        rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, -0.28, snap);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.18, snap);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, inWindup ? -1.18 : -0.32, snap);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.78, snap);
+        leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0.18, snap);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.28, snap);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.58, snap);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.54, snap);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.86, snap);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.58, snap);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.52, snap);
+      } else {
+        const yawTarget = inWindup ? -0.72 : 0.78;
+        body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.1, snap);
+        body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, inWindup ? -0.16 : 0.26, snap);
+        body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, yawTarget, snap);
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, inWindup ? 0.06 : -0.08, snap);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, -yawTarget * 0.68, snap);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, inWindup ? -2.18 : -1.42, snap);
+        rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, inWindup ? -0.32 : -0.38, snap);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, inWindup ? -0.26 : -0.18, snap);
+        rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, inWindup ? -0.62 : -0.24, snap);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, inWindup ? -0.75 : -0.45, snap);
+        leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, 0.32, snap);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.26, snap);
+        leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.24, snap);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.42, snap);
+        leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.72, snap);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.44, snap);
+        rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.48, snap);
+      }
     } else if (this.state === 'block') {
-      // Crossed-forearm fighting guard stance with braced knees!
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.14, lerp);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.1, lerp);
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.25, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.15, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.15, lerp);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.45, lerp);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.45, lerp);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.45, lerp);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.85, lerp);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.35, lerp);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.65, lerp);
+      // Guarda cruzada real com antebraços fechados em X na frente do peito/queixo
+      const guardSnap = Math.min(1, dt * 24);
+      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.16, guardSnap);
+      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.14, guardSnap);
+      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.34, guardSnap);
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0.14, guardSnap);
+      head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, -0.22, guardSnap);
+      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -1.16, guardSnap);
+      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.02, guardSnap);
+      leftArm.rotation.y = THREE.MathUtils.lerp(leftArm.rotation.y, -0.42, guardSnap);
+      rightArm.rotation.y = THREE.MathUtils.lerp(rightArm.rotation.y, 0.42, guardSnap);
+      leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.36, guardSnap);
+      rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.36, guardSnap);
+      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.48, guardSnap);
+      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.42, guardSnap);
+      leftForearm.rotation.z = THREE.MathUtils.lerp(leftForearm.rotation.z, 0.48, guardSnap);
+      rightForearm.rotation.z = THREE.MathUtils.lerp(rightForearm.rotation.z, -0.48, guardSnap);
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.48, guardSnap);
+      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.88, guardSnap);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.38, guardSnap);
+      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.68, guardSnap);
     } else if (this.state === 'hitstun' || this.state === 'knockdown') {
       const down = this.state === 'knockdown';
       const sin = Math.sin(this.yaw);
@@ -4370,20 +4524,9 @@ export class Fighter {
       leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.5, lerp);
       rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.5, lerp);
     } else {
-      // Fighting Game Idle Combat Stance (bent knees, raised guard elbows, breathing bob!)
-      const bob = Math.sin(t * 3.8) * 0.05;
-      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0, lerp);
-      body.position.y = THREE.MathUtils.lerp(body.position.y, targetBodyY - 0.08 + bob, lerp);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, 0.06, lerp);
-      body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0.32, lerp);
-      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -0.32, lerp);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.56, lerp);
-      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.28, lerp);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.42, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.48 + bob, lerp);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -1.25, lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.32 - bob, lerp);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -1.05, lerp);
+      applyCharacterIdlePose(this.rig, locoCtx);
     }
+
+    stabilizeRigHips(this.rig, this.state !== 'knockdown');
   }
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildArticulatedLimb, tagPart, toonMat } from '../shared';
+import { buildAnimeHead, buildArticulatedLimb, tagPart, toonMat } from '../shared';
 import { blockyBoot, blockyGrip, blockySegments } from '../shared/blockyLimbs';
 import { chamferedProfile } from '../shared/chamferedProfile';
 import type { PaletteChannel } from '../paletteChannels';
@@ -11,7 +11,7 @@ export function poseValkyrieRiderLegs(rig: Pick<FighterRig, 'leftLeg' | 'rightLe
 }
 
 export function buildGyro(body: THREE.Group) {
-  const coat = new THREE.MeshStandardMaterial({ color: 0x523864, roughness: .94 });
+  const coat = toonMat(0x523864);
   const green = toonMat(0x56d69a);
   const skin = toonMat(0xe7b289);
   const hair = toonMat(0xd9a854);
@@ -52,11 +52,14 @@ export function buildGyro(body: THREE.Group) {
   const head = new THREE.Group();
   head.position.y = 2.08;
   body.add(head);
-  part(head, chamferedProfile([
+  const gyroSkullGeo = chamferedProfile([
     [-.278, .090, .093, .041, .033], [-.204, .158, .172, .047, .024],
     [-.099, .205, .204, .057, .022], [.044, .231, .218, .066, .002],
     [.165, .208, .209, .070, -.015], [.255, .148, .140, .056, -.022],
-  ]), skin, 0, .24, 0, 'skin.base');
+  ]);
+  const { headGroup: gyroFaceHead } = buildAnimeHead('gyro', skin, 0x10b981, 0.258, true, true, gyroSkullGeo);
+  gyroFaceHead.position.y = 0.24;
+  head.add(gyroFaceHead);
   const baseHair = new THREE.Group();
   baseHair.name = 'gyro-base-hair';
   head.add(baseHair);
@@ -86,7 +89,6 @@ export function buildGyro(body: THREE.Group) {
     [-.035, .285, .270, .094], [.031, .265, .247, .086, -.004],
   ]), green, 0, .518, 0, 'hat.details');
   for (const side of [-1, 1]) {
-    part(head, new THREE.BoxGeometry(0.08, 0.036, 0.035), leather, side * 0.10, 0.28, 0.233, 'eyes.iris');
     part(baseHair, chamferedProfile([
       [-.222, .026, .019, .011, -.039, side * .071], [-.13, .060, .048, .026, -.018, side * .038],
       [.054, .065, .067, .029], [.179, .048, .055, .025, -.014, -side * .020],

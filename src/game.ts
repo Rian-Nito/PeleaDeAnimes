@@ -1737,16 +1737,27 @@ export class BattleGame {
           this.vfx.spawnRotationOrbit(target.position.clone().add(new THREE.Vector3(0, 1.3, 0)), (msg.duration ?? 1.85) * 0.25);
         }
         this.triggerCinematic(f, msg.mode, msg.duration, msg.ultimateName);
-        if (msg.mode === 'awakening') sound.awaken();
-        else sound.ultimateStart(f.config.id);
+        if (msg.mode === 'awakening') {
+          sound.awaken();
+          sound.announce('awakening');
+          sound.setBgmMode('awakening');
+        } else {
+          sound.ultimateStart(f.config.id);
+        }
       } else if (msg.type === 'event_toast') {
         this.showToast(msg.text, msg.color);
         if (msg.cue === 'combat_insight') sound.combatInsight();
       } else if (msg.type === 'event_round') {
         this.showToast(msg.text, msg.color);
-        if (msg.soundKind === 'ko') sound.ko();
-        else if (msg.soundKind === 'fight') sound.awaken();
-        else if (msg.soundKind === 'tick') sound.select();
+        if (msg.soundKind === 'ko') {
+          sound.ko();
+          sound.announce('ko');
+        } else if (msg.soundKind === 'fight') {
+          sound.awaken();
+          sound.announce('fight');
+        } else if (msg.soundKind === 'tick') {
+          sound.select();
+        }
       } else if (msg.type === 'event_fx') {
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
         this.vfx.withPower(msg.power, () => {
@@ -2620,7 +2631,13 @@ export class BattleGame {
     this.activeTowerRules = towerRules ? { ...towerRules } : null;
     this.p1.towerFighterEffects = getTowerFighterModifier(c1.id, this.activeTowerRules?.playerModifierId)?.fighterEffects;
     this.p2.resistsControl = this.activeTowerRules?.opponentResistsControl === true;
+    // Economia de Storm: Round 1 inicia com 30% de barra para ação mais rápida no neutro
+    if (this.matchMode !== 'training' || this.combatLab.storm === 'normal') {
+      this.p1.stormGauge = 30;
+      this.p2.stormGauge = 30;
+    }
     this.applyRoundTowerHooks();
+    sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
 
     if (this.activeTowerRules) {
       if (this.activeTowerRules.opponentHpMult && this.activeTowerRules.opponentHpMult !== 1) {
@@ -2927,9 +2944,15 @@ export class BattleGame {
 
   private broadcastRoundEvent(text: string, color: string, soundKind?: 'ko' | 'tick' | 'fight') {
     this.showToast(text, color);
-    if (soundKind === 'ko') sound.ko();
-    else if (soundKind === 'fight') sound.awaken();
-    else if (soundKind === 'tick') sound.select();
+    if (soundKind === 'ko') {
+      sound.ko();
+      sound.announce('ko');
+    } else if (soundKind === 'fight') {
+      sound.awaken();
+      sound.announce('fight');
+    } else if (soundKind === 'tick') {
+      sound.select();
+    }
 
     if (this.matchMode === 'online_host' && this.net) {
       this.net.send({ type: 'event_round', text, color, soundKind });
@@ -2994,6 +3017,7 @@ export class BattleGame {
       this.roundNumber++;
       this.matchTime = 99;
       this.applyRoundTowerHooks();
+    sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
       this.updateRoundHud();
       const roundStartText = this.activeTowerRules
         ? `ROUND ${this.roundNumber} • ${this.activeTowerRules.modifierIcon ?? ''} ${this.activeTowerRules.modifierLabel}` +
@@ -4072,11 +4096,19 @@ export class BattleGame {
       this.p1.clearPracticeCooldowns();
       this.p2.clearPracticeCooldowns();
     }
+    if (!this.p1.awakened && !this.p2.awakened && this.roundTransitionTimer <= 0) {
+      sound.setBgmMode('battle');
+    }
     if (this.p1.gyro) {
       this.p1.gyro.held = this.keys.has(this.keybinds.skill1) && !this.labRecording.isRecording;
       this.guideDirection(this.p1.gyro.aim);
     }
     const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
+    const p1HoldingBlock = !this.labRecording.isRecording && this.roundTransitionTimer <= 0 && this.keys.has(this.keybinds.block);
+    if (p1HoldingBlock && !this.p1.isBlocking && this.p1.canAct()) {
+      // Hold-to-block responsivo: ao segurar guarda durante ataque/skill/hitstun, entra em bloqueio normal no 1º frame livre (sem Parry gratuito)
+      this.p1.setBlocking(true, false);
+    }
     this.p1.glideHeld = !this.labRecording.isRecording && this.keys.has(this.keybinds.jump);
     this.p1.move(playerMove, dt, this.p2, this.lockedOn);
     if (this.matchMode === 'ai') {

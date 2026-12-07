@@ -1259,7 +1259,7 @@ test('Hebi tower increases Perfect Chidori and base-form combat Storm at their s
     attacker.towerFighterEffects = getTowerFighterModifier('sasuke', 'curse_amplification').fighterEffects;
     attacker.setBlocking(true);
     assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
-    assert.equal(attacker.stormGauge, awakened ? 0 : 9.6);
+    assert.equal(attacker.stormGauge, awakened ? 0 : 18 * 1.2);
   }
 });
 
@@ -3503,7 +3503,7 @@ test('a light hit interrupts Whitebeard in late M1 startup, a finisher, and the 
 
 test('Whitebeard’s first Bisento cut gains forward reach while still whiffing farther away', () => {
   const first = FIGHTER_CONFIGS.whitebeard.attackRoutes.neutral.steps[0];
-  for (const [distance, useBonus, expected] of [[7.45, false, 0], [7.45, true, 1], [8.1, true, 0]]) {
+  for (const [distance, useBonus, expected] of [[7.2, false, 0], [7.2, true, 1], [7.85, true, 0]]) {
     const override = useBonus ? undefined : { hits: first.hits.map(hit => ({ ...hit, reachBonus: 0 })) };
     const match = makeMatch(override, 'neutral', true, 'whitebeard', 'itadori');
     const { attacker, target, vfx, cb, contacts } = match;
@@ -4238,9 +4238,9 @@ test('Valkyrie starts its cooldown on dismount and reset clears Gyro state', () 
   assert.equal(attacker.gyro.mounted, true);
   assert.equal(attacker.skillCooldowns[2], 0);
   assert.equal(attacker.speedMult, 1.35);
-  assert.equal(attacker.activeUltimate.name, 'Lesson 5');
+  assert.equal(attacker.activeUltimate.name, 'Lição 5');
   attacker.stormGauge = 100;
-  assert.equal(attacker.activeUltimate.name, 'Lesson 5');
+  assert.equal(attacker.activeUltimate.name, 'Lição 5');
   assert.equal(attacker.useSkill(2, target, vfx, cb), true);
   run(match, 27);
   assert.equal(attacker.gyro.mounted, false);
@@ -4415,7 +4415,7 @@ test('Infinite Rotation confirms before cut-in and a miss incurs recovery', () =
     attacker.awakened = true;
     attacker.awakeningTimer = 12;
     assert.equal(attacker.activateUltimate(target, vfx, cb), true);
-    assert.equal(attacker.activeUltimate.name, 'Infinite Rotation');
+    assert.equal(attacker.activeUltimate.name, 'Rotação Infinita');
     assert.deepEqual(cinematics, []);
     run(match, Math.ceil(attacker.skillStartup / tick) + 1);
     assert.deepEqual(cinematics, confirm ? ['ultimate'] : []);
@@ -4452,7 +4452,7 @@ test('at 100 Storm without Awakening, both Gyro stances spend only 50', () => {
   mounted.cb.onCinematic = () => cine.push(true);
   assert.equal(mounted.attacker.activateUltimate(mounted.target, mounted.vfx, mounted.cb), true);
   run(mounted, Math.ceil(mounted.attacker.skillStartup / tick) + 1);
-  assert.equal(mounted.attacker.activeUltimate.name, 'Lesson 5');
+  assert.equal(mounted.attacker.activeUltimate.name, 'Lição 5');
   assert.equal(mounted.attacker.stormGauge, 50);
   assert.ok(mounted.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'lesson'));
   run(mounted, 37);
@@ -4464,7 +4464,7 @@ test('at 100 Storm without Awakening, both Gyro stances spend only 50', () => {
   foot.attacker.stormGauge = 100;
   foot.cb.onCinematic = mounted.cb.onCinematic;
   assert.equal(foot.attacker.activateUltimate(foot.target, foot.vfx, foot.cb), true);
-  assert.equal(foot.attacker.activeUltimate.name, 'Spin Barrage');
+  assert.equal(foot.attacker.activeUltimate.name, 'Barragem Espiral');
   run(foot, 29);
   assert.ok(foot.attacker.gyro.snapshot().balls.some(ball => ball.phase === 'falling'));
   assert.equal(foot.attacker.stormGauge, 50);
@@ -4638,7 +4638,7 @@ test('Ultimate desperta a pé lança seis bolas douradas que assentam na arena',
   attacker.awakeningTimer = 12;
   target.position.set(0, 0, 16);
   assert.equal(attacker.activateUltimate(target, vfx, cb), true);
-  assert.equal(attacker.activeUltimate.name, 'Golden Barrage');
+  assert.equal(attacker.activeUltimate.name, 'Barragem Áurea');
   run(match, Math.ceil(attacker.skillStartup / tick) + 1);
   const [first] = attacker.gyro.snapshot().balls;
   assert.equal(first.goldenSetup, true);

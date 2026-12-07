@@ -1,5 +1,6 @@
 import './style.css';
 import './ui/combatHud.css';
+import './ui/shonenTheme.css';
 import './ui/multiverse.css';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './fighters/skins';
@@ -102,7 +103,8 @@ function initFullGame() {
   let activeMenuPanel: 'armory' | 'towers' | 'keybinds' | null = null;
   let armoryFighter: FighterId = 'gojo';
   let armorySlot: GearSlot = 'head';
-  let armoryCategory: 'models' | 'equipment' | 'palettes' | 'powers' = 'equipment';
+  let armoryCategory: 'models' | 'equipment' | 'palettes' | 'powers' = 'models';
+  const armoryCuratedMode = !new URLSearchParams(window.location.search).has('armoryFull');
   let inspectedSkin: FighterSkin | undefined;
   let inspectedOutfit: OutfitTheme | undefined;
   let inspectedGear: string | null | undefined;
@@ -708,8 +710,8 @@ function initFullGame() {
     if (open) {
       const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
       armoryFighter = currentSelected;
-      armorySlot = 'head';
-      armoryCategory = 'equipment';
+      armorySlot = armoryCuratedMode ? 'palette' : 'head';
+      armoryCategory = armoryCuratedMode ? 'models' : 'equipment';
       presetChoice = progression.multiverse.activePreset[currentSelected] ?? 0;
       presetName.value = progression.multiverse.presets[currentSelected]?.[presetChoice]?.name ?? '';
       inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
@@ -810,9 +812,15 @@ function initFullGame() {
     const note = document.getElementById('mv-skin-note')!;
     note.replaceChildren();
     if (skin === 'gojo_glb') note.textContent = 'Gojo 3D · cores da roupa, cabelo, venda e sobrancelhas.';
-    if (skin === 'magalhaes') note.textContent = 'Magalhães · conjunto fixo com paleta independente.';
+    else if (skin === 'magalhaes') note.textContent = 'Magalhães · conjunto fixo com paleta independente.';
+    else if (armoryCuratedMode) note.textContent = 'Curadoria ativa durante a reforma de rig: Padrão, Paletas, Gojo 3D e Magalhães (seus itens salvos continuam preservados).';
+    if (armoryCuratedMode && (armoryCategory === 'equipment' || armoryCategory === 'powers')) {
+      armoryCategory = 'models';
+    }
     for (const category of ['models', 'equipment', 'palettes', 'powers'] as const) {
-      document.getElementById(`mv-category-${category}`)!.setAttribute('aria-pressed', String(armoryCategory === category));
+      const btn = document.getElementById(`mv-category-${category}`)!;
+      btn.setAttribute('aria-pressed', String(armoryCategory === category));
+      btn.hidden = armoryCuratedMode && (category === 'equipment' || category === 'powers');
     }
 
     document.getElementById('mv-power-demo')!.hidden = armoryCategory !== 'powers';
@@ -907,7 +915,7 @@ function initFullGame() {
         }, 'mv-equip'));
         items.append(row);
       }
-      for (const outfit of outfits) {
+      for (const outfit of armoryCuratedMode ? [] : outfits) {
         const count = outfit.pieces.filter(piece => owns(piece.id)).length;
         const complete = count === outfit.pieces.length;
         if ((raritySelect.value && raritySelect.value !== outfit.rarity)
@@ -1865,6 +1873,7 @@ function initFullGame() {
 
   document.getElementById('btn-charselect')?.addEventListener('click', () => {
     sound.select();
+    sound.setBgmMode('menu');
     towerModeActive = false;
     towerPendingAction = null;
     towerManager.clearRun();
@@ -1874,6 +1883,7 @@ function initFullGame() {
 
   document.getElementById('btn-menu-small')?.addEventListener('click', () => {
     sound.select();
+    sound.setBgmMode('menu');
     towerModeActive = false;
     towerPendingAction = null;
     towerManager.clearRun();
@@ -1894,5 +1904,81 @@ function initFullGame() {
     activateModeTab('online');
     inputRoomCode.value = inviteRoom.trim().toUpperCase();
     net.joinRoom(inviteRoom);
+  }
+
+  // High-impact Title Screen (auto-skipped for ?room= invites or automated webdriver unless ?title=1)
+  const titleOverlay = document.getElementById('title-overlay');
+  const forceTitle = params.get('title') === '1';
+  const skipTitle = params.get('skipTitle') === '1' || Boolean(inviteRoom && inviteRoom.trim().length >= 4)
+    || (navigator.webdriver && !forceTitle);
+
+  const dismissTitle = (targetMode?: 'ai' | 'training' | 'online', openTowers = false) => {
+    if (!titleOverlay || titleOverlay.classList.contains('hidden')) return;
+    sound.select();
+    sound.setBgmMode('menu');
+    titleOverlay.classList.add('hidden');
+    if (targetMode) activateModeTab(targetMode);
+    if (openTowers) {
+      renderTowersPanel();
+      setFocusPanel('towers');
+    }
+  };
+
+  // Mixer de Áudio (3 canais independentes: Música, SFX, Voz/Locutor)
+  const audioToggleBtn = document.getElementById('btn-audio-toggle');
+  const audioPopover = document.getElementById('audio-mixer-popover');
+  const musicSlider = document.getElementById('audio-music-slider') as HTMLInputElement | null;
+  const sfxSlider = document.getElementById('audio-sfx-slider') as HTMLInputElement | null;
+  const voiceSlider = document.getElementById('audio-voice-slider') as HTMLInputElement | null;
+  const muteBtn = document.getElementById('audio-mute-btn');
+  const syncAudioUi = () => {
+    if (musicSlider) musicSlider.value = String(Math.round(sound.musicVolume * 100));
+    if (sfxSlider) sfxSlider.value = String(Math.round(sound.sfxVolume * 100));
+    if (voiceSlider) voiceSlider.value = String(Math.round(sound.voiceVolume * 100));
+    const mVal = document.getElementById('audio-music-val');
+    const sVal = document.getElementById('audio-sfx-val');
+    const vVal = document.getElementById('audio-voice-val');
+    if (mVal) mVal.textContent = `${Math.round(sound.musicVolume * 100)}%`;
+    if (sVal) sVal.textContent = `${Math.round(sound.sfxVolume * 100)}%`;
+    if (vVal) vVal.textContent = `${Math.round(sound.voiceVolume * 100)}%`;
+    if (muteBtn) muteBtn.textContent = sound.muted ? 'ATIVAR ÁUDIO' : 'SILENCIAR TUDO';
+  };
+  syncAudioUi();
+  audioToggleBtn?.addEventListener('click', () => {
+    const open = audioPopover?.classList.toggle('hidden') === false;
+    audioToggleBtn.setAttribute('aria-expanded', String(open));
+    sound.select();
+  });
+  musicSlider?.addEventListener('input', () => {
+    sound.setVolumes({ music: Number(musicSlider.value) / 100, muted: false });
+    syncAudioUi();
+  });
+  sfxSlider?.addEventListener('input', () => {
+    sound.setVolumes({ sfx: Number(sfxSlider.value) / 100, muted: false });
+    syncAudioUi();
+    sound.select();
+  });
+  voiceSlider?.addEventListener('input', () => {
+    sound.setVolumes({ voice: Number(voiceSlider.value) / 100, muted: false });
+    syncAudioUi();
+  });
+  muteBtn?.addEventListener('click', () => {
+    sound.setVolumes({ muted: !sound.muted });
+    syncAudioUi();
+  });
+
+  if (titleOverlay && !skipTitle) {
+    titleOverlay.classList.remove('hidden');
+    document.getElementById('title-btn-ai')?.addEventListener('click', () => dismissTitle('ai'));
+    document.getElementById('title-btn-online')?.addEventListener('click', () => dismissTitle('online'));
+    document.getElementById('title-btn-training')?.addEventListener('click', () => dismissTitle('training'));
+    document.getElementById('title-btn-towers')?.addEventListener('click', () => dismissTitle('ai', true));
+    window.addEventListener('keydown', (e) => {
+      if (titleOverlay.classList.contains('hidden')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        dismissTitle('ai');
+      }
+    });
   }
 }

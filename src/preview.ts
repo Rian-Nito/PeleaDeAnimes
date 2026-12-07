@@ -143,7 +143,7 @@ export function runModelPreview(canvas: HTMLCanvasElement, modelId: FighterId, p
   // Overlay labels for the 4 angles + draw call count
   const overlay = document.createElement('div');
   overlay.style.cssText =
-    'position:fixed;inset:0;pointer-events:none;font-family:Orbitron,sans-serif;color:#f8fafc;z-index:50;';
+    'position:fixed;inset:0;pointer-events:none;font-family:"Chakra Petch",sans-serif;color:#f5f2ea;z-index:50;';
   const angles = [
     { label: 'FRENTE', yaw: 0, left: 0, top: 0 },
     { label: '3/4', yaw: Math.PI * 0.25, left: 50, top: 0 },
@@ -283,7 +283,7 @@ export function runVfxPreview(canvas: HTMLCanvasElement, vfxName: PreviewVfx) {
   const tag = document.createElement('div');
   tag.textContent = `VFX PREVIEW • ${vfxName.toUpperCase()} (Bloom + SMAA)`;
   tag.style.cssText =
-    'position:fixed;left:18px;top:16px;background:rgba(15,23,42,0.82);color:#f8fafc;padding:6px 14px;border-radius:6px;font-family:Orbitron,sans-serif;font-size:13px;border:1px solid #38bdf8;z-index:50;';
+    'position:fixed;left:18px;top:16px;background:rgba(12,14,20,0.92);color:#f5f2ea;padding:6px 14px;border-radius:0;font-family:"Chakra Petch",sans-serif;font-size:13px;border:2px solid #facc15;box-shadow:3px 3px 0 #090b10;z-index:50;';
   document.body.appendChild(tag);
 
   postFx.composer.render();

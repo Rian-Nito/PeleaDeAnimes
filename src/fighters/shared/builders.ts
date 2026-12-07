@@ -240,7 +240,7 @@ export function buildAnimeHead(
     { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [-0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
     { geo: new THREE.SphereGeometry(0.015, 6, 6), pos: [0.102, 0.015, radius * 0.93], scale: [1.0, 1.0, 0.35] },
   ]);
-  if (id === 'gojo' && definedJaw) {
+  if (definedJaw && radius < 0.27) {
     irisGeo.translate(0, 0, 0.009);
     pupilGeo.translate(0, 0, 0.014);
   }
@@ -252,6 +252,43 @@ export function buildAnimeHead(
   headGroup.add(eyesGroup);
 
   return { headGroup, eyesGroup };
+}
+
+export function applyUniformInkOutlines(
+  root: THREE.Object3D,
+  thickness = 0.013,
+  color = 0x090b10,
+): void {
+  const skipChannels = new Set(['eyes.sclera', 'eyes.iris', 'eyes.pupil']);
+  const candidates: THREE.Mesh[] = [];
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (obj.renderOrder === -1) return;
+    if (obj.userData.faceDecal || obj.userData.insightEyes || obj.userData.skipOutline) return;
+    if (skipChannels.has(obj.userData.paletteChannel)) return;
+    if (obj.children.some((c) => c instanceof THREE.Mesh && c.renderOrder === -1)) return;
+
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const hasTransparentOrShader = mats.some(
+      (m) =>
+        !m ||
+        m.transparent ||
+        m.blending === THREE.AdditiveBlending ||
+        m instanceof THREE.ShaderMaterial,
+    );
+    if (hasTransparentOrShader) return;
+
+    if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+    const radius = obj.geometry.boundingSphere?.radius ?? 0;
+    if (radius < 0.085) return;
+
+    candidates.push(obj);
+  });
+
+  for (const mesh of candidates) {
+    addNormalOutline(mesh, thickness, color);
+  }
 }
 
 export { addNormalOutline, createSculptedHandGeometry, mergeParts };

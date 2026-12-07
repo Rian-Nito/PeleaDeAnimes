@@ -132,6 +132,54 @@ export function createEnergyShaderMaterial(
   });
 }
 
+/** Cel-stepped rising anime flame aura shader (replaces flat cone/cylinder "lampshade" auras) */
+export function createAnimeAuraMaterial(colorHex: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uCore: { value: new THREE.Color(0xffffff) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalV = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCore;
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      ${GLSL_NOISE}
+      void main() {
+        float fresnel = pow(1.0 - abs(dot(normalize(vNormalV), normalize(vViewDir))), 1.7);
+        vec2 flameUv = vec2(vUv.x * 7.5, vUv.y * 2.4 - uTime * 2.8);
+        float n = fbm(flameUv) * 0.72 + fbm(flameUv * 2.1 + vec2(0.0, -uTime * 1.4)) * 0.28;
+        float verticalMask = smoothstep(0.0, 0.18, vUv.y) * (1.0 - smoothstep(0.45, 0.98, vUv.y));
+        float tongue = step(0.42 + vUv.y * 0.36, n);
+        float innerCore = step(0.64 + vUv.y * 0.26, n) * (1.0 - vUv.y * 0.65);
+        float alpha = clamp((tongue * 0.58 + fresnel * 0.42) * verticalMask, 0.0, 0.85);
+        if (alpha < 0.04) discard;
+        vec3 col = mix(uColor * 1.35, uCore * 1.5, clamp(innerCore + fresnel * 0.45, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
 /** A2. Cosmic Event-Horizon Shader for Gojo's Unlimited Void Domain Expansion! */
 export function createCosmicDomainMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

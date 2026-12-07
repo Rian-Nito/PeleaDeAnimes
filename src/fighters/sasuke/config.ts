@@ -4,10 +4,10 @@ import { cursedPredictiveSlash, sasukeAerial, sasukeAwakenedAerial, sasukeAwaken
 
 const hitbox = { shape: 'capsule', range: 0, radius: 0 } as const;
 const capsule = (range: number, radius: number, offsetY: number) => ({ shape: 'capsule' as const, range, radius, offsetY });
-const manda = { name: 'MANDA: UNDERGROUND AMBUSH', shortName: 'Manda', quote: '', damage: 228, duration: 1.40,
+const manda = { name: 'MANDA: EMBOSCADA SUBTERRÂNEA', shortName: 'Manda', quote: '', damage: 228, duration: 1.40,
   description: 'Marca uma área no chão e lança com uma mordida ascendente. Custa 50 Storm.',
   colorHex: 0x9a6cc4, hitbox: { shape: 'sphere' as const, radius: 3.7, offsetY: 1.15 } };
-const kirin = { name: 'KIRIN: WRATH OF HEAVEN', shortName: 'Kirin', quote: 'Desça, Kirin.', damage: 344, duration: 7.5,
+const kirin = { name: 'KIRIN: FÚRIA DOS CÉUS', shortName: 'Kirin', quote: 'Desça, Kirin.', damage: 344, duration: 7.5,
   description: 'Disponível durante o Selo nível 2. Encerra a forma na tentativa. Chidori Eisō precisa acertar para chamar Kirin.',
   colorHex: 0xa9d8ff, hitbox: { shape: 'sphere' as const, radius: 6.8, offsetY: 1.0 } };
 export const hebiUltTuning = {
@@ -38,7 +38,7 @@ export const hebiTuning = {
 };
 
 const dragonBarrage: SkillDef = {
-  id: 'hebi_dragon_barrage', name: 'Great Dragon Barrage', hudName: 'Dragões',
+  id: 'hebi_dragon_barrage', name: 'Rajada do Grande Dragão', hudName: 'Dragões',
   category: 'signature', tags: ['damage', 'projectile', 'multi-hit'], cooldown: 18,
   damage: 60, range: 32, hitbox: capsule(32, 0.72, 1.52), projectileRadius: 0.72,
   color: 0xff6b35, startup: 0.90,
@@ -69,12 +69,12 @@ export const sasukeConfig: FighterConfig = {
   finisherTone: { startHz: 860, endHz: 154, seconds: 0.14, wave: 'triangle' },
   skills: [
     {
-      id: 'hebi_chidori', name: 'Chidori: Critical Strike', hudName: 'Chidori',
+      id: 'hebi_chidori', name: 'Chidori: Golpe Crítico', hudName: 'Chidori',
       category: 'offense', tags: ['damage', 'combo-extender'], cooldown: 14,
       damage: 112, range: 5.1, hitbox: capsule(2.55, 0.72, 1.37),
       color: 0x89d9ff, startup: 0.15, recovery: 0.40, firstContactDelay: 0.38,
       groundOnly: true, recoveryCancel: 'hit-m1',
-      description: 'Toque para investir com Quick Chidori. Segure para mirar enquanto caminha e solte em Perfect ou Full.',
+      description: 'Toque para investir com Chidori Rápido. Segure para mirar enquanto caminha e solte em Perfeito ou Máximo.',
       charge: {
         minimum: 0.45, tapReleaseTime: 0.23, towerPerfectBonus: true, perfectFrom: 0.75, perfectThrough: 1.05, maximum: 1.90,
         insightMargin: 0.10, walkMult: 0.33, abortRecovery: 0.22, advanceDistance: 2.05, turnRate: 3.4,
@@ -87,15 +87,15 @@ export const sasukeConfig: FighterConfig = {
       },
     },
     {
-      id: 'hebi_shuriken', name: 'Uchiha Shuriken Barrage', hudName: 'Shurikens',
+      id: 'hebi_shuriken', name: 'Rajada de Shurikens Uchiha', hudName: 'Shurikens',
       category: 'utility', tags: ['projectile', 'multi-hit', 'combo-extender'], cooldown: 8,
       damage: 21, range: 22, hitbox: capsule(22, 0.23, 1.42), projectileRadius: 0.23,
       color: 0xc6d5e8, startup: 0.25, recovery: 0.43, hitstun: 0.34, knockback: 0.7,
       recoveryCancel: 'hit-m1', resumeM1After: 2, ultimateOnHit: true,
-      description: 'Lance dois leques de três shurikens. O segundo é mais fechado. Um acerto após Uchiha Flow permite retomar no terceiro M1.',
+      description: 'Lance dois leques de três shurikens. O segundo é mais fechado. Um acerto após Fluxo Uchiha permite retomar no terceiro M1.',
     },
     {
-      id: 'hebi_serpent_rush', name: 'Summoning: Serpent Rush', hudName: 'Serpente',
+      id: 'hebi_serpent_rush', name: 'Invocação: Investida Serpente', hudName: 'Serpente',
       category: 'engage', tags: ['mobility', 'damage', 'multi-hit'], cooldown: 14,
       damage: 56, range: 19, hitbox: capsule(1.95, 0.86, 1.08),
       color: 0xa39480, startup: 0.65, recovery: hebiTuning.serpent.duration + 0.44,
@@ -104,11 +104,11 @@ export const sasukeConfig: FighterConfig = {
     },
     dragonBarrage,
   ],
-  awakening: { name: 'Curse Mark Unleashed', quote: 'Vou decidir esta luta.', duration: 16, speedMult: 1.12,
+  awakening: { name: 'Marca da Maldição Liberada', quote: 'Vou decidir esta luta.', duration: 16, speedMult: 1.12,
     damageMult: 1.10, cooldownMult: 1, colorHex: 0x79619b },
   awakenedSkills: [
     {
-      id: 'hebi_onyx', category: 'offense', name: 'Onyx Chidori: Rupture', hudName: 'Onyx',
+      id: 'hebi_onyx', category: 'offense', name: 'Chidori Ônix: Ruptura', hudName: 'Ônix',
       tags: ['damage', 'multi-hit', 'finisher'], cooldown: 15, damage: 155, range: 3.45,
       hitbox: capsule(2.67, 0.76, 1.32), color: 0x8470d4, startup: 0.18, recovery: 0.95, firstContactDelay: 0.36,
       cursedInsightStartup: 0.12, stationary: true, recoveryCancel: 'none', steadyAir: 0.43,
@@ -125,21 +125,21 @@ export const sasukeConfig: FighterConfig = {
       description: 'Toque ou carregue e solte para avançar. O primeiro acerto confirma três contatos no chão ou dois no ar.',
     },
     {
-      id: 'hebi_rebirth', category: 'utility', name: 'Serpent Rebirth: Regeneration', hudName: 'Renascimento',
+      id: 'hebi_rebirth', category: 'utility', name: 'Renascimento da Serpente', hudName: 'Renascimento',
       tags: ['defense'], cooldown: 30, damage: 0, range: 0, hitbox, color: 0xb6a2c8,
       startup: 0.3, recovery: 3.3, stationary: true, recoveryCancel: 'none',
       regeneration: { channel: 3, damageReduction: 0.70, missingRatio: 0.20, maxRatio: 0.12 },
       description: 'Canalize por três segundos para recuperar vida. Reduz dano durante o canal. Um uso por despertar.',
     },
     {
-      id: 'hebi_predator', category: 'engage', name: 'Cursed Predator', hudName: 'Predador',
+      id: 'hebi_predator', category: 'engage', name: 'Predador Amaldiçoado', hudName: 'Predador',
       tags: ['damage', 'mobility', 'multi-hit', 'finisher'], cooldown: 16, damage: 160, range: 7.5,
       hitbox: capsule(2.55, 0.84, 1.30), color: 0xa894e4, startup: 0.45, recovery: 1.35,
       cursedInsightStartup: 0.30, stationary: true, recoveryCancel: 'none', steadyAir: 0.38,
       description: 'Avance com as asas. Só um acerto limpo captura o alvo e termina em queda.',
     },
     {
-      id: 'hebi_descent', category: 'signature', name: 'Cursed Dragon Descent', hudName: 'Dragão Negro',
+      id: 'hebi_descent', category: 'signature', name: 'Descida do Dragão Negro', hudName: 'Dragão Negro',
       tags: ['damage', 'projectile', 'area-control'], cooldown: 20, damage: 158, range: 28,
       hitbox: capsule(28, 0.96, 1.35), projectileRadius: 0.96, color: 0xf97644, startup: 0.65, recovery: 0.90,
       stationary: true, recoveryCancel: 'none', hoverStartup: { liftSpeed: 7.4, releaseFallSpeed: 2.65 },

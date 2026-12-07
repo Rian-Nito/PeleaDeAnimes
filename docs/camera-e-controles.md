@@ -4,13 +4,13 @@
 | Input | Ação |
 | :--- | :--- |
 | `WASD` (padrão, configurável) | Mover em 3D (e controlar projéteis guiados como o Azul do Gojo) |
-| `Espaço` (padrão, configurável) | Pulo / Pulo Duplo / Jump Cancel |
+| `Espaço` (padrão, configurável) | Pulo único / Jump Cancel pós-skill (segurar no ar plana no Selo Nv. 2 do Sasuke) |
 | `Shift` (padrão, configurável) | Dash ofensivo no chão sem direção ou para o alvo, Sidestep/Recuo, Perseguição Aérea ou Dash Cancel |
 | `Clique Esq.` (padrão, configurável) | M1 Neutro (Smash) |
 | Mover Frente + ataque | M1 Cima (Lançamento Aéreo) |
 | Mover Trás + ataque | M1 Baixo (Downslam e queda) |
 | Lado ou trás + `Shift` quando estiver caído no chão | Rolagem de recuperação gratuita |
-| `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.28s` = Parry Perfeito) |
+| `Clique Dir.` (padrão, configurável) | Bloqueio 3D (timing `<= 0.15s` / `9f` = Parry Perfeito) |
 | `E` (padrão, configurável) | Agarrão terrestre do lutador selecionado |
 | `1`, `2`, `3`, `4` (padrão, configuráveis) | As 4 Habilidades do Lutador (cancelam e estendem combos) |
 | `Q` (padrão, configurável) | Chamar assistência ou ativar Combo Breaker em hitstun após dois impactos |

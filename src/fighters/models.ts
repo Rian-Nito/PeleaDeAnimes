@@ -4,7 +4,8 @@ import { buildSasuke } from './sasuke/model';
 import { attachHebiSkillVisuals, attachMandaMarker } from './sasuke/visuals';
 import { FighterId, FighterLoadout, FighterSkin, GearSlot, GearItem } from '../types';
 import { SpringBone } from '../techArt';
-import { createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
+import { createFaceDecalTexture, type FaceExpression } from '../textures';
+import { createAnimeAuraMaterial, createEnergyShaderMaterial, disposeObject3D } from '../vfxShaders';
 import { getGearById, sanitizeLoadout } from '../progression';
 import { GEAR_SLOTS } from './multiverseCatalog';
 import { LEGACY_GEOMETRIC_GEAR } from './legacyAppearance';
@@ -16,6 +17,7 @@ import { createPowerMotif } from './powerVisual';
 import { GEAR_MESH_FACTORIES, MountedGearHandle } from './gearMeshes';
 import {
   addNormalOutline,
+  applyUniformInkOutlines,
   buildAnimeHead,
   buildArticulatedLimb,
   createSculptedHandGeometry,
@@ -43,6 +45,8 @@ export interface FighterRig {
   awakened: boolean;
   root: THREE.Group;
   body: THREE.Group;
+  hips?: THREE.Group;
+  hipHeight?: number;
   head: THREE.Group;
   leftArm: THREE.Group;
   leftForearm: THREE.Group;
@@ -72,6 +76,7 @@ export interface FighterRig {
   mountedGear?: Partial<Record<GearSlot, MountedGearHandle>>;
   mountedMeshIds?: Partial<Record<GearSlot, string | null>>;
   setAwakened: (active: boolean) => void;
+  setFaceExpression?: (expression: FaceExpression) => void;
   updateVisuals: (dt: number, elapsed: number, awakened: boolean) => void;
   legacyVisual?: boolean;
   paletteChannels?: PaletteChannels;
@@ -351,16 +356,10 @@ export function buildFighterRig(
   auraRing.position.y = 0.08;
   auraGroup.add(auraRing);
 
+  const auraShellMat = createAnimeAuraMaterial(auraColor);
   const auraShell = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 1.38, 3.05, 16, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: auraColor,
-      transparent: true,
-      opacity: 0.24,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
+    new THREE.CylinderGeometry(1.15, 1.42, 3.25, 24, 1, true),
+    auraShellMat
   );
   auraShell.name = 'awakening-aura-shell';
   auraShell.position.y = 1.55;
@@ -437,8 +436,7 @@ export function buildFighterRig(
   auraGroup = wb.awakening.auraGroup;
   body.add(wb.body);
   } else if (id === 'itadori') {
-    const hoodieMat = legacyVisual ? toonMat(0x1b1d24, 0x090a0f, .08, THREE.FrontSide, true)
-      : new THREE.MeshStandardMaterial({ color: 0x343946, roughness: .94 });
+    const hoodieMat = toonMat(legacyVisual ? 0x1b1d24 : 0x343946, 0x090a0f, legacyVisual ? .08 : 0.04, THREE.FrontSide, legacyVisual);
     const hoodieInnerMat = toonMat(0x4b5563, 0x000000, 0, THREE.DoubleSide, true);
     const zipperMat = toonMat(0x9ca3af, 0x374151, 0.15, THREE.FrontSide, true);
     const redAccentMat = toonMat(0xdc2626, 0x7f1d1d, 0.25, THREE.FrontSide, true);
@@ -780,9 +778,7 @@ export function buildFighterRig(
     }
   } else {
     // SIMON (Tengen Toppa Gurren Lagann)
-    const jacketMat = legacyVisual
-      ? toonMat(0x2563eb, 0x1e3a8a, 0.14)
-      : new THREE.MeshStandardMaterial({ color: 0x365eaa, roughness: 0.93 });
+    const jacketMat = toonMat(legacyVisual ? 0x2563eb : 0x365eaa, 0x1e3a8a, legacyVisual ? 0.14 : 0.08);
     const capeMat = toonMat(0xdc2626, 0x7f1d1d, 0.2, THREE.DoubleSide);
     const goldMat = toonMat(0xfacc15, 0xca8a04, 0.28);
     const hairMat = toonMat(0x1e3a8a, 0x1d4ed8, 0.16);
@@ -980,12 +976,33 @@ export function buildFighterRig(
   root.scale.setScalar(scale);
   let gojoScarf: ReturnType<typeof mountBaseGojoAwakening> | undefined;
 
+  const hipHeight = (leftLeg.position.y + rightLeg.position.y) * 0.5;
+  const hips = new THREE.Group();
+  hips.name = 'rig-hips';
+  hips.rotation.order = 'ZYX';
+  const legParent = leftLeg.parent ?? body;
+  hips.add(leftLeg, rightLeg);
+  legParent.add(hips);
+
+  let faceDecalMesh: THREE.Mesh | undefined;
+  let currentFaceExpr: FaceExpression = 'neutral';
+  let neutralFaceMap: THREE.Texture | null = null;
+  head.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.userData.faceDecal) {
+      faceDecalMesh = obj;
+      const mat = obj.material as THREE.MeshBasicMaterial;
+      neutralFaceMap = mat.map;
+    }
+  });
+
   const rig: FighterRig = {
     fighterId: id,
     skin,
     awakened: false,
     root,
     body,
+    hips,
+    hipHeight,
     head,
     leftArm,
     leftForearm,
@@ -1014,6 +1031,14 @@ export function buildFighterRig(
     legacyVisual,
     mountedGear,
     mountedMeshIds,
+    setFaceExpression(expression: FaceExpression) {
+      if (!faceDecalMesh || currentFaceExpr === expression) return;
+      const mat = faceDecalMesh.material as THREE.MeshBasicMaterial;
+      if (currentFaceExpr === 'neutral') neutralFaceMap = mat.map;
+      currentFaceExpr = expression;
+      mat.map = expression === 'neutral' ? neutralFaceMap : createFaceDecalTexture(id, {}, expression);
+      mat.needsUpdate = true;
+    },
     setAwakened(active: boolean) {
       const changed = rig.awakened !== active;
       rig.awakened = active;
@@ -1074,8 +1099,9 @@ export function buildFighterRig(
       }
       if (awakened) {
         auraRing.rotation.z += dt * 3.5;
-        auraShell.rotation.y -= dt * 2.5;
-        const pulse = 1 + Math.sin(elapsed * 12) * 0.08;
+        auraShell.rotation.y -= dt * 1.4;
+        auraShellMat.uniforms.uTime.value = elapsed;
+        const pulse = 1 + Math.sin(elapsed * 12) * 0.06;
         auraShell.scale.set(pulse, 1, pulse);
         if (id === 'gojo' && awakeningExtras.length >= 3) {
           awakeningExtras[0].position.set(
@@ -1106,6 +1132,8 @@ export function buildFighterRig(
     },
   };
 
+  applyUniformInkOutlines(body);
+
   rig.setAwakened(false);
   if (id === 'gojo' && skin === 'gojo_glb') rig.updateImportedVisual = createGojoImportedVisual(rig);
   if (id === 'gojo') {
@@ -1118,4 +1146,26 @@ export function buildFighterRig(
   }
 
   return rig;
+}
+
+/**
+ * Mantém a pelve/pernas estabilizadas quando o tronco gira ou inclina (fim do efeito "pebolim"),
+ * preservando o corpo inteiro unido durante rolagem (`roll`) ou queda (`knockdown`).
+ */
+export function stabilizeRigHips(rig: FighterRig, active: boolean): void {
+  const { body, hips, hipHeight = 1.0 } = rig;
+  if (!hips) return;
+  if (!active) {
+    hips.rotation.set(0, 0, 0);
+    hips.position.set(0, 0, 0);
+    return;
+  }
+  hips.rotation.x = -body.rotation.x * 0.88;
+  hips.rotation.z = -body.rotation.z * 0.88;
+  hips.rotation.y = -body.rotation.y * 0.55;
+  hips.position.set(
+    -Math.sin(body.rotation.z) * hipHeight * 0.45,
+    (1 - Math.cos(body.rotation.x)) * hipHeight * 0.35,
+    Math.sin(body.rotation.x) * hipHeight * 0.55,
+  );
 }

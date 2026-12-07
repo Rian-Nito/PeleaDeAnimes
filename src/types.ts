@@ -84,6 +84,11 @@ export type ComboPose = {
   rightKnee: number;
   leftShoulderRoll?: number;
   rightShoulderRoll?: number;
+  leftShoulderYaw?: number;
+  rightShoulderYaw?: number;
+  headPitch?: number;
+  headYaw?: number;
+  headRoll?: number;
   leftHipRoll?: number;
   rightHipRoll?: number;
   weaponPitch?: number;

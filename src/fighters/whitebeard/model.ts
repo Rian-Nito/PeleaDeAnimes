@@ -69,9 +69,7 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
   const springs: SpringBone[] = [];
   const blocky = !legacyVisual;
 
-  const skinMat = legacyVisual
-    ? toonMat(0xeab692)
-    : new THREE.MeshStandardMaterial({ color: 0xdca781, roughness: 0.92 });
+  const skinMat = toonMat(legacyVisual ? 0xeab692 : 0xdca781);
   const coatMat = toonMat(0xf8fafc, 0x334155, 0.06, THREE.DoubleSide);
   const goldMat = toonMat(0xf59e0b, 0x92400e, 0.25);
   const pantsMat = toonMat(legacyVisual ? 0x1f2937 : 0x344058);

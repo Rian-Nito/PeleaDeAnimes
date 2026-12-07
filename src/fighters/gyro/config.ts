@@ -31,21 +31,21 @@ export const gyroTuning = {
 } as const;
 
 export const gyroGoldenBarrage = {
-  name: 'Golden Barrage', shortName: 'Golden Barrage',
+  name: 'Barragem Áurea', shortName: 'Barragem Áurea',
   description: 'Dispara seis Steel Balls douradas na direção do alvo e deixa vórtices no chão.',
 };
 
 const skills: FighterConfig['skills'] = [
-  { id: 'guided_spin', category: 'offense', tags: ['projectile', 'area-control'], name: 'Guided Spin',
+  { id: 'guided_spin', category: 'offense', tags: ['projectile', 'area-control'], name: 'Rotação Guiada',
     cooldown: 8, damage: 88, range: 24, hitbox: sphere(0.72), color: green, startup: 0.22, recovery: 0.25,
     description: 'Segure para guiar a Steel Ball. Ao passar perto do alvo, ela faz a curva de volta. Solte para deixá-la cair. Acertar libera Gyro para perseguir.' },
-  { id: 'resonant_recall', category: 'utility', tags: ['combo-extender', 'area-control'], name: 'Resonant Recall',
+  { id: 'resonant_recall', category: 'utility', tags: ['combo-extender', 'area-control'], name: 'Retorno Ressonante',
     cooldown: 18, damage: 62, range: 24, hitbox: sphere(gyroTuning.groundSpinRadius * gyroTuning.recallRadiusMultiplier), color: green, startup: 0.28, recovery: 0.35,
     description: 'Chame todas as bolas posicionadas. Cada retorno que acerta puxa o adversário em sua direção.' },
-  { id: 'valkyrie_ride', category: 'engage', tags: ['mobility'], name: 'Valkyrie Ride',
+  { id: 'valkyrie_ride', category: 'engage', tags: ['mobility'], name: 'Cavalgada Valkyrie',
     cooldown: 15, damage: 0, range: 18, hitbox: sphere(1), color: green, startup: 0.32, recovery: 0.42,
     skillCommitment: 'grounded', description: 'Monte e arranque na direção em que estava andando, com proteção breve ao subir. Pressione novamente para desmontar.' },
-  { id: 'golden_spin', category: 'signature', tags: ['projectile', 'finisher'], name: 'Golden Spin',
+  { id: 'golden_spin', category: 'signature', tags: ['projectile', 'finisher'], name: 'Rotação Áurea',
     cooldown: 20, damage: 138, range: gyroTuning.goldenRange, hitbox: sphere(0.82), color: gold, startup: 0.34, recovery: 0.52,
     description: 'Lance uma bola dourada que rebate as Steel Balls no chão quando passa perto delas.' },
 ];
@@ -67,16 +67,16 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
       hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.65 },
     attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
     m1ComboMode: 'finisherInput', skills,
-    awakenedSkills: [golden(skills[0], 'Golden Guided Spin'), golden(skills[1], 'Golden Resonant Recall'),
+    awakenedSkills: [golden(skills[0], 'Rotação Guiada Áurea'), golden(skills[1], 'Retorno Ressonante Áureo'),
       skills[2], golden(skills[3], 'Ball Breaker')],
     awakening: { name: 'Ball Breaker', quote: 'A Rotação Áurea!', duration: 18,
       speedMult: 1, damageMult: 1.12, cooldownMult: 1, colorHex: gold },
     assistConfig: { action: 'golden_spin', arrival: 'hold', startup: 0.32, active: 0.1, recovery: 0.45,
       damage: 66, guardDamage: 18, hitstun: 0.56, range: 24, hitboxRadius: 1.25, knockback: 25, knockbackY: 0, heavy: true },
-    ultimate: { name: 'Spin Barrage', shortName: 'Spin Barrage', quote: 'Vamos, Valkyrie!',
-      description: 'Barragem de Steel Balls. Montado, executa Lesson 5.', damage: 230, duration: 1.2, colorHex: green, hitbox: sphere(4) },
-    awakenedUltimate: { name: 'Infinite Rotation', shortName: 'Infinite Rotation', quote: 'A rotação não termina.',
-      description: 'Avança montado e executa Infinite Rotation ao confirmar o acerto.', damage: 350, duration: 1.85, colorHex: gold, hitbox: sphere(5) },
+    ultimate: { name: 'Barragem Espiral', shortName: 'Barragem Espiral', quote: 'Vamos, Valkyrie!',
+      description: 'Barragem de Steel Balls. Montado, executa a Lição 5.', damage: 230, duration: 1.2, colorHex: green, hitbox: sphere(4) },
+    awakenedUltimate: { name: 'Rotação Infinita', shortName: 'Rotação Infinita', quote: 'A rotação não termina.',
+      description: 'Avança montado e executa a Rotação Infinita ao confirmar o acerto.', damage: 350, duration: 1.85, colorHex: gold, hitbox: sphere(5) },
     ultimateSequence: {
       openingStyle: 'drill_dash', cinematicStyle: 'gyro_rotation', baseStartup: 0.32, awakenedStartup: 0.44,
       baseOpeningHitbox: sphere(4), awakenedOpeningHitbox: sphere(4), baseOpeningDamage: 230, awakenedOpeningDamage: 32,

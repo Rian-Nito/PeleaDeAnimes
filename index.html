@@ -7,13 +7,42 @@
   <title>Pelea De Animes — 3D Arena Fighter</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap"
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Chakra+Petch:ital,wght@0,600;0,700;1,700&display=swap"
     rel="stylesheet" />
 </head>
 
 <body>
   <div id="app">
     <canvas id="game-canvas"></canvas>
+    <!-- HIGH-IMPACT SHONEN TITLE SCREEN -->
+    <div id="title-overlay" class="title-overlay hidden" role="dialog" aria-label="Tela inicial Pelea De Animes">
+      <div class="title-slash-bg" aria-hidden="true"></div>
+      <div class="title-stage-card">
+        <div class="title-kicker">ARENA FIGHTER 3D CROSSOVER • 60 HZ</div>
+        <img class="title-hero-logo" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea De Animes" />
+        <p class="title-tagline">Combate 3D shonen-urbano de alto impacto. Escolha seu lutador, domine o Parry e libere o Awakening.</p>
+        <div class="title-cta-grid">
+          <button id="title-btn-ai" class="title-cta primary" type="button">
+            <span class="title-cta-main">JOGAR VS IA</span>
+            <span class="title-cta-sub">Duelo MD3 • Seleção 3D</span>
+          </button>
+          <button id="title-btn-online" class="title-cta" type="button">
+            <span class="title-cta-main">SALA ONLINE P2P</span>
+            <span class="title-cta-sub">Crie ou entre por código/link</span>
+          </button>
+          <button id="title-btn-training" class="title-cta" type="button">
+            <span class="title-cta-main">TREINO • COMBAT LAB</span>
+            <span class="title-cta-sub">Frame data, dummy e combos</span>
+          </button>
+          <button id="title-btn-towers" class="title-cta accent" type="button">
+            <span class="title-cta-main">TORRES DO TEMPO</span>
+            <span class="title-cta-sub">Desafios e recompensas exclusivas</span>
+          </button>
+        </div>
+        <div class="title-press-hint">Pressione <kbd>ENTER</kbd> para ir direto à Seleção de Campeões</div>
+      </div>
+    </div>
+
     <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
     <div id="menu-overlay" class="overlay menu-3d-stage active">
       <div class="menu-container">
@@ -32,7 +61,7 @@
 
           <div class="title-block">
             <img class="game-logo-img" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea de Animes" />
-            <div class="subtitle-tag">SELECT CHAMPION • CROSSOVER ARENA</div>
+            <div class="subtitle-tag">ESCOLHA SEU CAMPEÃO • ARENA CROSSOVER</div>
             <div class="mode-tabs">
               <button class="mode-tab active" data-mode="ai">VS IA</button>
               <button class="mode-tab" data-mode="training">TREINO</button>
@@ -58,6 +87,14 @@
               <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
               <button id="btn-move-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">GUIA DE GOLPES</button>
               <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
+              <button id="btn-audio-toggle" class="audio-toggle-btn" type="button" aria-expanded="false">ÁUDIO</button>
+            </div>
+            <div id="audio-mixer-popover" class="audio-mixer-popover hidden" role="dialog" aria-label="Mixer de áudio">
+              <div class="audio-mixer-title">MIXER DE ÁUDIO</div>
+              <label class="audio-slider-row"><span>MÚSICA</span><input id="audio-music-slider" type="range" min="0" max="100" value="36" /><strong id="audio-music-val">36%</strong></label>
+              <label class="audio-slider-row"><span>SFX</span><input id="audio-sfx-slider" type="range" min="0" max="100" value="85" /><strong id="audio-sfx-val">85%</strong></label>
+              <label class="audio-slider-row"><span>VOZ / LOCUTOR</span><input id="audio-voice-slider" type="range" min="0" max="100" value="82" /><strong id="audio-voice-val">82%</strong></label>
+              <button id="audio-mute-btn" class="audio-mute-btn" type="button">SILENCIAR TUDO</button>
             </div>
           </div>
         </div>
@@ -254,7 +291,7 @@
             <span><kbd id="bind-dash"></kbd> Dash &amp; Cancel</span>
             <span><kbd id="bind-attack"></kbd> Ataque (Neutro / <kbd id="bind-move-up-route"></kbd>↑ / <kbd id="bind-move-down-route"></kbd>↓)</span>
             <span><kbd id="bind-block"></kbd> Guarda &amp; Parry</span>
-            <span><kbd id="bind-grab"></kbd> Agarrão (Itadori)</span>
+            <span><kbd id="bind-grab"></kbd> Agarrão</span>
             <span><kbd id="bind-skill1"></kbd> / <kbd id="bind-skill2"></kbd> / <kbd id="bind-skill3"></kbd> / <kbd id="bind-skill4"></kbd> Skills</span>
             <span><kbd id="bind-assist"></kbd> Assistência</span>
             <span><kbd id="bind-awaken"></kbd> Awakening</span>
@@ -312,7 +349,7 @@
                 <div class="fighter-title" id="p1-title">O Mais Forte</div>
               </div>
               <div class="awaken-badge hidden" id="p1-awaken-badge">AWAKENING</div>
-              <div class="insight-badge hidden" id="p1-insight-badge" aria-label="Combat Insight disponível">INSIGHT</div>
+              <div class="insight-badge hidden" id="p1-insight-badge" aria-label="Leitura Sharingan disponível">LEITURA</div>
               <div class="insight-badge atmosphere-badge hidden" id="p1-atmosphere-badge" aria-label="Atmosfera preparada">ATMOSFERA</div>
             </div>
             <div class="hp-bar-outer">
@@ -374,7 +411,7 @@
                 <div class="fighter-title" id="p2-title">O Homem Mais Forte</div>
               </div>
               <div class="awaken-badge hidden" id="p2-awaken-badge">AWAKENING</div>
-              <div class="insight-badge hidden" id="p2-insight-badge" aria-label="Combat Insight disponível">INSIGHT</div>
+              <div class="insight-badge hidden" id="p2-insight-badge" aria-label="Leitura Sharingan disponível">LEITURA</div>
               <div class="insight-badge atmosphere-badge hidden" id="p2-atmosphere-badge" aria-label="Atmosfera preparada">ATMOSFERA</div>
             </div>
             <div class="hp-bar-outer">
@@ -405,7 +442,7 @@
                 <span class="hud-assist-status">PRONTO</span>
               </div>
             <div class="hud-breaker" id="p2-breaker" aria-label="2 de 2 cargas de assistência">
-              <span class="hud-breaker-label">Breaker</span>
+              <span class="hud-breaker-label">Cargas Q</span>
               <span class="hud-breaker-pips" aria-hidden="true"><i></i><i></i></span>
             </div>
           </div>
@@ -578,38 +615,50 @@
       <!-- Local skill dock -->
       <div class="hotbar-container combat-skills" aria-label="Habilidades do jogador local">
         <div class="skill-slot" data-slot="0">
-          <span class="skill-icon" aria-hidden="true">◈</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M19 5L9 15"/><path d="M14 5h5v5"/><path d="M6 12l6 6"/><path d="M4 20l4-4"/></svg>
+          </span>
           <div class="skill-key" id="skill-key-0">1</div>
           <div class="skill-name" id="skill-name-0">Azul</div>
           <div class="skill-cd" id="skill-cd-0"></div>
         </div>
         <div class="skill-slot" data-slot="1">
-          <span class="skill-icon" aria-hidden="true">▣</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 3l8 3.5v6c0 4.6-3.4 7.7-8 9-4.6-1.3-8-4.4-8-9v-6L12 3z"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+          </span>
           <div class="skill-key" id="skill-key-1">2</div>
           <div class="skill-name" id="skill-name-1">Vermelho</div>
           <div class="skill-cd" id="skill-cd-1"></div>
         </div>
         <div class="skill-slot" data-slot="2">
-          <span class="skill-icon" aria-hidden="true">➤</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M4 17l7-7-3-3 12-3-3 12-3-3-7 7z"/></svg>
+          </span>
           <div class="skill-key" id="skill-key-2">3</div>
           <div class="skill-name" id="skill-name-2">Teleporte</div>
           <div class="skill-cd" id="skill-cd-2"></div>
         </div>
         <div class="skill-slot" data-slot="3">
-          <span class="skill-icon" aria-hidden="true">✦</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><polygon points="12,2 15,9 22,12 15,15 12,22 9,15 2,12 9,9"/></svg>
+          </span>
           <div class="skill-key" id="skill-key-3">4</div>
           <div class="skill-name" id="skill-name-3">Vazio Roxo</div>
           <div class="skill-cd" id="skill-cd-3"></div>
         </div>
 
         <div class="skill-slot special-slot" id="slot-awaken">
-          <span class="skill-icon" aria-hidden="true">◇</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="square" stroke-linejoin="miter"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>
+          </span>
           <div class="skill-key" id="awaken-key">G</div>
           <div class="skill-name" id="awaken-slot-name">AWAKENING</div>
           <div class="skill-cd" id="awaken-cd"></div>
         </div>
         <div class="skill-slot ult-slot" id="slot-ult">
-          <span class="skill-icon" aria-hidden="true">◆</span>
+          <span class="skill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="square" stroke-linejoin="miter"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/></svg>
+          </span>
           <div class="skill-key" id="ult-key">R</div>
           <div class="skill-name" id="ult-slot-name">ULTIMATE</div>
           <div class="skill-cd" id="ult-cd"></div>

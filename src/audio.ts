@@ -11,16 +11,108 @@ import type { FighterConfig } from './types';
  * - Distinct signatures for Light/Heavy M1, Metallic Bisento Slashes, Parry Bell, Guard Break Shatter,
  *   Wall Splat, Kokusen (Black Flash), Gura-Gura Glass Crack, Awakening, and per-fighter Ultimates.
  */
+export type ImpactMaterial = 'blunt' | 'slash' | 'drill' | 'elemental' | 'spin';
+export type BgmMode = 'off' | 'menu' | 'battle' | 'awakening';
+export type AnnouncerCue = 'round1' | 'round2' | 'final_round' | 'fight' | 'parry' | 'guard_break' | 'awakening' | 'ko';
+
+const AUDIO_STORAGE_KEY = 'pelea_audio_v1';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
   private whiteNoiseBuf: AudioBuffer | null = null;
   private pinkNoiseBuf: AudioBuffer | null = null;
   private driveCurve: Float32Array<ArrayBuffer> | null = null;
+  private sampleCache = new Map<string, AudioBuffer>();
+  private bgmMode: BgmMode = 'off';
+  private bgmTimer: number | null = null;
+  private bgmStep = 0;
+  private lastAnnounceAt = 0;
+
   public muted = false;
+  public musicVolume = 0.36;
+  public sfxVolume = 0.85;
+  public voiceVolume = 0.82;
+
+  constructor() {
+    this.loadVolumes();
+  }
+
+  private loadVolumes() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUDIO_STORAGE_KEY) : null;
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<{ music: number; sfx: number; voice: number; muted: boolean }>;
+      if (typeof parsed.music === 'number') this.musicVolume = Math.max(0, Math.min(1, parsed.music));
+      if (typeof parsed.sfx === 'number') this.sfxVolume = Math.max(0, Math.min(1, parsed.sfx));
+      if (typeof parsed.voice === 'number') this.voiceVolume = Math.max(0, Math.min(1, parsed.voice));
+      if (typeof parsed.muted === 'boolean') this.muted = parsed.muted;
+    } catch {
+      // Ignore storage errors in sandboxed/headless environments
+    }
+  }
+
+  private saveVolumes() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify({
+        music: this.musicVolume,
+        sfx: this.sfxVolume,
+        voice: this.voiceVolume,
+        muted: this.muted,
+      }));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public setVolumes(opts: { music?: number; sfx?: number; voice?: number; muted?: boolean }) {
+    if (opts.music !== undefined) this.musicVolume = Math.max(0, Math.min(1, opts.music));
+    if (opts.sfx !== undefined) this.sfxVolume = Math.max(0, Math.min(1, opts.sfx));
+    if (opts.voice !== undefined) this.voiceVolume = Math.max(0, Math.min(1, opts.voice));
+    if (opts.muted !== undefined) this.muted = opts.muted;
+    if (this.musicGain) this.musicGain.gain.value = this.muted ? 0 : this.musicVolume;
+    if (this.sfxGain) this.sfxGain.gain.value = this.muted ? 0 : this.sfxVolume;
+    if (this.voiceGain) this.voiceGain.gain.value = this.muted ? 0 : this.voiceVolume;
+    this.saveVolumes();
+  }
+
+  public async loadSample(key: string, url: string): Promise<boolean> {
+    const ctx = this.ensure();
+    if (!ctx || typeof fetch === 'undefined') return false;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const arr = await res.arrayBuffer();
+      const buf = await ctx.decodeAudioData(arr);
+      this.sampleCache.set(key, buf);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public playSample(key: string, channel: 'music' | 'sfx' | 'voice' = 'sfx', volume = 0.85, rate = 1): boolean {
+    const ctx = this.ensure();
+    const buf = this.sampleCache.get(key);
+    const dest = this.out(channel);
+    if (!ctx || !buf || !dest) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    src.connect(gain);
+    gain.connect(dest);
+    src.start();
+    return true;
+  }
 
   private ensure(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -38,10 +130,25 @@ class SoundEngine {
       comp.release.value = 0.16;
 
       const master = ctx.createGain();
-      master.gain.value = 0.82;
+      master.gain.value = 0.85;
       master.connect(comp);
       comp.connect(ctx.destination);
       this.masterGain = master;
+
+      const music = ctx.createGain();
+      music.gain.value = this.musicVolume;
+      music.connect(master);
+      this.musicGain = music;
+
+      const sfx = ctx.createGain();
+      sfx.gain.value = this.sfxVolume;
+      sfx.connect(master);
+      this.sfxGain = sfx;
+
+      const voice = ctx.createGain();
+      voice.gain.value = this.voiceVolume;
+      voice.connect(master);
+      this.voiceGain = voice;
 
       // Pre-allocate 1.5s White & Pink Noise buffers ONCE (zero runtime GC!)
       const len = Math.floor(ctx.sampleRate * 1.5);
@@ -81,9 +188,12 @@ class SoundEngine {
     return this.ctx;
   }
 
-  private out(): AudioNode | null {
+  private out(channel: 'music' | 'sfx' | 'voice' = 'sfx'): AudioNode | null {
     const ctx = this.ensure();
-    return ctx ? this.masterGain ?? ctx.destination : null;
+    if (!ctx) return null;
+    if (channel === 'music') return this.musicGain ?? this.masterGain ?? ctx.destination;
+    if (channel === 'voice') return this.voiceGain ?? this.masterGain ?? ctx.destination;
+    return this.sfxGain ?? this.masterGain ?? ctx.destination;
   }
 
   private jitter(base: number, pct = 0.06): number {
@@ -99,9 +209,10 @@ class SoundEngine {
     delay?: number;
     drive?: boolean;
     attack?: number;
+    channel?: 'music' | 'sfx' | 'voice';
   }) {
     const ctx = this.ensure();
-    const dest = this.out();
+    const dest = this.out(opts.channel ?? 'sfx');
     if (!ctx || !dest) return;
 
     const start = ctx.currentTime + (opts.delay ?? 0);
@@ -143,9 +254,10 @@ class SoundEngine {
     pink?: boolean;
     delay?: number;
     attack?: number;
+    channel?: 'music' | 'sfx' | 'voice';
   }) {
     const ctx = this.ensure();
-    const dest = this.out();
+    const dest = this.out(opts.channel ?? 'sfx');
     if (!ctx || !dest) return;
     const buf = opts.pink ? this.pinkNoiseBuf : this.whiteNoiseBuf;
     if (!buf) return;
@@ -202,6 +314,51 @@ class SoundEngine {
         volume: 0.065,
       });
     }
+  }
+
+  /** Impacto diferenciado por arma/material (lâmina, broca, elemental, esfera metálica ou contundente) */
+  public impact(material: ImpactMaterial, heavy = false) {
+    if (this.playSample(`impact_${material}${heavy ? '_heavy' : ''}`, 'sfx', heavy ? 0.9 : 0.72, this.jitter(1, 0.05))) {
+      // Ainda adiciona sub-grave orgânico por baixo do sample .ogg
+      this.playTone({ freqStart: heavy ? 135 : 190, freqEnd: 34, duration: heavy ? 0.2 : 0.1, type: 'triangle', volume: heavy ? 0.24 : 0.14, drive: true });
+      return;
+    }
+    if (material === 'slash') {
+      // Corte afiado de lâmina/espada (Kusanagi, Bisento, Desmantelar)
+      this.playFilteredNoise({
+        duration: heavy ? 0.16 : 0.095,
+        volume: heavy ? 0.24 : 0.16,
+        filterType: 'bandpass',
+        freqStart: this.jitter(heavy ? 3800 : 4600),
+        freqEnd: 1100,
+        q: 2.2,
+      });
+      this.playTone({ freqStart: this.jitter(2950, 0.05), freqEnd: 1320, duration: heavy ? 0.15 : 0.09, type: 'sawtooth', volume: heavy ? 0.13 : 0.085 });
+      this.playTone({ freqStart: this.jitter(175), freqEnd: 38, duration: heavy ? 0.22 : 0.11, type: 'triangle', volume: heavy ? 0.28 : 0.17, drive: true });
+      return;
+    }
+    if (material === 'drill') {
+      // Perfuração espiral de broca (Simon)
+      this.playTone({ freqStart: this.jitter(210), freqEnd: heavy ? 680 : 490, duration: heavy ? 0.22 : 0.12, type: 'sawtooth', volume: heavy ? 0.22 : 0.15, drive: true });
+      this.playTone({ freqStart: this.jitter(820), freqEnd: 310, duration: heavy ? 0.18 : 0.1, type: 'square', volume: 0.09 });
+      this.playFilteredNoise({ duration: heavy ? 0.2 : 0.11, volume: 0.18, filterType: 'bandpass', freqStart: 1900, freqEnd: 750, q: 1.8 });
+      return;
+    }
+    if (material === 'elemental') {
+      // Energia amaldiçoada / raio / fogo (Gojo, Chidori, Katon)
+      this.playFilteredNoise({ duration: heavy ? 0.19 : 0.11, volume: heavy ? 0.24 : 0.15, filterType: 'highpass', freqStart: this.jitter(2600), freqEnd: 950 });
+      this.playTone({ freqStart: this.jitter(920), freqEnd: 180, duration: heavy ? 0.2 : 0.12, type: 'sawtooth', volume: heavy ? 0.18 : 0.12 });
+      this.playTone({ freqStart: this.jitter(165), freqEnd: 32, duration: heavy ? 0.25 : 0.13, type: 'triangle', volume: heavy ? 0.3 : 0.19, drive: true });
+      return;
+    }
+    if (material === 'spin') {
+      // Esfera metálica giratória (Gyro Steel Ball)
+      this.playTone({ freqStart: this.jitter(1240, 0.04), freqEnd: 980, duration: heavy ? 0.24 : 0.14, type: 'sine', volume: heavy ? 0.18 : 0.12 });
+      this.playTone({ freqStart: this.jitter(2480, 0.04), freqEnd: 1860, duration: heavy ? 0.16 : 0.09, type: 'triangle', volume: 0.09 });
+      this.playTone({ freqStart: this.jitter(210), freqEnd: 46, duration: heavy ? 0.2 : 0.11, type: 'triangle', volume: heavy ? 0.26 : 0.17, drive: true });
+      return;
+    }
+    this.punch(heavy);
   }
 
   /** Layered Anime Melee Impact: Transient Snap + Saturated Sub-Bass Thud + Air Crunch! */
@@ -567,6 +724,25 @@ class SoundEngine {
           q: 2.2,
         });
       },
+      itadori: () => {
+        // Sino amaldiçoado grave + faísca Kokusen / Santuário Malevolente
+        this.playTone({ freqStart: 120, freqEnd: 32, duration: 0.72, type: 'sawtooth', volume: 0.34, drive: true });
+        this.playTone({ freqStart: 392, freqEnd: 382, duration: 0.9, type: 'triangle', volume: 0.18, delay: 0.08 });
+        this.playTone({ freqStart: 587, freqEnd: 575, duration: 0.85, type: 'sine', volume: 0.14, delay: 0.12 });
+        this.playFilteredNoise({ duration: 0.55, volume: 0.22, filterType: 'bandpass', freqStart: 3200, freqEnd: 700, q: 2.0, delay: 0.15 });
+      },
+      gyro: () => {
+        // Ressonância áurea metálica da Rotação Infinita / Lição 5
+        this.playTone({ freqStart: 293, freqEnd: 587, duration: 0.78, type: 'triangle', volume: 0.2 });
+        this.playTone({ freqStart: 440, freqEnd: 880, duration: 0.78, type: 'sine', volume: 0.16, delay: 0.06 });
+        this.playTone({ freqStart: 1320, freqEnd: 1980, duration: 0.65, type: 'sine', volume: 0.12, delay: 0.12 });
+        this.playFilteredNoise({ duration: 0.6, volume: 0.15, filterType: 'bandpass', freqStart: 1200, freqEnd: 3400, q: 2.5 });
+      },
+      sasuke: () => {
+        // Trovão de Kirin / Chidori Eisō
+        this.hebiUltimateCue('eiso');
+        this.playTone({ freqStart: 180, freqEnd: 46, duration: 0.65, type: 'sawtooth', volume: 0.26, drive: true, delay: 0.12 });
+      },
     };
     const fn = fighterId ? strategies[fighterId] : undefined;
     if (fn) fn();
@@ -595,6 +771,19 @@ class SoundEngine {
           freqEnd: 220,
           pink: true,
         });
+      },
+      itadori: () => {
+        this.blackFlash();
+        this.impact('slash', true);
+        this.playTone({ freqStart: 140, freqEnd: 28, duration: 0.65, type: 'sawtooth', volume: 0.34, drive: true, delay: 0.08 });
+      },
+      gyro: () => {
+        this.impact('spin', true);
+        this.downslam();
+        this.playTone({ freqStart: 880, freqEnd: 1760, duration: 0.55, type: 'sine', volume: 0.16 });
+      },
+      sasuke: () => {
+        this.hebiUltimateCue('kirin');
       },
     };
     const fn = fighterId ? strategies[fighterId] : undefined;
@@ -656,6 +845,99 @@ class SoundEngine {
       freqStart: note, freqEnd: note, duration: 0.31, type: 'triangle',
       volume: 0.085, delay: index * 0.075,
     }));
+  }
+
+  /** BGM Shonen Dinâmica (Menu -> Combate -> Awakening/Final Round) no canal dedicado de Música */
+  public setBgmMode(mode: BgmMode) {
+    if (this.bgmMode === mode) return;
+    this.bgmMode = mode;
+    if (this.bgmTimer !== null && typeof window !== 'undefined' && typeof window.clearInterval === 'function') {
+      window.clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+    if (mode === 'off' || typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
+    this.bgmStep = 0;
+    const stepMs = mode === 'awakening' ? 115 : mode === 'battle' ? 132 : 170;
+    const bassLine = mode === 'menu'
+      ? [110, 0, 110, 130.8, 146.8, 0, 130.8, 98]
+      : mode === 'awakening'
+        ? [110, 110, 164.8, 110, 146.8, 130.8, 164.8, 196]
+        : [110, 0, 110, 146.8, 130.8, 0, 98, 130.8];
+    const leadLine = mode === 'menu'
+      ? [440, 0, 523.2, 0, 587.3, 0, 659.2, 523.2]
+      : mode === 'awakening'
+        ? [659.2, 784, 880, 784, 659.2, 587.3, 659.2, 880]
+        : [440, 523.2, 587.3, 0, 659.2, 587.3, 523.2, 440];
+
+    this.bgmTimer = window.setInterval(() => {
+      if (this.muted || this.musicVolume <= 0.01 || !this.ctx || this.ctx.state !== 'running') return;
+      const i = this.bgmStep++ % 8;
+      const bass = bassLine[i];
+      if (bass > 0) {
+        this.playTone({
+          freqStart: bass, freqEnd: bass * 0.98, duration: stepMs / 1000 * 0.85,
+          type: mode === 'menu' ? 'triangle' : 'sawtooth',
+          volume: mode === 'awakening' ? 0.11 : 0.085, channel: 'music',
+        });
+      }
+      if (i % 2 === 0 && mode !== 'menu') {
+        // Kick punch
+        this.playTone({ freqStart: 130, freqEnd: 40, duration: 0.09, type: 'sine', volume: 0.15, channel: 'music' });
+      }
+      if (i === 2 || i === 6) {
+        // Crisp snare/hat accent
+        this.playFilteredNoise({
+          duration: 0.06, volume: mode === 'menu' ? 0.035 : 0.075,
+          filterType: 'highpass', freqStart: 3200, channel: 'music',
+        });
+      }
+      const lead = leadLine[i];
+      if (lead > 0 && (mode !== 'menu' || this.bgmStep % 16 < 8)) {
+        this.playTone({
+          freqStart: lead, freqEnd: lead, duration: stepMs / 1000 * 0.72,
+          type: 'square', volume: mode === 'awakening' ? 0.06 : 0.04, channel: 'music',
+        });
+      }
+    }, stepMs);
+  }
+
+  /** Locutor PT-BR (Web Speech API + sting arcade no canal de Voz, seguro em ambientes sem voz) */
+  public announce(cue: AnnouncerCue) {
+    if (this.muted || this.voiceVolume <= 0.01 || typeof window === 'undefined') return;
+    const now = performance.now();
+    if (now - this.lastAnnounceAt < 260 && cue !== 'ko') return;
+    this.lastAnnounceAt = now;
+
+    // Arcade vocal sting no canal de voz
+    const stingFreq = cue === 'ko' ? 520 : cue === 'parry' ? 880 : cue === 'guard_break' ? 320 : 660;
+    this.playTone({ freqStart: stingFreq, freqEnd: stingFreq * 1.15, duration: 0.11, type: 'triangle', volume: 0.09, channel: 'voice' });
+
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+    const lines: Record<AnnouncerCue, string> = {
+      round1: 'Round um!',
+      round2: 'Round dois!',
+      final_round: 'Round final!',
+      fight: 'Lutem!',
+      parry: 'Parry perfeito!',
+      guard_break: 'Quebrou a guarda!',
+      awakening: 'Despertar!',
+      ko: 'Nocaute!',
+    };
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(lines[cue]);
+      utter.lang = 'pt-BR';
+      utter.rate = cue === 'fight' || cue === 'ko' ? 1.22 : 1.14;
+      utter.pitch = cue === 'ko' || cue === 'guard_break' ? 0.85 : 1.02;
+      utter.volume = Math.min(1, this.voiceVolume);
+      const voices = window.speechSynthesis.getVoices();
+      const ptVoice = voices.find((v) => v.lang.toLowerCase().startsWith('pt-br'))
+        ?? voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
+      if (ptVoice) utter.voice = ptVoice;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore synthesis errors in restricted contexts
+    }
   }
 }
 
