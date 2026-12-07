@@ -2000,13 +2000,148 @@ function initFullGame() {
     syncAudioUi();
   });
 
+  // Preferência "Reduzir efeitos" (respeita prefers-reduced-motion por padrão)
+  const REDUCED_EFFECTS_KEY = 'pelea_reduced_effects_v1';
+  const reducedEffectsBtn = document.getElementById('btn-reduced-effects') as HTMLButtonElement | null;
+  const mediaReduced = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  const readReducedEffectsPref = (): boolean => {
+    try {
+      const saved = window.localStorage.getItem(REDUCED_EFFECTS_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch { /* ignore */ }
+    return Boolean(mediaReduced?.matches);
+  };
+  let reducedEffects = readReducedEffectsPref();
+  const applyReducedEffects = (next: boolean, persist = false) => {
+    reducedEffects = next;
+    document.body.classList.toggle('reduced-effects', next);
+    game.setReducedEffects(next);
+    if (reducedEffectsBtn) {
+      reducedEffectsBtn.setAttribute('aria-pressed', String(next));
+      reducedEffectsBtn.textContent = next ? 'Reduzir efeitos: ATIVO' : 'Reduzir efeitos: DESATIVADO';
+    }
+    if (persist) {
+      try { window.localStorage.setItem(REDUCED_EFFECTS_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+    }
+  };
+  applyReducedEffects(reducedEffects, false);
+  reducedEffectsBtn?.addEventListener('click', () => {
+    applyReducedEffects(!reducedEffects, true);
+    sound.select();
+  });
+
   if (titleOverlay) {
+    const titleButtons = Array.from(titleOverlay.querySelectorAll<HTMLButtonElement>('.title-cta'));
+    let activeTitleIdx = 0;
+
+    const setActiveTitleIndex = (nextIdx: number, moveFocus = false, playSfx = false) => {
+      if (titleButtons.length === 0) return;
+      activeTitleIdx = ((nextIdx % titleButtons.length) + titleButtons.length) % titleButtons.length;
+      titleButtons.forEach((btn, idx) => {
+        btn.classList.toggle('is-active', idx === activeTitleIdx);
+      });
+      if (moveFocus) titleButtons[activeTitleIdx]?.focus({ preventScroll: true });
+      if (playSfx) sound.select();
+    };
+
+    titleButtons.forEach((btn, idx) => {
+      btn.addEventListener('mouseenter', () => setActiveTitleIndex(idx, false, false));
+      btn.addEventListener('focus', () => setActiveTitleIndex(idx, false, false));
+    });
+
+    const activateTitleButton = (idx: number) => {
+      titleButtons[idx]?.click();
+    };
+
     document.getElementById('title-btn-ai')?.addEventListener('click', () => dismissTitle('ai'));
     document.getElementById('title-btn-online')?.addEventListener('click', () => dismissTitle('online'));
     document.getElementById('title-btn-training')?.addEventListener('click', () => dismissTitle('training'));
     document.getElementById('title-btn-towers')?.addEventListener('click', () => dismissTitle('ai', true));
+
+    window.addEventListener('keydown', (e) => {
+      const titleVisible = !titleOverlay.classList.contains('hidden');
+      if (titleVisible) {
+        if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          setActiveTitleIndex(activeTitleIdx + 1, true, true);
+          return;
+        }
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          setActiveTitleIndex(activeTitleIdx - 1, true, true);
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') {
+          if (document.activeElement === reducedEffectsBtn) return;
+          e.preventDefault();
+          activateTitleButton(activeTitleIdx);
+        }
+        return;
+      }
+
+      // ESC na Seleção de Campeões (sem painel/modal aberto) volta ao Título
+      if (e.key === 'Escape' && !menuOverlay.classList.contains('hidden')) {
+        const moveGuideEl = document.getElementById('move-guide') as HTMLDialogElement | null;
+        const popoverOpen = audioPopover && !audioPopover.classList.contains('hidden');
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
+        if (activeMenuPanel || armoryOpen || popoverOpen || moveGuideEl?.open) return;
+        e.preventDefault();
+        sound.select();
+        openTitleScreen();
+        setActiveTitleIndex(activeTitleIdx, true, false);
+      }
+    });
+
+    // Suporte leve a controle (Gamepad API) para navegação na Tela de Título e voltar da Seleção
+    let gpLastMove = 0;
+    let gpPrevConfirm = false;
+    let gpPrevBack = false;
+    const pollMenuGamepad = (now: number) => {
+      const titleVisible = !titleOverlay.classList.contains('hidden');
+      const selectVisible = !menuOverlay.classList.contains('hidden');
+      if ((titleVisible || selectVisible) && typeof navigator.getGamepads === 'function') {
+        const pads = navigator.getGamepads();
+        const pad = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+        if (pad) {
+          const up = Boolean(pad.buttons[12]?.pressed) || (pad.axes[1] ?? 0) < -0.55;
+          const down = Boolean(pad.buttons[13]?.pressed) || (pad.axes[1] ?? 0) > 0.55;
+          const confirm = Boolean(pad.buttons[0]?.pressed);
+          const back = Boolean(pad.buttons[1]?.pressed);
+
+          if (titleVisible) {
+            if ((up || down) && now - gpLastMove > 210) {
+              gpLastMove = now;
+              setActiveTitleIndex(activeTitleIdx + (down ? 1 : -1), true, true);
+            }
+            if (confirm && !gpPrevConfirm) {
+              activateTitleButton(activeTitleIdx);
+            }
+          } else if (selectVisible && back && !gpPrevBack) {
+            const moveGuideEl = document.getElementById('move-guide') as HTMLDialogElement | null;
+            const popoverOpen = audioPopover && !audioPopover.classList.contains('hidden');
+            if (!activeMenuPanel && !armoryOpen && !popoverOpen && !moveGuideEl?.open) {
+              sound.select();
+              openTitleScreen();
+              setActiveTitleIndex(activeTitleIdx, true, false);
+            }
+          }
+          gpPrevConfirm = confirm;
+          gpPrevBack = back;
+        }
+      }
+      requestAnimationFrame(pollMenuGamepad);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(pollMenuGamepad);
+    }
+
     if (!skipTitle) {
       openTitleScreen();
+      setActiveTitleIndex(0, true, false);
     } else {
       game.setTitleStageMode(false);
     }

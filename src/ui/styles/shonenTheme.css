@@ -277,6 +277,78 @@ body {
   border-color: var(--paper);
 }
 
+/* Responsividade (tablet / mobile): cena 3D em cima, menu limpo abaixo */
+@media (max-width: 820px) {
+  .title-scrim {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(9, 10, 14, 0.25) 0%,
+        rgba(9, 10, 14, 0.15) 30%,
+        rgba(9, 10, 14, 0.86) 54%,
+        rgba(9, 10, 14, 0.96) 100%
+      );
+  }
+
+  .title-layout {
+    align-items: flex-end;
+    padding: 20px 18px 24px;
+  }
+
+  .title-rail {
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
+    gap: 16px;
+  }
+
+  .title-hero-logo {
+    width: min(320px, 78vw);
+  }
+
+  .title-cta {
+    min-height: 54px;
+    padding: 10px 14px;
+  }
+
+  .title-cta.is-active,
+  .title-cta:hover,
+  .title-cta:focus-visible {
+    transform: translateX(4px);
+  }
+}
+
+/* Redução de movimento / efeitos */
+@media (prefers-reduced-motion: reduce) {
+  .title-cta,
+  .title-cta-marker,
+  .title-cta-sub,
+  .title-prog-fill,
+  .title-effects-toggle {
+    transition: none !important;
+  }
+
+  .title-cta.is-active,
+  .title-cta:hover,
+  .title-cta:focus-visible {
+    transform: none;
+  }
+}
+
+body.reduced-effects .title-cta,
+body.reduced-effects .title-cta-marker,
+body.reduced-effects .title-cta-sub,
+body.reduced-effects .title-prog-fill,
+body.reduced-effects .title-effects-toggle {
+  transition: none !important;
+}
+
+body.reduced-effects .title-cta.is-active,
+body.reduced-effects .title-cta:hover,
+body.reduced-effects .title-cta:focus-visible {
+  transform: none;
+}
+
 /* --------------------------------------------------------------------------
    2. MENU & SELEÇÃO DE PERSONAGENS — IDENTIDADE ANGULAR NANQUIM
    -------------------------------------------------------------------------- */
