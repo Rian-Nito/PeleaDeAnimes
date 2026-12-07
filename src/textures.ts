@@ -392,11 +392,6 @@ export function createFaceDecalTexture(
   return tex;
 }
 
-/** Legacy wrapper kept for backwards compatibility */
-export function createFaceTexture(id: FighterId): THREE.CanvasTexture {
-  return createFaceDecalTexture(id);
-}
-
 /** Cracked urban concrete/asphalt rooftop battleground texture (Shibuya / Battlegrounds vibe) */
 export function createArenaFloorTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');

@@ -1,8 +1,5 @@
 import * as THREE from 'three';
-import { GearSlot } from '../../types';
 import { SpringBone } from '../../techArt';
-import { disposeObject3D } from '../../vfxShaders';
-import { CharacterContext, CharacterModel, ModelProvider } from '../core';
 import {
   addNormalOutline,
   buildAnimeHead,
@@ -12,7 +9,6 @@ import {
   toonMat,
 } from '../shared';
 import { createGojoAwakening, GojoAwakeningHandle } from './awakening';
-import { updateGojoVisuals } from './visuals';
 import { arcadeV2Hair, arcadeV2Jacket, studyHair, studyMaterial, type GojoVisualStudy } from './visualStudy';
 import { chamferedProfile } from '../shared/chamferedProfile';
 import {
@@ -331,57 +327,4 @@ export function buildGojoRig(scale = 1.0, study?: GojoVisualStudy, geometry: Goj
     awakening,
     springs,
   };
-}
-
-export interface GojoCharacterModel extends CharacterModel {
-  readonly assembly: GojoRigAssembly;
-  readonly mountedMeshIds: Partial<Record<GearSlot, string | null>>;
-}
-
-export function createGojoModel(context: CharacterContext): GojoCharacterModel {
-  const assembly = buildGojoRig(context.scale, context.skin === 'gojo_glb' ? undefined : 'arcade-v2');
-  const mountedMeshIds: Partial<Record<GearSlot, string | null>> = {};
-
-  return {
-    kind: 'procedural',
-    root: assembly.root,
-    body: assembly.body,
-    head: assembly.head,
-    auraGroup: assembly.awakening.auraGroup,
-    weapon: assembly.weapon,
-    assembly,
-    mountedMeshIds,
-    dispose: () => {
-      disposeObject3D(assembly.root);
-    },
-  };
-}
-
-export class GojoModelProvider implements ModelProvider {
-  public readonly kind = 'procedural' as const;
-
-  public canProvide(_definition: unknown, context: CharacterContext): boolean {
-    return context.fighterId === 'gojo';
-  }
-
-  public provide(_definition: unknown, context: CharacterContext): GojoCharacterModel {
-    return createGojoModel(context);
-  }
-}
-
-export function runGojoVisualUpdate(
-  model: CharacterModel,
-  dt: number,
-  elapsed: number,
-  awakened: boolean
-): void {
-  const gojoModel = model as GojoCharacterModel;
-  if (!gojoModel.assembly) return;
-  updateGojoVisuals(gojoModel.assembly.springs, gojoModel.assembly.awakening, dt, elapsed, awakened);
-}
-
-export function setGojoAwakenedState(model: CharacterModel, active: boolean): void {
-  const gojoModel = model as GojoCharacterModel;
-  if (!gojoModel.assembly) return;
-  gojoModel.assembly.awakening.setAwakened(active, Boolean(gojoModel.mountedMeshIds?.head));
 }

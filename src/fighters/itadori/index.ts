@@ -1,1 +1,0 @@
-export { itadoriDefinition } from './definition';

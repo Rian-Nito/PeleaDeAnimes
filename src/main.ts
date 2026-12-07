@@ -9,7 +9,6 @@ import { BattleGame } from './game';
 import { NetManager } from './net';
 import { sound } from './audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
-import { characterRegistry } from './fighters/registry';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
@@ -67,7 +66,7 @@ if (visualStudy && ['gojo-all', 'gojo-v3', 'gojo', 'itadori', 'sukuna', 'simon',
 } else if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   runVfxPreview(canvas, previewVfx);
-} else if (previewModel && characterRegistry.has(previewModel)) {
+} else if (previewModel && previewModel in FIGHTER_CONFIGS) {
   const pose = (params.get('pose') as PreviewPose) || 'idle';
   const awakened = params.get('awaken') === '1';
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -1235,7 +1234,7 @@ function initFullGame() {
 
   net.onMessage = (msg) => {
     if (msg.type === 'lobby_select') {
-      if (!characterRegistry.has(msg.fighter)) return;
+      if (!(msg.fighter in FIGHTER_CONFIGS)) return;
       const skin = ALTERNATE_SKINS[msg.fighter] === msg.skin ? msg.skin ?? 'default' : 'default';
       const loadout = sanitizeLoadout(msg.fighter, msg.loadout, skin);
       if (net.role === 'host') {
@@ -1268,7 +1267,7 @@ function initFullGame() {
       return;
     }
     if (msg.type === 'start_match' && net.role === 'guest') {
-      if (!characterRegistry.has(msg.p1) || !characterRegistry.has(msg.p2)) return;
+      if (!(msg.p1 in FIGHTER_CONFIGS) || !(msg.p2 in FIGHTER_CONFIGS)) return;
       selectedP1 = msg.p1;
       selectedP2 = msg.p2;
       selectedP1Skin = ALTERNATE_SKINS[msg.p1] === msg.p1Skin ? msg.p1Skin ?? 'default' : 'default';

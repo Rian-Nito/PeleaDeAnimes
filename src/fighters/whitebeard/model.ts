@@ -1,8 +1,5 @@
 import * as THREE from 'three';
-import { GearSlot } from '../../types';
 import { SpringBone } from '../../techArt';
-import { disposeObject3D } from '../../vfxShaders';
-import { CharacterContext, CharacterModel, ModelProvider } from '../core';
 import {
   addNormalOutline,
   buildAnimeHead,
@@ -14,7 +11,6 @@ import {
 import { blockyBoot, blockyGrip, blockySegments } from '../shared/blockyLimbs';
 import { chamferedProfile } from '../shared/chamferedProfile';
 import { createWhitebeardAwakening, WhitebeardAwakeningHandle } from './awakening';
-import { updateWhitebeardVisuals } from './visuals';
 
 export interface WhitebeardRigAssembly {
   root: THREE.Group;
@@ -341,57 +337,4 @@ export function buildWhitebeardRig(scale = 1.0, legacyVisual = false): Whitebear
     awakening,
     springs,
   };
-}
-
-export interface WhitebeardCharacterModel extends CharacterModel {
-  readonly assembly: WhitebeardRigAssembly;
-  readonly mountedMeshIds: Partial<Record<GearSlot, string | null>>;
-}
-
-export function createWhitebeardModel(context: CharacterContext): WhitebeardCharacterModel {
-  const assembly = buildWhitebeardRig(context.scale);
-  const mountedMeshIds: Partial<Record<GearSlot, string | null>> = {};
-
-  return {
-    kind: 'procedural',
-    root: assembly.root,
-    body: assembly.body,
-    head: assembly.head,
-    auraGroup: assembly.awakening.auraGroup,
-    weapon: assembly.weapon,
-    assembly,
-    mountedMeshIds,
-    dispose: () => {
-      disposeObject3D(assembly.root);
-    },
-  };
-}
-
-export class WhitebeardModelProvider implements ModelProvider {
-  public readonly kind = 'procedural' as const;
-
-  public canProvide(_definition: unknown, context: CharacterContext): boolean {
-    return context.fighterId === 'whitebeard';
-  }
-
-  public provide(_definition: unknown, context: CharacterContext): WhitebeardCharacterModel {
-    return createWhitebeardModel(context);
-  }
-}
-
-export function runWhitebeardVisualUpdate(
-  model: CharacterModel,
-  dt: number,
-  elapsed: number,
-  awakened: boolean
-): void {
-  const wbModel = model as WhitebeardCharacterModel;
-  if (!wbModel.assembly) return;
-  updateWhitebeardVisuals(wbModel.assembly.springs, wbModel.assembly.awakening, dt, elapsed, awakened);
-}
-
-export function setWhitebeardAwakenedState(model: CharacterModel, active: boolean): void {
-  const wbModel = model as WhitebeardCharacterModel;
-  if (!wbModel.assembly) return;
-  wbModel.assembly.awakening.setAwakened(active);
 }
