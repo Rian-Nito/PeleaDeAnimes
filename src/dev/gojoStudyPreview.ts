@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { buildGojoRig } from './fighters/gojo/model';
+import { buildGojoRig } from '../fighters/gojo/model';
 import { applyHumanoidPreviewPose, applyPreviewPose, type PreviewPose } from './preview';
-import { animatePoseAt } from './fighters/comboPose';
-import { FIGHTER_CONFIGS } from './fighters/configs';
-import { applyFighterLoadout, buildFighterRig, type FighterRig } from './fighters/models';
-import { gojoSkillChoreography } from './fighters/gojo/combo';
-import { loadGojoImportedVisual } from './fighters/gojo/importedVisual';
-import type { GojoVisualStudy } from './fighters/gojo/visualStudy';
-import { disposeObject3D } from './vfxShaders';
-import { buildArena } from './arena';
-import type { FighterId, FighterLoadout, FighterSkin } from './types';
+import { animatePoseAt } from '../fighters/comboPose';
+import { FIGHTER_CONFIGS } from '../fighters/configs';
+import { applyFighterLoadout, buildFighterRig, type FighterRig } from '../fighters/models';
+import { gojoSkillChoreography } from '../fighters/gojo/combo';
+import { loadGojoImportedVisual } from '../fighters/gojo/importedVisual';
+import type { GojoVisualStudy } from '../fighters/gojo/visualStudy';
+import { disposeObject3D } from '../vfxShaders';
+import { buildArena } from '../arena';
+import type { FighterId, FighterLoadout, FighterSkin } from '../types';
 import './gojoStudyPreview.css';
 
 const roster: Record<string, { label: string; id: FighterId; skin?: FighterSkin; awakened?: boolean }> = {

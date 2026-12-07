@@ -28,7 +28,7 @@ import { executeHebiSkill, fireHebiDragon, hebiDragonCount } from './fighters/sa
 import { hebiCapturedPose, hebiSkillPose } from './fighters/sasuke/visuals';
 import { HebiAwakening } from './fighters/sasuke/awakening';
 import { hebiTuning, hebiUltTuning } from './fighters/sasuke/config';
-import type { LabContact } from './labAnalysis';
+import type { LabContact } from './lab/labAnalysis';
 import { FIGHTER_CONFIGS } from './fighters/configs';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 

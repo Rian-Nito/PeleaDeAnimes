@@ -8,7 +8,7 @@ import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './game';
 import { NetManager } from './net';
 import { sound } from './audio';
-import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './preview';
+import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
@@ -62,7 +62,7 @@ const previewModel = params.get('model') as FighterId | null;
 const previewVfx = params.get('vfx') as PreviewVfx | null;
 const visualStudy = params.get('study');
 if (visualStudy && ['gojo-all', 'gojo-v3', 'gojo', 'itadori', 'sukuna', 'simon', 'whitebeard', 'magalhaes'].includes(visualStudy)) {
-  void import('./gojoStudyPreview').then(({ runGojoStudyPreview }) => runGojoStudyPreview(visualStudy));
+  void import('./dev/gojoStudyPreview').then(({ runGojoStudyPreview }) => runGojoStudyPreview(visualStudy));
 } else if (previewVfx) {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   runVfxPreview(canvas, previewVfx);

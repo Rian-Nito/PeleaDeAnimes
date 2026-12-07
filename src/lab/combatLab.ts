@@ -33,7 +33,7 @@ export class CombatLab {
 }
 
 export interface LabScenario {
-  dummy: import('./types').TrainingDummyMode;
+  dummy: import('../types').TrainingDummyMode;
   distance: number;
   location: 'center' | 'wall';
   targetState: 'ground' | 'air' | 'down';

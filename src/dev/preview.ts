@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { FighterId } from './types';
-import { FIGHTER_CONFIGS } from './fighters/configs';
-import { buildFighterRig, FighterRig } from './fighters/models';
-import { animateWhitebeardRig, FighterAnimContext } from './fighters/animations';
-import { buildArena } from './arena';
-import { VfxManager } from './vfx';
-import { createAnimeComposer } from './techArt';
+import { FighterId } from '../types';
+import { FIGHTER_CONFIGS } from '../fighters/configs';
+import { buildFighterRig, FighterRig } from '../fighters/models';
+import { animateWhitebeardRig, FighterAnimContext } from '../fighters/animations';
+import { buildArena } from '../arena';
+import { VfxManager } from '../vfx';
+import { createAnimeComposer } from '../techArt';
 
 export type PreviewPose =
   | 'neutral'

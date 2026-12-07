@@ -18,10 +18,10 @@ const { Fighter } = await vite.ssrLoadModule('/src/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { FighterAI } = await vite.ssrLoadModule('/src/ai.ts');
 const { rankAvailableSkills } = await vite.ssrLoadModule('/src/aiSkillPolicy.ts');
-const { CombatLab } = await vite.ssrLoadModule('/src/combatLab.ts');
+const { CombatLab } = await vite.ssrLoadModule('/src/lab/combatLab.ts');
 const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/assistRescue.ts');
-const { LabInputHistory } = await vite.ssrLoadModule('/src/labInputHistory.ts');
-const { LabRecording } = await vite.ssrLoadModule('/src/labRecording.ts');
+const { LabInputHistory } = await vite.ssrLoadModule('/src/lab/labInputHistory.ts');
+const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/net.ts');
@@ -4066,7 +4066,7 @@ test('Combat Lab counter waits out blockstun and wake-up uses real roll', () => 
 });
 
 test('Lab observes the first available defensive tick as a one-frame gap', async () => {
-  const { LabAnalysis } = await vite.ssrLoadModule('/src/labAnalysis.ts');
+  const { LabAnalysis } = await vite.ssrLoadModule('/src/lab/labAnalysis.ts');
   const { attacker, target } = makeMatch();
   const analysis = new LabAnalysis();
   attacker.state = 'attack';
@@ -4102,7 +4102,7 @@ test('Lab collision observer receives the actual lateral tolerance and projectil
 });
 
 test('Combat Lab presets use finite resources and restore an airborne saved setup', async () => {
-  const { LAB_SCENARIOS } = await vite.ssrLoadModule('/src/combatLab.ts');
+  const { LAB_SCENARIOS } = await vite.ssrLoadModule('/src/lab/combatLab.ts');
   assert.equal(LAB_SCENARIOS.resources.storm, 25);
   assert.equal(LAB_SCENARIOS.resources.charges, 1);
   assert.equal(LAB_SCENARIOS.resources.zeroCd, false);

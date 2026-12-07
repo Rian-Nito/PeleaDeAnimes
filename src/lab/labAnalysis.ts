@@ -1,4 +1,4 @@
-﻿import type { Fighter } from './fighter';
+﻿import type { Fighter } from '../fighter';
 
 export interface LabContact {
   result: 'hit' | 'block';
