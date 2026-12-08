@@ -140,12 +140,16 @@ export function buildGyro(body: THREE.Group) {
     }
   }
   const breaker = new THREE.Group();
-  breaker.position.set(0.85, 1.85, -0.36);
+  breaker.position.set(0.88, 1.92, -0.32);
   breaker.visible = false;
-  const amber = new THREE.MeshBasicMaterial({ color: 0xffc04e, transparent: true, opacity: 0.72 });
-  part(breaker, new THREE.IcosahedronGeometry(0.23, 0), amber, 0, 0.57, 0).scale.y = 1.35;
-  part(breaker, new THREE.ConeGeometry(0.34, 0.73, 7), amber, 0, 0.08, 0).rotation.z = Math.PI;
-  part(breaker, new THREE.TorusGeometry(0.48, 0.034, 6, 20), amber, 0, 0.31, 0).rotation.y = 0.7;
+  const amber = new THREE.MeshBasicMaterial({ color: 0xffc04e, transparent: true, opacity: 0.84 });
+  const emerald = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.78 });
+  part(breaker, new THREE.IcosahedronGeometry(0.28, 0), amber, 0, 0.62, 0).scale.y = 1.38;
+  part(breaker, new THREE.ConeGeometry(0.42, 0.86, 7), amber, 0, 0.08, 0).rotation.z = Math.PI;
+  const ringA = part(breaker, new THREE.TorusGeometry(0.58, 0.042, 6, 20), amber, 0, 0.34, 0);
+  ringA.rotation.y = 0.7;
+  const ringB = part(breaker, new THREE.TorusGeometry(0.46, 0.036, 6, 18), emerald, 0, 0.34, 0);
+  ringB.rotation.x = Math.PI / 2.6;
   body.add(breaker);
   const tail = part(mount, new THREE.CapsuleGeometry(0.09, 0.64, 3, 6), leather, 0, 0.96, -1.3, 'mount.details');
   tail.rotation.x = 0.33;

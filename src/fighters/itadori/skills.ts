@@ -90,6 +90,7 @@ function launchProjectile(context: ItadoriSkillContext, kind: 'arrow' | 'slash',
     ownerId: fighter.slotIndex, position: origin, velocity: aim.normalize().multiplyScalar(speed),
     radius: skill.projectileRadius ?? skill.hitbox.radius, damage, knockback: skill.knockback ?? knockback,
     maxAge: skill.range / speed, color: skill.color, kind: kind === 'slash' ? 'cursed_slash' : kind,
+    blast: kind === 'arrow' ? { innerRadius: 3.0, outerRadius: 5.8, outerDamage: 0.65 } : undefined,
   });
   sound.energyBeam();
 }
@@ -125,11 +126,13 @@ const handlers: Partial<Record<string, (context: ItadoriSkillContext) => void>> 
   black_flash(context) {
     context.schedule(new AttackTimeline([{ id: 'impact', at: 1, weight: 1 }], 0, SKILL_BEATS.flash), () => {
       if (strike(context, context.damage, context.skill.knockback ?? 24, 6, true) === 'hit') {
-        context.vfx.spawnBlackFlashRays(context.target.position.clone().add(new Vector3(0, 1.45, 0)));
+        const hitPos = context.target.position.clone().add(new Vector3(0, 1.45, 0));
+        context.vfx.spawnBlackFlashRays(hitPos);
         sound.blackFlash();
-        context.callbacks.onImpactFrame(0.055);
+        context.fighter.enterZone(7.0, context.callbacks);
+        context.callbacks.onImpactFrame(0.06);
         context.callbacks.onHitstop(0.095);
-        context.callbacks.onShake(0.55);
+        context.callbacks.onShake(0.58);
       }
       return true;
     });

@@ -9,8 +9,8 @@ export const kokusenBarrage = {
   hitstun: 0.46,
   knockback: 18,
   hits: [
-    { id: 'left_cross', at: second / 0.82, weight: 70 },
-    { id: 'right_finisher', at: final / 0.82, weight: 110 },
+    { id: 'left_cross', at: second / 0.82, weight: 80 },
+    { id: 'right_finisher', at: final / 0.82, weight: 130 },
   ] satisfies readonly ComboHitEvent[],
   poses: [
     pose(-1), pose(-0.34, { lift: -0.3, twist: 0.83, rightArm: 0.58, rightElbow: -1.5, leftKnee: 0.86 }),

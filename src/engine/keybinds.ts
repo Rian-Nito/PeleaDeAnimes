@@ -13,6 +13,7 @@ export type GameAction =
   | 'skill3'
   | 'skill4'
   | 'assist'
+  | 'switchLeader'
   | 'awaken'
   | 'ultimate'
   | 'lockon';
@@ -36,6 +37,7 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   skill3: 'Digit3',
   skill4: 'Digit4',
   assist: 'KeyQ',
+  switchLeader: 'KeyX',
   awaken: 'KeyG',
   ultimate: 'KeyR',
   lockon: 'Tab',
@@ -56,6 +58,7 @@ export const ACTION_LABELS: Record<GameAction, string> = {
   skill3: 'Técnica 3',
   skill4: 'Técnica 4',
   assist: 'Chamar Assistência',
+  switchLeader: 'Trocar Líder',
   awaken: 'Despertar',
   ultimate: 'Golpe Supremo',
   lockon: 'Travar Mira',
@@ -77,6 +80,10 @@ export function loadKeybinds(): KeybindMap {
         const occupied = new Set(GAME_ACTIONS.filter((action) => action !== 'grab').map((action) => binds[action]));
         if (occupied.has(binds.grab)) {
           binds.grab = ['KeyE', 'KeyF', 'KeyC', 'KeyV', 'KeyX', 'KeyZ'].find((code) => !occupied.has(code)) ?? '';
+        }
+        const occupiedSwitch = new Set(GAME_ACTIONS.filter((action) => action !== 'switchLeader').map((action) => binds[action]));
+        if (occupiedSwitch.has(binds.switchLeader)) {
+          binds.switchLeader = ['KeyX', 'KeyC', 'KeyV', 'KeyF', 'KeyZ'].find((code) => !occupiedSwitch.has(code)) ?? '';
         }
         return binds;
       }

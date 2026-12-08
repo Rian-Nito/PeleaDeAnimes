@@ -160,17 +160,24 @@
 #hud .hud-breaker-pips { display: flex; gap: 4px; padding-inline: 2px; }
 #hud .hud-breaker-pips i {
   display: block;
-  width: 12px;
+  width: 24px;
   height: 8px;
   transform: skewX(-16deg);
   border: 1px solid #a4c4d9;
   border-radius: 2px;
-  background: #a1ceee;
-  transition: background .15s, border-color .15s;
+  background: #172433;
+  transition: border-color .15s, box-shadow .15s;
+}
+#hud .hud-breaker-pips i:first-child {
+  background: linear-gradient(90deg, #38bdf8 var(--seg-1-fill, 100%), #172433 var(--seg-1-fill, 100%));
+}
+#hud .hud-breaker-pips i:last-child {
+  background: linear-gradient(90deg, #38bdf8 var(--seg-2-fill, 100%), #172433 var(--seg-2-fill, 100%));
 }
 #hud .hud-breaker[data-charges="1"] i:last-child,
-#hud .hud-breaker[data-charges="0"] i { background: #172433; border-color: #8394a4; }
-#hud .hud-breaker.breaker-ready i { box-shadow: 0 0 7px #a7efff; }
+#hud .hud-breaker[data-charges="0"] i { border-color: #64748b; }
+#hud .hud-breaker[data-charges="2"] i { border-color: #7dd3fc; box-shadow: 0 0 6px rgba(56, 189, 248, 0.45); }
+#hud .hud-breaker.breaker-ready i { box-shadow: 0 0 9px #a7efff; }
 
 #hud:not(.guest-view) .p2-hud,
 #hud.guest-view .p1-hud {

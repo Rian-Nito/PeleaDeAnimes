@@ -23,6 +23,7 @@ import { simonComboSpiral } from '../fighters/simon/combo';
 import { executeReworkedSkill, reworkedPose } from '../fighters/reworkedSkills';
 import { seaquakeTiming } from '../fighters/whitebeard/seaquake';
 import { executeItadoriSkill } from '../fighters/itadori/skills';
+import { executeSimonSkill } from '../fighters/simon/skills';
 import { selectChargeTier } from '../fighters/sasuke/charge';
 import { executeHebiSkill, fireHebiDragon, hebiDragonCount } from '../fighters/sasuke/skills';
 import { hebiCapturedPose, hebiSkillPose } from '../fighters/sasuke/visuals';
@@ -149,9 +150,25 @@ export class Fighter {
     if (!this.gyro || !this.rig.mountLimbs) return;
     const { body, rightArm, rightForearm, leftArm, leftForearm, breaker, handBall } = this.rig;
     const casting = this.state === 'skill';
-    const throwing = casting && ['guided_spin', 'golden_spin'].includes(this.activeSkillId);
-    if (breaker) breaker.visible = (this.awakened && casting && this.activeSkillId !== 'valkyrie_ride') ||
-      (this.state === 'ultimate' && (this.pendingUltConfirmed || this.gyroCinematicConfirmed));
+    const throwing = casting && ['guided_spin', 'golden_spin', 'resonant_recall'].includes(this.activeSkillId);
+    const barraging = this.state === 'ultimate' && !this.gyro.mounted;
+    if (breaker) {
+      // Regra crítica: Ball Breaker NUNCA aparece fora do Awakening; na Ultimate Desperta só aparece após hit-confirm!
+      const showBreaker = this.hp > 0 && (
+        (this.awakened && this.state !== 'ultimate') ||
+        (this.state === 'ultimate' && this.pendingUltIsTrue && (this.pendingUltConfirmed || this.gyroCinematicConfirmed))
+      );
+      breaker.visible = showBreaker;
+      if (showBreaker) {
+        const ultActive = this.state === 'ultimate';
+        const bob = Math.sin(this.elapsed * (ultActive ? 8 : 4.5)) * 0.14;
+        breaker.position.set(ultActive ? 0.96 : 0.88, (ultActive ? 2.08 : 1.92) + bob, ultActive ? 0.22 : -0.32);
+        breaker.scale.setScalar(ultActive ? 1.38 : 1.08);
+        breaker.rotation.y = Math.sin(this.elapsed * 3.2) * 0.25;
+        breaker.children[2] && (breaker.children[2].rotation.z += 0.09);
+        breaker.children[3] && (breaker.children[3].rotation.z -= 0.11);
+      }
+    }
     if (handBall) {
       const loadedM1 = this.state === 'attack' && this.gyro.stock > 0 &&
         (this.comboStep < this.comboLength || this.attackElapsed < this.attackStartup);
@@ -185,11 +202,45 @@ export class Fighter {
       arm.rotation.x = THREE.MathUtils.lerp(-0.42, windup ? -0.64 : releaseAngle, phase);
       forearm.rotation.x = THREE.MathUtils.lerp(-0.8, windup ? -1.72 : -0.26, phase);
     }
-    if (throwing) {
-      const wind = Math.min(1, this.skillElapsed / Math.max(0.01, this.skillStartup));
-      rightArm.rotation.x = wind < 0.76 ? -0.5 + wind * 1.9 : -1.42;
-      rightForearm.rotation.x = -0.45 - (1 - wind) * 0.75;
-      body.rotation.y = 0.52 * Math.sin(wind * Math.PI);
+    const applyThrowPose = (side: number, progress: number) => {
+      const p = THREE.MathUtils.clamp(progress, 0, 1);
+      const arm = side > 0 ? rightArm : leftArm;
+      const forearm = side > 0 ? rightForearm : leftForearm;
+      const offArm = side > 0 ? leftArm : rightArm;
+      const offForearm = side > 0 ? leftForearm : rightForearm;
+      if (p < 0.45) {
+        const w = p / 0.45;
+        body.rotation.y = side * THREE.MathUtils.lerp(0, -0.78, w);
+        body.rotation.x = THREE.MathUtils.lerp(0, -0.12, w);
+        arm.rotation.x = THREE.MathUtils.lerp(-0.4, 0.85, w);
+        arm.rotation.z = side * THREE.MathUtils.lerp(0, -0.55, w);
+        forearm.rotation.x = THREE.MathUtils.lerp(-0.6, -1.55, w);
+        offArm.rotation.x = -0.75 * w;
+        offForearm.rotation.x = -0.9;
+      } else {
+        const r = (p - 0.45) / 0.55;
+        body.rotation.y = side * THREE.MathUtils.lerp(-0.78, 0.88, r);
+        body.rotation.x = THREE.MathUtils.lerp(-0.12, 0.22, r);
+        arm.rotation.x = THREE.MathUtils.lerp(0.85, -1.68, r);
+        arm.rotation.z = side * THREE.MathUtils.lerp(-0.55, 0.35, r);
+        forearm.rotation.x = THREE.MathUtils.lerp(-1.55, -0.12, r);
+        offArm.rotation.x = THREE.MathUtils.lerp(-0.75, 0.35, r);
+        offForearm.rotation.x = -0.65;
+      }
+    };
+    if (barraging) {
+      const interval = gyroTuning.barrageInterval;
+      const elapsedAfterStart = Math.max(0, this.skillElapsed - this.skillStartup);
+      const stepIdx = Math.min(gyroTuning.barrageBalls - 1, Math.floor(elapsedAfterStart / interval));
+      const localPhase = this.skillElapsed < this.skillStartup
+        ? (this.skillElapsed / Math.max(0.01, this.skillStartup)) * 0.45
+        : (elapsedAfterStart % interval) / interval;
+      const side = stepIdx % 2 === 0 ? 1 : -1;
+      applyThrowPose(side, localPhase);
+      if (handBall) handBall.visible = localPhase < 0.55 && side > 0;
+    } else if (throwing) {
+      const total = Math.max(0.18, this.skillStartup + 0.16);
+      applyThrowPose(1, this.skillElapsed / total);
     } else if (this.gyro.guiding) {
       rightArm.rotation.x = -1.55;
       rightForearm.rotation.x = -0.18;
@@ -262,6 +313,7 @@ export class Fighter {
   private finisherWakeupGrace = 0;
   private attackGroundHop = false;
   private dashContactPending = false;
+  public switchDashIn = false;
   private dashHitConfirmed = false;
   private dashTracksTarget = false;
   private dashChasesAir = false;
@@ -293,6 +345,10 @@ export class Fighter {
   public hitFlashTimer = 0;
   public hitRecoilTimer = 0;
   public blockPulseTimer = 0;
+  public zoneTimer = 0;
+  public manjiCounterTimer = 0;
+  public spiralLevel = 0;
+  public spiralTimer = 0;
   private hitFlashApplied = false;
   private stunHalo: THREE.Mesh | null = null;
   public globalSkillLock = 0;
@@ -424,6 +480,10 @@ export class Fighter {
     this.vanishCooldown = 0;
     this.wallSplatCooldown = 0;
     this.invulnTimer = 0;
+    this.zoneTimer = 0;
+    this.manjiCounterTimer = 0;
+    this.spiralLevel = 0;
+    this.spiralTimer = 0;
     this.globalSkillLock = 0;
     this.hitsTakenInCombo = 0;
     this.comboRecoveryResetTimer = 0;
@@ -617,10 +677,30 @@ export class Fighter {
   public externalDamageMult = 1.0;
   public reduceFlashes = false;
 
+  public enterZone(duration: number, cb?: CombatCallbacks) {
+    this.zoneTimer = Math.max(this.zoneTimer, duration);
+    cb?.onToast('NA ZONA! (120%)', '#f43f5e');
+  }
+
+  public addSpiralPower(amount: number, cb?: CombatCallbacks) {
+    if (this.config.id !== 'simon') return;
+    const prev = this.spiralLevel;
+    this.spiralLevel = Math.min(3, this.spiralLevel + amount);
+    this.spiralTimer = 8.0;
+    if (this.spiralLevel > prev) {
+      const label = this.spiralLevel === 3
+        ? 'VONTADE INABALÁVEL! (ESPIRAL NV. 3)'
+        : `PODER ESPIRAL NV. ${this.spiralLevel}`;
+      cb?.onToast(label, this.spiralLevel === 3 ? '#6ee7b7' : '#10b981');
+    }
+  }
+
   public get damageMult(): number {
     const form = this.awakened ? this.config.awakening.damageMult :
       1 + (this.hebi ? this.hebi.intensity(this.stormGauge) * this.hebi.config.damageBonus : 0);
-    return form * this.externalDamageMult;
+    const zoneBonus = this.zoneTimer > 0 ? 1.1 : 1.0;
+    const spiralBonus = this.spiralLevel > 0 ? 1 + this.spiralLevel * 0.05 : 1.0;
+    return form * zoneBonus * spiralBonus * this.externalDamageMult;
   }
 
   public get hurtboxScale(): number {
@@ -705,7 +785,10 @@ export class Fighter {
   }
 
   public get cooldownMult(): number {
-    return this.awakened ? this.config.awakening.cooldownMult : 1.0;
+    const base = this.awakened ? this.config.awakening.cooldownMult : 1.0;
+    const zoneMult = this.zoneTimer > 0 ? 0.8 : 1.0;
+    const spiralMult = this.spiralLevel >= 3 ? 0.85 : 1.0;
+    return base * zoneMult * spiralMult;
   }
 
   public get activeSkills() {
@@ -1026,7 +1109,7 @@ export class Fighter {
       (target === 'skill' && window.toSkill) ||
       (target === 'dash' && window.toDash) ||
       (target === 'assist' && window.toAssist) ||
-      (target === 'ultimate' && window.toUltimate) ||
+      (target === 'ultimate' && (window.toUltimate ?? window.toSkill)) ||
       (target === 'm1' && window.toM1);
     return (
       !!targetAllowed &&
@@ -1216,6 +1299,7 @@ export class Fighter {
     this.dashRequiresAirborneTarget = launcherCancel;
     this.dashChasesAir = chasesAir;
     this.dashContactPending = this.onGround && !chasesAir && (this.dashTracksTarget || freeForward) && !isCancel;
+    this.switchDashIn = false;
     if (!this.dashContactPending && !wings) this.invulnTimer = 0.14;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
@@ -1256,6 +1340,36 @@ export class Fighter {
     sound.dash();
   }
 
+  public startSwitchDashIn(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
+    this.isBlocking = false;
+    this.wantBlock = false;
+    this.state = 'dash';
+    this.stateTimer = 0.34;
+    this.dashCooldown = 0;
+    this.dashHitConfirmed = false;
+    this.dashPaidCancel = true;
+    this.dashEntryReady = false;
+    this.bufferedCancel = null;
+    this.dashTracksTarget = true;
+    this.dashRequiresAirborneTarget = false;
+    this.dashChasesAir = !opponent.onGround || opponent.position.y > 1.8;
+    this.dashContactPending = true;
+    this.switchDashIn = true;
+    this.invulnTimer = 0.14;
+    this.comboStep = 0;
+    this.m1ChainTarget = null;
+    this.comboResetTimer = 1.45;
+    if (this.dashChasesAir) {
+      this.onGround = false;
+      this.airSuspendTimer = 0.38;
+    }
+    this.steerForwardDash(opponent, 1 / 60, true);
+    vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
+    vfx.spawnShockwave(this.position, this.config.accentHex, 4.2, 0.30);
+    sound.dash();
+    cb.onFovKick(5);
+  }
+
   private canChaseLaunchedTarget(opponent: Fighter): boolean {
     return !opponent.onGround && opponent.invulnTimer <= 0 && opponent.hp > 0 &&
       (opponent.state === 'hitstun' || opponent.state === 'knockdown') &&
@@ -1274,7 +1388,8 @@ export class Fighter {
     const heightGap = opponent.position.y - this.position.y;
     const scale = (this.combatScale + opponent.combatScale) * 0.5;
     const stopDistance = 1.42 * scale;
-    const speed = Math.min((this.dashPaidCancel ? 38 : 34) * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
+    const baseSpeed = this.switchDashIn ? 40 : this.dashPaidCancel ? 38 : 34;
+    const speed = Math.min(baseSpeed * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
     if (distance >= 0.01) {
       this.velocity.x = x / distance * speed;
       this.velocity.z = z / distance * speed;
@@ -1713,9 +1828,14 @@ export class Fighter {
     const mountHeading = mounting
       ? (Math.hypot(this.velocity.x, this.velocity.z) > 0.75 ? Math.atan2(this.velocity.x, this.velocity.z) : this.yaw)
       : undefined;
+    const zoneQuickFlash = skill.id === 'black_flash' && this.zoneTimer > 0 ? 0.8 : 1;
     const isGuardCounter = this.counterWindowTimer > 0;
     const skillStartup = skill.charge?.maximum ?? (insightEnhanced ? skill.cursedInsightStartup : undefined) ??
-      (mounting ? gyroTuning.mountStartup : skill.startup) * (isGuardCounter && !skill.stationary ? 0.8 : 1);
+      (mounting ? gyroTuning.mountStartup : skill.startup) * (isGuardCounter && !skill.stationary ? 0.8 : 1) * zoneQuickFlash;
+    if (skill.id === 'manji_kick') {
+      this.manjiCounterTimer = skillStartup;
+      vfx.spawnShockwave(this.position.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xf43f5e, 1.85, 0.24);
+    }
     this.counterWindowTimer = 0;
     if (isGuardCounter) cb.onToast('CONTRA-ATAQUE!', '#38bdf8');
     const deferredCooldown = skill.charge || (this.gyro && (slot === 0 || slot === 2));
@@ -1839,7 +1959,9 @@ export class Fighter {
       advance: step => { this.skillAdvance = step; this.skillMotionActive = true; },
       move: (distance, dt) => this.moveSkillBody(opponent, distance, dt),
       airborne: !!cast.airborne,
-    })) || executeItadoriSkill(context) || executeReworkedSkill(context)) return;
+    })) || executeItadoriSkill(context) || executeSimonSkill({
+      ...context, toOpponent, spawnPos,
+    }) || executeReworkedSkill(context)) return;
     const skillHitsTarget = () => {
       const hits = skillIntersects(opponent);
       if (!hits) interruptAssist();
@@ -2166,101 +2288,6 @@ export class Fighter {
         this.pendingBisentoQuakeHitbox = skill.hitbox;
         break;
       }
-      case 'drill_rush': {
-        sound.drill();
-        const speed = skill.groundLungeSpeed ?? 38;
-        this.velocity.x = forward.x * speed;
-        this.velocity.z = forward.z * speed;
-        this.invulnTimer = 0.12;
-        vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
-        vfx.spawnProjectile({
-          power: getRigPower(this.rig),
-          ownerId: this.slotIndex,
-          position: spawnPos,
-          velocity: toOpponent.multiplyScalar(32),
-          radius: skill.projectileRadius ?? skill.hitbox.radius,
-          damage: dmg,
-          knockback: skill.knockback ?? 18,
-          maxAge: skill.range / 32,
-          color: 0x10b981,
-          kind: 'drill',
-        });
-        break;
-      }
-      case 'spiral_upper': {
-        sound.launch();
-        this.velocity.y = 18;
-        this.velocity.x = forward.x * 14;
-        this.velocity.z = forward.z * 14;
-        this.onGround = false;
-        vfx.spawnShockwave(this.position, 0x10b981, 6, 0.45);
-        if (skillHitsTarget()) {
-          opponent.receiveHit(this, dmg, new THREE.Vector3(forward.x * 7, 23, forward.z * 7), true, vfx, cb);
-        }
-        break;
-      }
-      case 'drill_barrage': {
-        sound.drill();
-        vfx.withPower(getRigPower(this.rig), () => vfx.spawnGroundDrills(opponent.position, 0x10b981, 7));
-        vfx.spawnShockwave(opponent.position, 0x34d399, 9, 0.55);
-        cb.onShake(0.6);
-        if (skillHitsTarget()) {
-          opponent.receiveHit(this, dmg, new THREE.Vector3(0, 19, 0), true, vfx, cb);
-        }
-        break;
-      }
-
-      // === SIMON AWAKENING SKILLS (TENGEN TOPPA / ARC-GURREN) ===
-      case 'lagann_impact': {
-        sound.drill();
-        this.velocity.x = forward.x * 40;
-        this.velocity.z = forward.z * 40;
-        this.invulnTimer = 0.1;
-        vfx.spawnAfterimage(this.position, this.yaw, 0x10b981);
-        vfx.spawnShockwave(this.position, 0x34d399, 8.5, 0.45);
-        vfx.spawnCraterDecal(this.position, 6.0, 4.0);
-        cb.onFovKick(10);
-        vfx.spawnProjectile({
-          power: getRigPower(this.rig),
-          ownerId: this.slotIndex,
-          position: spawnPos,
-          velocity: toOpponent.multiplyScalar(36),
-          radius: skill.projectileRadius ?? skill.hitbox.radius,
-          damage: dmg,
-          knockback: skill.knockback ?? 24,
-          maxAge: skill.range / 36,
-          color: 0x10b981,
-          piercing: false,
-          kind: 'drill',
-        });
-        break;
-      }
-      case 'tengen_upper': {
-        sound.launch();
-        this.velocity.y = 20;
-        this.velocity.x = forward.x * 16;
-        this.velocity.z = forward.z * 16;
-        this.onGround = false;
-        vfx.spawnShockwave(this.position, 0x34d399, 9.5, 0.5);
-        vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), 0x10b981, 24);
-        cb.onFovKick(10);
-        if (skillHitsTarget()) {
-          opponent.receiveHit(this, dmg, new THREE.Vector3(forward.x * 8, 25, forward.z * 8), true, vfx, cb);
-        }
-        break;
-      }
-      case 'arc_gurren_barrage': {
-        sound.drill();
-        sound.quake();
-        vfx.withPower(getRigPower(this.rig), () => vfx.spawnGroundDrills(opponent.position, 0x10b981, 9));
-        vfx.spawnShockwave(opponent.position, 0x34d399, 13, 0.65);
-        cb.onShake(0.85);
-        cb.onFovKick(12);
-        if (skillHitsTarget()) {
-          opponent.receiveHit(this, dmg, new THREE.Vector3(0, 22, 0), true, vfx, cb);
-        }
-        break;
-      }
     }
   }
 
@@ -2325,7 +2352,7 @@ export class Fighter {
     const isTrueUlt = split ? selection === 'maximum' : this.awakened;
     if (!this.canAct() && !this.canComboCancel('ultimate')) {
       const skill = this.activeSkills.find(definition => definition.id === this.activeSkillId);
-      const canBuffer = (this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toUltimate) ||
+      const canBuffer = (this.state === 'attack' && (this.currentAttackStep?.cancelWindow?.toUltimate ?? this.currentAttackStep?.cancelWindow?.toSkill)) ||
         (this.state === 'skill' && !this.committedSkill && !skill?.noUltimateCancel &&
           (skill?.recoveryCancel === undefined || skill.ultimateOnHit));
       return !!canBuffer && this.bufferComboCancel({ kind: 'ultimate', selection });
@@ -2374,6 +2401,10 @@ export class Fighter {
     this.skillStartup = this.pendingUltTimer;
     this.stateTimer = this.pendingUltTimer + (isTrueUlt ? sequence.cinematicDuration * 0.25 : sequence.baseRecovery);
     this.invulnTimer = 0;
+    this.zoneTimer = 0;
+    this.manjiCounterTimer = 0;
+    this.spiralLevel = 0;
+    this.spiralTimer = 0;
     this.velocity.set(0, 0, 0);
 
     if (gyroBarraging) {
@@ -2386,6 +2417,8 @@ export class Fighter {
     cb.onShake(isTrueUlt ? 0.9 : sequence.baseFollowup ? 0.2 : 0.55);
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const openingHitbox = isTrueUlt ? sequence.awakenedOpeningHitbox : sequence.baseOpeningHitbox;
+    const telegraphColor = isTrueUlt ? this.config.awakening.colorHex : this.config.accentHex;
     switch (sequence.openingStyle) {
       case 'manda_eiso':
         if (!isTrueUlt) {
@@ -2396,22 +2429,31 @@ export class Fighter {
         }
         break;
       case 'domain_pulse':
-        vfx.withPower(getRigPower(this.rig), () => vfx.spawnUnlimitedVoid(this.position, isTrueUlt ? 2.2 : 1.3));
-        vfx.spawnShockwave(this.position, this.config.accentHex,
-          (isTrueUlt ? sequence.awakenedOpeningHitbox : sequence.baseOpeningHitbox).radius, startup);
+        vfx.spawnShockwave(this.position, telegraphColor, openingHitbox.radius, startup);
         break;
-      case 'sky_rend': {
-        const swingPos = this.position.clone().add(new THREE.Vector3(0, 2, 0)).addScaledVector(forward, 2);
-        vfx.spawnSlashArc(swingPos, this.yaw, this.config.accentHex, 5);
-        vfx.withPower(getRigPower(this.rig), () => vfx.spawnQuakeCrack(swingPos, 3.5));
+      case 'sky_rend':
         break;
-      }
+      case 'kokusen_combo':
+        if (!isTrueUlt) {
+          this.velocity.copy(forward).multiplyScalar(10);
+        }
+        break;
       case 'drill_dash':
         if (this.gyro && !this.gyro.mounted) break;
-        this.velocity.copy(forward).multiplyScalar(30);
-        vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
-        vfx.spawnShockwave(this.position, this.config.accentHex, 8, 0.38);
+        this.velocity.copy(forward).multiplyScalar(this.gyro && !isTrueUlt ? 12 : 30);
+        vfx.spawnAfterimage(this.position, this.yaw, telegraphColor);
         break;
+    }
+    // Telegraph espacial 3D honesto (chão + altura/volume real) para TODAS as Ultimates com abertura
+    if (!gyroBarraging) {
+      const baseOrigin = this.pendingMandaMark ?? this.position;
+      const originY = baseOrigin.y + (openingHitbox.offsetY ?? 1.25 * this.combatScale);
+      const origin = new THREE.Vector3(baseOrigin.x, originY, baseOrigin.z);
+      if (openingHitbox.shape === 'sphere') {
+        vfx.spawnUltimateTelegraph(origin, this.yaw, telegraphColor, 'sphere', openingHitbox.radius, openingHitbox.radius, startup);
+      } else {
+        vfx.spawnUltimateTelegraph(origin, this.yaw, telegraphColor, 'capsule', openingHitbox.range, openingHitbox.radius, startup);
+      }
     }
     return true;
   }
@@ -2522,13 +2564,27 @@ export class Fighter {
       if (sequence.awakenedOpeningHitbox.shape === 'capsule') {
         vfx.spawnHebiEiso(start, this.yaw, sequence.awakenedOpeningHitbox.range);
       }
+    } else if (sequence.openingStyle === 'sky_rend') {
+      const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      const reach = (isTrueUlt ? sequence.awakenedOpeningHitbox : sequence.baseOpeningHitbox);
+      const midDist = reach.shape === 'capsule' ? reach.range * 0.45 : 3;
+      const swingPos = this.position.clone().add(new THREE.Vector3(0, 2, 0)).addScaledVector(forward, midDist);
+      vfx.spawnSlashArc(swingPos, this.yaw, isTrueUlt ? this.config.awakening.colorHex : this.config.accentHex, 5.5);
+      vfx.withPower(getRigPower(this.rig), () => vfx.spawnQuakeCrack(swingPos, 4.2));
+    } else if (sequence.openingStyle === 'domain_pulse' && !isTrueUlt) {
+      vfx.spawnShockwave(this.position, this.config.accentHex, sequence.baseOpeningHitbox.radius, 0.45);
     }
     if (this.gyro && !isTrueUlt && this.gyroUltimateName === 'Lição 5') {
-      this.gyro.lesson(sequence.baseOpeningDamage);
+      this.gyro.lesson(sequence.baseOpeningDamage, vfx, false);
       this.pendingUltTarget = null;
       this.velocity.set(0, 0, 0);
       this.stateTimer = sequence.baseWhiffRecovery + gyroTuning.lessonRange / gyroTuning.lessonSpeed;
       return;
+    }
+    if (this.gyro && isTrueUlt) {
+      const origin = this.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+      vfx.spawnGyroSpinStrike(origin, this.yaw, this.config.awakening.colorHex, 2.6);
+      sound.swing(true, true);
     }
     const openingHitbox = isTrueUlt
       ? sequence.awakenedOpeningHitbox
@@ -2595,7 +2651,8 @@ export class Fighter {
       if (sequence.baseFollowup) {
         this.baseUltimateTimeline = new AttackTimeline(sequence.baseFollowup.hits, 0, sequence.baseFollowup.duration);
         this.stateTimer = sequence.baseFollowup.duration;
-        this.playKokusenImpact(target, vfx, cb, false);
+        if (sequence.openingStyle === 'drill_dash') this.playDrillUltimateImpact(target, vfx, cb, false);
+        else this.playKokusenImpact(target, vfx, cb, false);
         return;
       }
       this.pendingUltTarget = null;
@@ -2643,6 +2700,18 @@ export class Fighter {
     cb.onHitstop(final ? 0.1 : 0.045);
   }
 
+  private playDrillUltimateImpact(target: Fighter, vfx: VfxManager, cb: CombatCallbacks, final: boolean) {
+    const center = target.position.clone().add(new THREE.Vector3(0, 1.4 * target.combatScale, 0));
+    vfx.spawnHitSparks(center, final ? 0x6ee7b7 : 0x10b981, final ? 24 : 12);
+    vfx.spawnShockwave(center, final ? 0x34d399 : 0x10b981, final ? 8.5 : 4.2, final ? 0.42 : 0.24);
+    sound.drill();
+    if (final) sound.ultimateImpact(this.config.id);
+    cb.onImpactFrame(final ? 0.065 : 0.02);
+    cb.onFovKick(final ? 11 : 4);
+    cb.onShake(final ? 0.88 : 0.32);
+    cb.onHitstop(final ? 0.105 : 0.038);
+  }
+
   private advanceBaseUltimate(vfx: VfxManager, cb: CombatCallbacks) {
     const timeline = this.baseUltimateTimeline;
     const target = this.pendingUltTarget;
@@ -2658,7 +2727,10 @@ export class Fighter {
       return;
     }
     timeline.advance(this.skillElapsed - this.skillStartup, (event) => {
-      if (!hitboxIntersectsFighter(sequence.baseOpeningHitbox, this.position, this.yaw, this.combatScale,
+      const followupHitbox = sequence.baseOpeningHitbox.shape === 'capsule'
+        ? { ...sequence.baseOpeningHitbox, range: Math.max(sequence.baseOpeningHitbox.range, 4.2), radius: Math.max(sequence.baseOpeningHitbox.radius, 1.0) }
+        : sequence.baseOpeningHitbox;
+      if (!hitboxIntersectsFighter(followupHitbox, this.position, this.yaw, this.combatScale,
         target.position, target.hurtboxScale)) {
         stop();
         return true;
@@ -2668,7 +2740,15 @@ export class Fighter {
       const damage = impactPortion(this.config.ultimate.damage - sequence.baseOpeningDamage, event);
       const result = target.receiveHit(this, damage, impulse, true, vfx, cb, false,
         { hitstun: followup.hitstun, ultimateHit: true, feelScale: event.dominant ? 1 : 0.4 });
-      if (result === 'hit') this.playKokusenImpact(target, vfx, cb, event.dominant);
+      if (result === 'hit') {
+        if (sequence.openingStyle === 'drill_dash') {
+          this.playDrillUltimateImpact(target, vfx, cb, event.dominant);
+          if (event.dominant) this.addSpiralPower(1, cb);
+        } else {
+          this.playKokusenImpact(target, vfx, cb, event.dominant);
+          if (event.dominant) this.enterZone(7.0, cb);
+        }
+      }
       if (result !== 'hit' || event.dominant) stop();
       return true;
     }, () => this.baseUltimateTimeline === timeline && this.state === 'ultimate' && target.hp > 0);
@@ -2786,6 +2866,34 @@ export class Fighter {
       return 'ignored';
     }
     if (this.hp <= 0) return 'ignored';
+    // Postura de Counter real do Chute Manji: desvia de 1 ataque físico/dash e devolve lançamento aéreo imediato!
+    if (
+      this.manjiCounterTimer > 0 &&
+      !unblockable &&
+      !hitProperties?.environmental &&
+      !hitProperties?.detached &&
+      attacker.state !== 'ultimate'
+    ) {
+      this.manjiCounterTimer = 0;
+      this.pendingSkillCast = null;
+      this.pendingSkillContacts = null;
+      this.skillElapsed = this.skillStartup;
+      this.faceTarget(attacker);
+      const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      const counterDmg = Math.round(98 * this.damageMult);
+      const impulse = forward.clone().multiplyScalar(8).setY(14.5);
+      vfx.spawnShockwave(this.position.clone().add(new THREE.Vector3(0, 1.25, 0)), 0xf43f5e, 3.1, 0.28);
+      vfx.spawnSlashArc(this.position.clone().add(new THREE.Vector3(0, 1.35, 0)).addScaledVector(forward, 1.0), this.yaw, 0xf43f5e, 1.8, 0.3);
+      vfx.spawnHitSparks(attacker.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 0xf43f5e, 16);
+      sound.launch();
+      cb.onHitstop(0.085);
+      cb.onFovKick(9);
+      cb.onShake(0.45);
+      cb.onToast('CONTRA-ATAQUE MANJI!', '#f43f5e');
+      attacker.receiveHit(this, counterDmg, impulse, false, vfx, cb, false, { hitstun: 0.72, feelScale: 1 });
+      this.stateTimer = Math.min(this.stateTimer, 0.16);
+      return 'ignored';
+    }
     // Dash ofensivo não pode ser interrompido por M1 comum; contramedidas são Bloqueio, Parry, Agarrão ou Skill/Ultimate.
     if (
       this.state === 'dash' &&
@@ -2849,12 +2957,17 @@ export class Fighter {
       // Standard Hold Block (uses attacker's Frame Data guard pressure!)
       const attFd = attacker.config.frameData;
       this.blockstunTimer = Math.max(this.blockstunTimer, 0.16);
-      const guardDamage =
+      const baseGuardDamage =
         hitProperties?.guardDamage ??
         (rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight);
+      const guardDamage = attacker.spiralLevel > 0
+        ? Math.round(baseGuardDamage * (1 + attacker.spiralLevel * 0.05))
+        : baseGuardDamage;
       const guardBefore = this.guard;
       this.guard -= guardDamage;
-      const chip = budget?.chip ?? Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
+      const defenseMult = this.config.damageTakenMult ?? 1;
+      const rawChip = budget?.chip ?? Math.round(rawDamage * (rawDamage >= 240 ? 0.1 : 0.12));
+      const chip = Math.round(rawChip * defenseMult);
       this.hp = Math.max(0, this.hp - chip);
       if (this.hp === 0) this.insightRemaining = 0;
       this.velocity.addScaledVector(impulse, 0.22);
@@ -2876,6 +2989,7 @@ export class Fighter {
         cb.onHitstop(0.13);
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
         cb.onShake(0.58);
+        attacker.addSpiralPower(1, cb);
       } else {
         this.blockPulseTimer = 0.14;
         sound.block();
@@ -2905,10 +3019,12 @@ export class Fighter {
       return 'blocked';
     }
 
-    if (this.projectileGuardActive && !unblockable && this.hp > rawDamage) {
-      this.hp -= rawDamage;
+    const defenseMult = this.config.damageTakenMult ?? 1;
+    const armoredDamage = Math.round(rawDamage * defenseMult);
+    if (this.projectileGuardActive && !unblockable && this.hp > armoredDamage) {
+      this.hp -= armoredDamage;
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.65, 0)), 0xa7f3d0, 7);
-      cb.onHit(attacker, this, rawDamage, isHeavy, false, false, !!hitProperties?.environmental);
+      cb.onHit(attacker, this, armoredDamage, isHeavy, false, false, !!hitProperties?.environmental);
       return 'hit';
     }
 
@@ -2937,14 +3053,18 @@ export class Fighter {
       budget ? 0 : 8,
       (budget ? Math.floor : Math.round)(rawDamage * scaleMult * (hitProperties?.damageMultiplier ?? 1))
     );
+    const mitigatedDamage = Math.max(budget ? 0 : 1, Math.round(nominalDamage * defenseMult));
     const channel = this.rebirthChannel ? this.activeSkillCast?.definition.regeneration : undefined;
-    const finalDamage = channel ? Math.round(nominalDamage * (1 - channel.damageReduction)) : nominalDamage;
+    const finalDamage = channel ? Math.round(mitigatedDamage * (1 - channel.damageReduction)) : mitigatedDamage;
     if (confirmedWhiff && attacker.awakened && attacker.hebi && punishesAttacker &&
       ((attacker.state === 'attack' && !attacker.predictiveM1) ||
         (attacker.state === 'skill' && !attacker.activeSkillCast?.insightEnhanced)) && !hitProperties?.ultimateHit) {
       attacker.grantCombatInsight(vfx, cb);
     }
 
+    if (attacker.config.id === 'simon' && attacker.state === 'attack' && attacker.comboStep === 4) {
+      attacker.addSpiralPower(1, cb);
+    }
     this.hp = Math.max(0, this.hp - finalDamage);
     this.hitFlashTimer = 0.075;
     this.hitRecoilTimer = 0.12;
@@ -3047,9 +3167,12 @@ export class Fighter {
             ? (attacker.state === 'attack' && attacker.comboStep <= 2 ? 'slash' : 'blunt')
             : attacker.config.id === 'gojo'
               ? (attacker.state === 'skill' || attacker.state === 'ultimate' || attacker.awakened ? 'elemental' : 'blunt')
-              : attacker.config.id === 'itadori' && attacker.awakened && (attacker.state === 'skill' || attacker.state === 'ultimate')
+              : attacker.config.id === 'itadori' && attacker.awakened
                 ? 'slash'
                 : 'blunt';
+    if (attacker.config.id === 'itadori' && attacker.m1Awakened && attacker.state === 'attack') {
+      vfx.spawnCursedCuts(contactPoint, attacker.yaw, isHeavy ? 3.2 : 2.1, isHeavy ? 1 : 0);
+    }
     sound.impact(impactMaterial, isHeavy || isHeavyBrawlerHit, attacker.state === 'attack' ? attacker.comboStep : 0);
     if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
       result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
@@ -3096,6 +3219,7 @@ export class Fighter {
     this.bufferedGrabTimer = 0;
     this.dashTracksTarget = false;
     this.dashContactPending = false;
+    this.switchDashIn = false;
     this.dashPaidCancel = false;
     this.isBlocking = false;
     this.wantBlock = false;
@@ -3114,6 +3238,7 @@ export class Fighter {
     this.stateTimer = 0;
     this.dashTracksTarget = false;
     this.dashContactPending = false;
+    this.switchDashIn = false;
     this.dashPaidCancel = false;
     this.velocity.set(0, -1, 0);
     this.onGround = false;
@@ -3132,6 +3257,37 @@ export class Fighter {
     this.assistEntry = null;
     this.pendingAssistTarget = null;
     this.pendingAssistConfig = null;
+  }
+
+  public resetForSwitchOut() {
+    this.clearAssistAction();
+    this.releaseGrabPair();
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.velocity.set(0, 0, 0);
+    this.isBlocking = false;
+    this.wantBlock = false;
+    this.comboStep = 0;
+    this.attackConnected = false;
+    this.attackHitDone = false;
+    this.currentAttackStep = null;
+    this.bufferedCancel = null;
+    this.bufferedGrabTimer = 0;
+    this.pendingSkillCast = null;
+    this.pendingSkillContacts = null;
+    this.pendingUltTarget = null;
+    this.pendingUltTimer = 0;
+    this.skillAdvance = null;
+    this.skillMotionActive = false;
+    this.manjiCounterTimer = 0;
+    this.dashTracksTarget = false;
+    this.dashContactPending = false;
+    this.switchDashIn = false;
+    this.dashPaidCancel = false;
+    this.awakened = false;
+    this.awakeningTimer = 0;
+    this.rig.setAwakened(false);
+    this.rig.root.visible = false;
   }
 
   public interruptAssist(vfx: VfxManager, cb: CombatCallbacks): boolean {
@@ -3415,6 +3571,12 @@ export class Fighter {
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.hitRecoilTimer > 0) this.hitRecoilTimer = Math.max(0, this.hitRecoilTimer - dt);
     if (this.blockPulseTimer > 0) this.blockPulseTimer = Math.max(0, this.blockPulseTimer - dt);
+    if (this.zoneTimer > 0) this.zoneTimer = Math.max(0, this.zoneTimer - dt);
+    if (this.spiralTimer > 0) {
+      this.spiralTimer = Math.max(0, this.spiralTimer - dt);
+      if (this.spiralTimer === 0) this.spiralLevel = 0;
+    }
+    if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.airSuspendTimer > 0) this.airSuspendTimer = Math.max(0, this.airSuspendTimer - dt);
@@ -3556,7 +3718,7 @@ export class Fighter {
         barrage.next -= dt;
         if (barrage.next <= 0) {
           this.gyro.barrage(barrage.launched++, Math.round(this.activeUltimate.damage / gyroTuning.barrageBalls),
-            barrage.goldenTarget?.position, vfx);
+            barrage.goldenTarget?.position, vfx, cb);
           barrage.next += gyroTuning.barrageInterval;
           if (barrage.launched >= gyroTuning.barrageBalls) this.gyroBarrage = null;
         }
@@ -3712,7 +3874,7 @@ export class Fighter {
     }
     if (opponent && this.state === 'dash' && this.dashTracksTarget) this.steerForwardDash(opponent, dt);
     if (opponent && this.state === 'dash' && this.dashContactPending &&
-      this.stateTimer <= DASH_DURATION - 0.035 && this.stateTimer >= 0.04) {
+      (this.switchDashIn || (this.stateTimer <= DASH_DURATION - 0.035 && this.stateTimer >= 0.04))) {
       this.resolveOffensiveDash(opponent, vfx, cb, dt);
     }
     this.consumeBufferedCancel(dt, opponent, vfx, cb);
@@ -3744,6 +3906,10 @@ export class Fighter {
             this.velocity.set(0, 0, 0);
           } else {
             this.invulnTimer = 0;
+    this.zoneTimer = 0;
+    this.manjiCounterTimer = 0;
+    this.spiralLevel = 0;
+    this.spiralTimer = 0;
             this.state = this.onGround ? 'idle' : 'jump';
             cb.onComboEnd?.(this);
           }
@@ -3755,6 +3921,7 @@ export class Fighter {
             cb.onComboEnd?.(this);
           }
           if (this.state === 'getup') this.invulnTimer = 0;
+          this.switchDashIn = false;
           this.state = this.onGround ? 'idle' : 'jump';
         }
       }
@@ -3904,13 +4071,44 @@ export class Fighter {
     const start = this.position.clone().addScaledVector(forward, 0.38 * this.combatScale);
     start.y += 1.2 * this.combatScale;
     const end = start.clone().addScaledVector(this.velocity, dt);
-    if (!sweptHitboxIntersectsFighter(start, end, 0.84 * this.combatScale, opponent.position, opponent.hurtboxScale)) return;
+    if (!sweptHitboxIntersectsFighter(start, end, (this.switchDashIn ? 1.15 : 0.84) * this.combatScale, opponent.position, opponent.hurtboxScale)) return;
 
+    const isTagStrike = this.switchDashIn;
     this.dashContactPending = false;
-    const hitstun = THREE.MathUtils.clamp(this.config.frameData.lightStartup * 1.18 + 0.06, 0.32, 0.46);
-    const result = opponent.receiveHit(this, Math.round(22 * this.damageMult), approach.clone().multiplyScalar(2),
-      false, vfx, cb, false, { guardDamage: 10, hitstun, feelScale: 0.72, impactSparks: 5, approachContact: true });
+    this.switchDashIn = false;
+    const hitstun = isTagStrike
+      ? 0.58
+      : THREE.MathUtils.clamp(this.config.frameData.lightStartup * 1.18 + 0.06, 0.32, 0.46);
+    const strikeDamage = Math.round((isTagStrike ? 36 : 22) * this.damageMult);
+    const impulse = isTagStrike
+      ? approach.clone().multiplyScalar(2.2).setY(opponent.onGround ? 0.4 : 4.5)
+      : approach.clone().multiplyScalar(2);
+    const result = opponent.receiveHit(this, strikeDamage, impulse,
+      false, vfx, cb, false, {
+        guardDamage: isTagStrike ? 14 : 10,
+        hitstun,
+        feelScale: isTagStrike ? 0.92 : 0.72,
+        impactSparks: isTagStrike ? 12 : 5,
+        approachContact: true,
+      });
     this.dashHitConfirmed = result === 'hit' && opponent.state === 'hitstun' && opponent.invulnTimer <= 0;
+    if (isTagStrike && result === 'hit') {
+      const hitCenter = opponent.position.clone().add(new THREE.Vector3(0, 1.35 * opponent.combatScale, 0));
+      vfx.spawnSlashArc(hitCenter, this.yaw, this.config.accentHex, 1.65, 0.24);
+      vfx.spawnShockwave(hitCenter, this.config.accentHex, 3.6, 0.26);
+      sound.punch(true);
+      cb.onHitstop(0.055);
+      cb.onFovKick(7);
+      cb.onShake(0.28);
+      this.comboStep = 0;
+      this.m1ChainTarget = null;
+      this.velocity.multiplyScalar(0.18);
+      this.stateTimer = Math.min(this.stateTimer, 0.04);
+      if (!opponent.onGround) {
+        this.airSuspendTimer = Math.max(this.airSuspendTimer, 0.35);
+        opponent.airSuspendTimer = Math.max(opponent.airSuspendTimer, 0.42);
+      }
+    }
     if (result === 'blocked') {
       this.state = 'hitstun';
       this.stateTimer = 0.24;
@@ -3970,6 +4168,12 @@ export class Fighter {
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.hitRecoilTimer > 0) this.hitRecoilTimer = Math.max(0, this.hitRecoilTimer - dt);
     if (this.blockPulseTimer > 0) this.blockPulseTimer = Math.max(0, this.blockPulseTimer - dt);
+    if (this.zoneTimer > 0) this.zoneTimer = Math.max(0, this.zoneTimer - dt);
+    if (this.spiralTimer > 0) {
+      this.spiralTimer = Math.max(0, this.spiralTimer - dt);
+      if (this.spiralTimer === 0) this.spiralLevel = 0;
+    }
+    if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
     if (this.state === 'roll') this.rollElapsed = Math.min(ROLL_DURATION, this.rollElapsed + dt);
     if (this.grabPhase) this.grabElapsed += dt;
     if (this.state === 'attack') {
@@ -4181,6 +4385,16 @@ export class Fighter {
         shieldMat.color.setHex(0x38bdf8);
         shieldMat.opacity = 0.22 + Math.sin(this.elapsed * 24) * 0.08;
         this.guardShield.scale.setScalar(1.02);
+      } else if (this.zoneTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xf43f5e);
+        shieldMat.opacity = 0.14 + Math.sin(this.elapsed * 18) * 0.06;
+        this.guardShield.scale.setScalar(0.98);
+      } else if (this.spiralLevel > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(this.spiralLevel >= 3 ? 0x6ee7b7 : 0x10b981);
+        shieldMat.opacity = 0.08 + this.spiralLevel * 0.04 + Math.sin(this.elapsed * (14 + this.spiralLevel * 4)) * 0.04;
+        this.guardShield.scale.setScalar(0.96 + this.spiralLevel * 0.02);
       } else {
         this.guardShield.visible = false;
         this.guardShield.scale.setScalar(1.0);

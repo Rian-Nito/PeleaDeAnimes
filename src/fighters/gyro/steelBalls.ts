@@ -29,6 +29,12 @@ interface Ball {
   startsCooldown: boolean;
   hooking?: boolean;
   goldenSetup?: boolean;
+  travelled?: number;
+  divePause?: number;
+  isDiveSlam?: boolean;
+  diveAtDistance?: number;
+  trailTimer?: number;
+  salvoIndex?: number;
 }
 export interface GyroSnapshot {
   stock: number;
@@ -80,7 +86,7 @@ export class SteelBalls {
   held = false;
   readonly aim = new THREE.Vector3();
 
-  constructor(private readonly owner: Fighter, scene: THREE.Scene, private readonly assistOwner?: Fighter) {
+  constructor(private readonly owner: Fighter, scene: THREE.Scene, private assistOwner?: Fighter) {
     const ballStyle = getSteelBallStyle(owner.rig.mountedMeshIds?.steelBall);
     this.sphere = ballStyle ? createBallSurface(ballStyle.pattern, radius) : new THREE.IcosahedronGeometry(radius, 1);
     if (ballStyle) this.cosmeticAwakening = createBallAwakening(ballStyle.pattern, radius);
@@ -133,6 +139,12 @@ export class SteelBalls {
     this.held = false;
     this.aim.set(0, 0, 0);
     this.setMounted(false);
+  }
+
+  setAssistOwner(owner: Fighter | undefined) {
+    if (this.assistOwner === owner) return;
+    this.assistOwner = owner;
+    this.reset();
   }
 
   dispose() {
@@ -248,9 +260,13 @@ export class SteelBalls {
       case 'guided_spin': {
         if (!this.canCast(0)) { this.owner.skillCooldowns[0] = 0; return true; }
         this.inventory--;
-        const ball = this.spawn('guided', this.muzzle(), this.forward().multiplyScalar(t.guideSpeed), damage);
+        const origin = this.muzzle();
+        const ball = this.spawn('guided', origin, this.forward().multiplyScalar(t.guideSpeed), damage);
         ball.startsCooldown = true;
-        sound.swing();
+        ball.travelled = 0;
+        ball.trailTimer = 0;
+        vfx.spawnGyroSpinStrike(origin, this.owner.yaw, awakened ? golden : normal, 1.5);
+        sound.swing(true, true);
         this.owner.skillCooldowns[0] = 0;
         break;
       }
@@ -313,27 +329,67 @@ export class SteelBalls {
     this.spawn(awakened ? 'breaker' : 'golden', origin, direction.multiplyScalar(t.goldenSpeed), damage);
   }
 
-  lesson(damage: number) {
-    sound.energyBeam();
-    const direction = this.forward();
-    direction.y = -0.12;
-    this.spawn('lesson', this.muzzle(), direction.multiplyScalar(t.lessonSpeed), damage);
+  lesson(damage: number, vfx?: VfxManager, awakened = false) {
+    sound.swing(true, true);
+    const origin = this.muzzle();
+    const forward = this.forward();
+    const right = new THREE.Vector3(Math.cos(this.owner.yaw), 0, -Math.sin(this.owner.yaw));
+    const count = t.lessonSalvoCount;
+    const tint = awakened ? golden : normal;
+    // Salva rápida de 3 Esferas de Aço em linha reta tensa (Sniper do Retângulo Dourado)
+    for (let i = 0; i < count; i++) {
+      const lateral = (i - (count - 1) / 2) * 0.42;
+      const stagger = -i * 1.35;
+      const spawnPos = origin.clone().addScaledVector(right, lateral).addScaledVector(forward, stagger);
+      const dir = forward.clone();
+      dir.y = -0.05;
+      const share = i === count - 1 ? Math.round(damage * 0.44) : Math.round(damage * 0.28);
+      const ball = this.spawn('lesson', spawnPos, dir.multiplyScalar(t.lessonSpeed), share);
+      ball.salvoIndex = i;
+      ball.trailTimer = 0;
+      ball.mesh.scale.setScalar(i === count - 1 ? 1.85 : 1.45);
+    }
+    vfx?.spawnShockwave(origin, tint, 5.2, 0.34);
+    vfx?.spawnGyroSpinStrike(origin, this.owner.yaw, tint, 2.8);
   }
 
-  barrage(i: number, damage: number, target?: THREE.Vector3, vfx?: VfxManager) {
-    const origin = this.muzzle();
-    const spread = i - (t.barrageBalls - 1) / 2;
-    const offset = spread * (target ? 0.10 : 0.14);
+  barrage(i: number, damage: number, target?: THREE.Vector3, vfx?: VfxManager, cb?: CombatCallbacks) {
+    const isFinal = i === t.barrageBalls - 1;
+    const handSide = i % 2 === 0 ? 1 : -1;
+    const right = new THREE.Vector3(Math.cos(this.owner.yaw), 0, -Math.sin(this.owner.yaw));
+    const origin = this.muzzle().addScaledVector(right, handSide * 0.38);
+    // Mesma vibe do [1]: disparo reto, rápido e tenso -> micro-pausa -> cravação vertical seca no chão!
+    const patternOffsets = [-0.20, 0.20, -0.12, 0.12, -0.05, 0];
+    const offset = isFinal ? 0 : (patternOffsets[i] ?? 0) * (target ? 0.65 : 1);
     const delta = target?.clone().sub(origin);
     const angle = (delta ? Math.atan2(delta.x, delta.z) : this.owner.yaw) + offset;
-    const speed = target ? t.goldenBarrageSpeed : 10 + i;
-    const flight = delta ? THREE.MathUtils.clamp(Math.hypot(delta.x, delta.z) / speed + spread * 0.035, 0.42, 1.05) : 0;
-    const lift = delta ? t.gravity * flight / 2 - (origin.y - radius) / flight : 3 + i % 3;
-    const velocity = new THREE.Vector3(Math.sin(angle) * speed, lift, Math.cos(angle) * speed);
-    const ball = this.spawn('falling', origin, velocity, damage);
+    const speed = isFinal
+      ? (target ? t.goldenBarrageSpeed * 1.25 : 28)
+      : (target ? t.goldenBarrageSpeed * 1.05 : 23 + (i % 3) * 1.5);
+    const baseDist = delta
+      ? THREE.MathUtils.clamp(Math.hypot(delta.x, delta.z) + (i - 2.5) * 0.9, t.guideMinDistance, 16)
+      : t.guideMinDistance + i * 1.35;
+    const velocity = new THREE.Vector3(Math.sin(angle) * speed, 0, Math.cos(angle) * speed);
+    const ball = this.spawn('falling', origin, velocity, isFinal ? Math.round(damage * 1.35) : damage);
+    ball.travelled = 0;
+    ball.diveAtDistance = baseDist;
+    ball.trailTimer = 0;
+    const tint = target ? golden : normal;
+    if (isFinal) {
+      ball.mesh.scale.setScalar(1.85);
+      vfx?.spawnShockwave(origin, tint, 4.8, 0.34);
+      vfx?.spawnGyroSpinStrike(origin, angle, tint, 2.6);
+      sound.ultimateImpact('gyro');
+      cb?.onShake(0.55);
+      cb?.onFovKick(7);
+    } else {
+      vfx?.spawnGyroSpinStrike(origin, angle + handSide * 0.35, tint, 1.5);
+      sound.swing(i >= 4, true);
+      cb?.onShake(0.14);
+    }
     if (target) {
       ball.goldenSetup = true;
-      vfx?.spawnHitSparks(origin, golden, 8);
+      vfx?.spawnHitSparks(origin, golden, isFinal ? 16 : 8);
     }
   }
 
@@ -370,13 +426,25 @@ export class SteelBalls {
       ball.contact = Math.max(0, ball.contact - dt);
       if (ball.phase === 'guided') {
         const interrupted = !['idle', 'move', 'jump', 'skill'].includes(this.owner.state);
-        if (!this.held || ball.phaseAge >= t.guideDuration || interrupted) {
+        const minReached = (ball.travelled ?? 0) >= t.guideMinDistance;
+        if (interrupted || ((!this.held || ball.phaseAge >= t.guideDuration) && minReached)) {
           const spentContact = ball.hit;
           this.transition(ball, 'falling');
           ball.hit = spentContact;
-          if (!interrupted) ball.velocity.multiplyScalar(0.55);
+          if (!interrupted) {
+            // Cravação vertical ("Dive Slam"): micro-pausa de tensão + flash antes da descida reta!
+            ball.isDiveSlam = true;
+            ball.divePause = t.divePause;
+            ball.velocity.set(0, 0, 0);
+            vfx.spawnHitSparks(p, awakened ? golden : normal, 9);
+            sound.swing(false, true);
+          }
         } else if (ball.hooking) {
           this.guideHook(ball, enemy.position.clone().add(new THREE.Vector3(0, 1.15 * enemy.hurtboxScale, 0)), speed, dt);
+        } else if (!this.held && !minReached) {
+          // Mesmo no toque mais curto, mantém voo reto tenso até percorrer a distância mínima obrigatória!
+          const dir = ball.velocity.lengthSq() > 0.01 ? ball.velocity.clone().setY(0).normalize() : this.forward();
+          ball.velocity.copy(dir).multiplyScalar(t.guideSpeed * speed);
         } else {
           this.steer(ball, this.aim.clone(), t.guideSpeed * speed, t.guideTurn, dt);
         }
@@ -410,16 +478,52 @@ export class SteelBalls {
       }
       if ((goldenShot && ball.phaseAge >= (assist?.range ?? t.goldenRange) / t.goldenSpeed) ||
           (ball.phase === 'lesson' && ball.phaseAge >= t.lessonRange / t.lessonSpeed)) {
+        if (ball.phase === 'lesson') {
+          const groundPos = new THREE.Vector3(p.x, 0.12, p.z);
+          vfx.spawnShockwave(groundPos, awakened ? golden : normal, 3.6, 0.25);
+          vfx.spawnHitSparks(groundPos, awakened ? golden : normal, 8);
+          sound.impact('spin', false);
+        }
         this.remove(ball);
         continue;
       }
-      if (ball.phase === 'falling') ball.velocity.y -= t.gravity * dt;
+      if (ball.phase === 'falling') {
+        if (ball.diveAtDistance !== undefined && !ball.isDiveSlam) {
+          // Voo reto tenso até a distância-alvo -> entra na micro-pausa + cravação vertical!
+          if ((ball.travelled ?? 0) >= ball.diveAtDistance) {
+            ball.isDiveSlam = true;
+            ball.divePause = t.divePause;
+            ball.velocity.set(0, 0, 0);
+            vfx.spawnHitSparks(p, (awakened || ball.goldenSetup) ? golden : normal, 9);
+            sound.swing(false, true);
+          }
+        } else if (ball.isDiveSlam) {
+          if ((ball.divePause ?? 0) > 0) {
+            ball.divePause = Math.max(0, (ball.divePause ?? 0) - dt);
+            ball.velocity.set(0, 0, 0);
+          } else {
+            ball.velocity.set(0, -t.diveSpeed, 0);
+          }
+        } else {
+          ball.velocity.y -= t.gravity * dt;
+        }
+      }
       if (ball.phase === 'guided') p.y = Math.min(p.y, t.guideCeiling);
       if (ball.phase === 'rolling') {
         ball.velocity.multiplyScalar(Math.exp(-t.friction * dt));
         if (ball.velocity.lengthSq() < 0.32) this.settle(ball);
       }
       p.addScaledVector(ball.velocity, dt);
+      if (ball.phase === 'guided' || ball.diveAtDistance !== undefined) {
+        ball.travelled = (ball.travelled ?? 0) + p.distanceTo(before);
+      }
+      if (ball.phase === 'guided' || ball.phase === 'lesson' || goldenShot || ball.diveAtDistance !== undefined) {
+        ball.trailTimer = (ball.trailTimer ?? 0) - dt;
+        if (ball.trailTimer <= 0) {
+          ball.trailTimer = 0.085;
+          vfx.spawnHitSparks(p, (awakened || goldenShot || ball.goldenSetup) ? golden : normal, 3);
+        }
+      }
       const rim = this.owner.arenaRadius - radius;
       const flat = Math.hypot(p.x, p.z);
       if (flat > rim) {
@@ -434,8 +538,18 @@ export class SteelBalls {
       if (p.y <= radius) {
         p.y = radius;
         if (ball.phase === 'falling') {
-          ball.velocity.y = 0;
-          this.transition(ball, 'rolling');
+          if (ball.isDiveSlam) {
+            ball.isDiveSlam = false;
+            const tint = awakened ? golden : normal;
+            vfx.spawnShockwave(new THREE.Vector3(p.x, 0.08, p.z), tint, 3.2, 0.24);
+            vfx.spawnHitSparks(p, tint, 10);
+            vfx.spawnCraterDecal(p, 2.2, 1.8);
+            sound.impact('spin', false);
+            this.settle(ball);
+          } else {
+            ball.velocity.y = 0;
+            this.transition(ball, 'rolling');
+          }
         }
       }
       if (ball.phase === 'guided' && !ball.hooking) {
@@ -524,7 +638,26 @@ export class SteelBalls {
             vfx.spawnHitSparks(enemy.position.clone().add(new THREE.Vector3(0, 1.2, 0)), golden, 5);
           }
           if (lesson) {
-            this.owner.resolveGyroLesson(result, cb);
+            const isLast = (ball.salvoIndex ?? t.lessonSalvoCount - 1) >= t.lessonSalvoCount - 1;
+            if (result === 'hit') {
+              const hitPos = enemy.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+              const tint = awakened ? golden : normal;
+              vfx.spawnShockwave(hitPos, tint, isLast ? 9.5 : 4.5, isLast ? 0.48 : 0.24);
+              vfx.spawnHitSparks(hitPos, tint, isLast ? 26 : 12);
+              if (isLast) {
+                sound.ultimateImpact('gyro');
+                cb.onImpactFrame(0.06);
+                cb.onFovKick(11);
+                cb.onShake(0.95);
+              } else {
+                sound.impact('spin', true);
+                cb.onHitstop(0.045);
+                cb.onShake(0.35);
+              }
+            }
+            if (isLast || result !== 'hit') {
+              this.owner.resolveGyroLesson(result, cb);
+            }
             this.remove(ball);
             continue;
           }

@@ -244,6 +244,142 @@ export class VfxManager {
     }, release: () => { geometry.dispose(); color.dispose(); } });
   }
 
+  /** Telegraph 3D honesto (chão + volume vertical real) durante o startup de qualquer Ultimate. */
+  public spawnUltimateTelegraph(
+    pos: THREE.Vector3,
+    yaw: number,
+    color: number,
+    shape: 'sphere' | 'capsule',
+    rangeOrRadius: number,
+    radius: number,
+    duration: number
+  ) {
+    const safeDur = Math.max(0.08, duration);
+    const originY = Math.max(0.25, pos.y);
+    this.emitFx({
+      fx: 'ult_telegraph',
+      x: pos.x,
+      y: originY,
+      z: pos.z,
+      yaw,
+      color,
+      pattern: shape === 'sphere' ? 0 : 1,
+      scale: rangeOrRadius,
+      tilt: radius,
+      duration: safeDur,
+    });
+
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0, pos.z);
+    group.rotation.y = yaw;
+
+    const rimMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fillMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const volumeMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.14,
+      wireframe: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    if (shape === 'sphere') {
+      const r = Math.max(0.6, rangeOrRadius);
+      // Projeção no chão (anel externo + preenchimento radial)
+      const rim = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, r - 0.18), r, 40), rimMat);
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.y = 0.09;
+      const fill = new THREE.Mesh(new THREE.CircleGeometry(r, 36), fillMat);
+      fill.rotation.x = -Math.PI / 2;
+      fill.position.y = 0.1;
+      fill.scale.setScalar(0.08);
+      // Volume vertical 3D (esfera wireframe + arco vertical mostrando altura real)
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 12), volumeMat);
+      dome.position.y = originY;
+      const vertArc = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, r - 0.14), r, 32), rimMat);
+      vertArc.position.y = originY;
+
+      group.add(rim, fill, dome, vertArc);
+      this.scene.add(group);
+      this.items.push({
+        mesh: group,
+        age: 0,
+        maxAge: safeDur,
+        update: (_dt, t) => {
+          fill.scale.setScalar(0.08 + 0.92 * t);
+          fillMat.opacity = 0.16 + t * 0.28;
+          rimMat.opacity = 0.68 + Math.sin(t * Math.PI) * 0.28;
+          volumeMat.opacity = 0.08 + t * 0.18;
+          dome.scale.setScalar(0.92 + 0.08 * t);
+          vertArc.rotation.y += 0.04;
+        },
+      });
+      return;
+    }
+
+    const length = Math.max(1.2, rangeOrRadius);
+    const width = Math.max(0.8, radius * 2);
+    // Projeção no chão (faixa + barra de preenchimento)
+    const border = new THREE.Mesh(new THREE.PlaneGeometry(width, length), new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }));
+    border.rotation.x = -Math.PI / 2;
+    border.position.set(0, 0.09, length * 0.5);
+
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.94, length), fillMat);
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set(0, 0.1, 0);
+    fill.scale.set(1, 0.05, 1);
+
+    // Volume vertical 3D da cápsula (cilindro wireframe na altura real + anel frontal)
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 14, 2, true), volumeMat);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(0, originY, length * 0.5);
+
+    const frontRing = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, radius - 0.12), radius, 24), rimMat);
+    frontRing.position.set(0, originY, length);
+
+    const midRing = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, radius - 0.1), radius, 24), rimMat);
+    midRing.position.set(0, originY, length * 0.08);
+
+    group.add(border, fill, tube, frontRing, midRing);
+    this.scene.add(group);
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: safeDur,
+      update: (_dt, t) => {
+        const progress = Math.max(0.05, t);
+        fill.scale.set(1, progress, 1);
+        fill.position.z = length * 0.5 * progress;
+        fillMat.opacity = 0.18 + t * 0.34;
+        rimMat.opacity = 0.62 + t * 0.36;
+        volumeMat.opacity = 0.08 + t * 0.2;
+        midRing.position.z = length * progress;
+      },
+    });
+  }
+
   public spawnShockwave(pos: THREE.Vector3, color: number, maxRadius = 6, duration = 0.45) {
     this.emitFx({ fx: 'shockwave', x: pos.x, y: pos.y, z: pos.z, color, scale: maxRadius, duration });
     const group = new THREE.Group();

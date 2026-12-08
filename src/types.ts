@@ -395,6 +395,7 @@ export interface FighterConfig {
   accentHex: number;
   secondaryHex: number;
   maxHp: number;
+  damageTakenMult?: number;
   moveSpeed: number;
   dashSpeedMult?: number;
   formsPending?: boolean;

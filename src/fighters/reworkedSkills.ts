@@ -104,7 +104,10 @@ export function executeReworkedSkill(context: SkillContext): boolean {
       }
       const remaining = Math.max(0, skill.recovery - (fighter.skillElapsed - fighter.skillStartup));
       const result = strike(damage, 4.2, 16.5, false, Math.max(0.68, remaining + 0.2));
-      if (result === 'hit') vfx.spawnHitSparks(forwardPosition(1.3, 2.0), 0xb2fff0, 13);
+      if (result === 'hit') {
+        vfx.spawnHitSparks(forwardPosition(1.3, 2.0), 0xb2fff0, 13);
+        fighter.addSpiralPower(1, callbacks);
+      }
       return result !== 'miss';
     });
     return true;

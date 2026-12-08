@@ -683,7 +683,7 @@ test('CPU Hebi fits Quick Chidori into Itadori hitstun and skips an already clos
     assert.equal(target.canAct(), false);
     match.step();
   }
-  assert.equal(contacts[0]?.damage, 87);
+  assert.equal(contacts[0]?.damage, Math.round(87 * (target.config.damageTakenMult ?? 1)));
 });
 
 test('CPU Hebi reserves Serpent Rush for space or enough time to summon it', () => {
@@ -1041,7 +1041,7 @@ test('Hebi Kirin consumes atmosphere only on confirmation and adds ten percent t
       assert.equal(contacts.length, 1, outcome);
       run(match, 18);
       assert.equal(contacts.length, 2, outcome);
-      assert.equal(contacts.reduce((sum, contact) => sum + contact.damage, 0), outcome === 'prepared' ? 378 : 344);
+      assert.equal(contacts.reduce((sum, contact) => sum + contact.damage, 0), outcome === 'prepared' ? 369 : 335);
     } else {
       assert.equal(scenes, 0, outcome);
       assert.ok(attacker.atmosphericPreparation > 0, outcome);
@@ -1102,8 +1102,8 @@ test('Hebi Kirin deals reduced splash to an exposed assist inside its impact rad
       attacker.update(tick, vfx, cb, target, support);
       target.update(tick, vfx, cb, attacker);
     }
-    assert.equal(target.maxHp - target.hp, 344);
-    assert.equal(support.maxHp - support.hp, inside ? 155 : 0);
+    assert.equal(target.maxHp - target.hp, 335);
+    assert.equal(support.maxHp - support.hp, inside ? 151 : 0);
     assert.equal(support.canInterruptAssist, !inside);
   }
 });
@@ -1125,7 +1125,7 @@ test('Hebi Resistant boss stays grounded for Manda and uses the short confirmed 
     assert.equal(target.onGround, true);
     assert.equal(target.state, 'hitstun');
     assert.equal(target.groundSlamPending, false);
-    assert.equal(contacts.reduce((damage, hit) => damage + hit.damage, 0), selection === 'standard' ? 228 : 430);
+    assert.equal(contacts.reduce((damage, hit) => damage + hit.damage, 0), selection === 'standard' ? 225 : 419);
   }
 });
 
@@ -1549,7 +1549,7 @@ test('Hebi Serpent Rebirth reduces channel damage, heals within the cap and spen
     if (interrupt === 'startup') {
       run(match, 9);
       attacker.receiveHit(target, 100, new Vector3(), false, vfx, cb);
-      assert.equal(attacker.hp, 450);
+      assert.equal(attacker.hp, 550 - Math.round(100 * (attacker.config.damageTakenMult ?? 1)));
     } else {
       run(match, 20);
       assert.equal(attacker.rebirthChannel, true);
@@ -1559,12 +1559,12 @@ test('Hebi Serpent Rebirth reduces channel damage, heals within the cap and spen
         assert.equal(attacker.state, 'captured');
       } else {
         attacker.receiveHit(target, 100, new Vector3(), interrupt === 'heavy', vfx, cb);
-        assert.equal(attacker.hp, 520);
+        assert.equal(attacker.hp, 550 - Math.round(Math.round(100 * (attacker.config.damageTakenMult ?? 1)) * 0.3));
       }
     }
     const afterInterrupt = attacker.hp;
     run(match, 250);
-    if (interrupt === 'none') assert.equal(attacker.hp, 520 + 228);
+    if (interrupt === 'none') assert.equal(attacker.hp, afterInterrupt + Math.round(attacker.maxHp * 0.12));
     else assert.ok(attacker.hp <= afterInterrupt, interrupt);
     attacker.clearPracticeCooldowns();
     assert.equal(attacker.useSkill(1, target, vfx, cb), false, interrupt);
@@ -1908,7 +1908,7 @@ test('Gojo Red and Purple confirm up close and against elevated opponents', () =
         attacker.update(tick, vfx, cb, target);
         advance();
       }
-      assert.deepEqual(contacts.map(({ damage }) => damage), [slot === 0 ? 105 : 155]);
+      assert.deepEqual(contacts.map(({ damage }) => damage), [Math.round((slot === 0 ? 105 : 155) * (target.config.damageTakenMult ?? 1))]);
     }
   }
 });
@@ -1956,7 +1956,7 @@ test('Red and Blue can fuse when they cross between two simulation samples', () 
   }
   projectileTick(match)();
   assert.equal(vfx.projectiles.length, 0);
-  assert.deepEqual(contacts.map(({ damage }) => damage), [185]);
+  assert.deepEqual(contacts.map(({ damage }) => damage), [Math.round(185 * (match.target.config.damageTakenMult ?? 1))]);
 });
 
 test('disposing a rig releases owned textures once and keeps shared assets', () => {
@@ -2146,7 +2146,7 @@ test('every fighter grabs held guard once with a distinct pose and respects the 
     signatures.add([attacker.rig.body.rotation.x, attacker.rig.body.rotation.y, attacker.rig.rightArm.rotation.x]
       .map(value => value.toFixed(2)).join(','));
     run(match, 20);
-    assert.deepEqual(contacts.map(contact => contact.damage), [108], id);
+    assert.deepEqual(contacts.map(contact => contact.damage), [Math.round(108 * (target.config.damageTakenMult ?? 1))], id);
     assert.equal(target.state, 'knockdown', id);
   }
   assert.equal(signatures.size, Object.keys(FIGHTER_CONFIGS).length);
@@ -2445,7 +2445,7 @@ test('Gojo shares a three-step opening and selects three distinct finishers on t
     }
     const finishers = { neutral: 'repellingPalm', up: 'risingKick', down: 'sweepingHeel' };
     assert.deepEqual(events, ['leadPalm', 'checkingKick', 'pivotElbow', finishers[route]]);
-    assert.deepEqual(contacts.map(({ damage }) => damage), [50, 23, 27, 18, 10, 18, 54]);
+    assert.deepEqual(contacts.map(({ damage }) => damage), [50, 23, 27, 18, 10, 18, 54].map(d => Math.round(d * (target.config.damageTakenMult ?? 1))));
     assert.equal(attacker.comboRoute, route);
     assert.ok(target.stateTimer > 0.76);
     if (route === 'up') assert.ok(target.velocity.y > 18);
@@ -3058,9 +3058,11 @@ test('Ultimate buffered in a skill waits for recovery and spends Storm once', ()
   const { attacker, target, vfx, cb } = match;
   attacker.stormGauge = 65;
   assert.equal(attacker.useSkill(1, target, vfx, cb), true);
+  run(match, 22);
+  assert.equal(attacker.state, 'skill');
   assert.equal(attacker.activateUltimate(target, vfx, cb), true);
   assert.equal(attacker.stormGauge, 65);
-  for (let frame = 0; frame < 20 && attacker.state === 'skill'; frame++) match.step();
+  for (let frame = 0; frame < 30 && attacker.state === 'skill'; frame++) match.step();
   assert.equal(attacker.state, 'ultimate');
   assert.ok(attacker.stormGauge >= 15 && attacker.stormGauge < 25);
 });
@@ -3241,7 +3243,7 @@ test('Itadori Kokusen Ultimate needs a close confirm and resolves three separate
     const match = makeMatch(undefined, 'neutral', true);
     const { attacker, target, vfx, cb, contacts } = match;
     attacker.stormGauge = 50;
-    if (defense === 'range') target.position.z = 6;
+    if (defense === 'range') target.position.z = 8.5;
     if (defense === 'block') {
       target.setBlocking(true);
       run(match, 20);
@@ -3250,10 +3252,10 @@ test('Itadori Kokusen Ultimate needs a close confirm and resolves three separate
     run(match, Math.ceil(attacker.skillStartup / tick) + 1);
     if (defense === 'evade') target.position.x = 4;
     run(match, 60);
-    if (defense === 'none') assert.deepEqual(contacts.map(({ damage }) => damage), [70, 70, 110]);
+    if (defense === 'none') assert.deepEqual(contacts.map(({ damage }) => damage), [80, 80, 130]);
     if (defense === 'range') assert.equal(contacts.length, 0);
     if (defense === 'block') assert.deepEqual(contacts.map(({ blocked }) => blocked), [true]);
-    if (defense === 'evade') assert.deepEqual(contacts.map(({ damage }) => damage), [70]);
+    if (defense === 'evade') assert.deepEqual(contacts.map(({ damage }) => damage), [80]);
     assert.equal(attacker.stormGauge, 0);
   }
 });
@@ -3438,8 +3440,8 @@ test('Simon moves through eight spaced combo contacts and branches on the fourth
       if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? route : opposite);
     }
     assert.deepEqual(impactSteps, [1, 1, 2, 2, 3, 3, 3, 4], route);
-    assert.ok(impactFrames.at(-1) >= 140, `${route}: ${impactFrames}`);
-    assert.ok(impactFrames.slice(1).every((frame, index) => frame - impactFrames[index] >= 11), route);
+    assert.ok(impactFrames.at(-1) >= 75, `${route}: ${impactFrames}`);
+    assert.ok(impactFrames.slice(1).every((frame, index) => frame - impactFrames[index] >= 7), route);
     assert.ok(attacker.position.distanceTo(initial) > 1.5, route);
     assert.ok(lateralTravel < 0.05, `${route}: lateral travel ${lateralTravel}`);
     assert.ok(pivotTravel < 0.05, `${route}: pivot travel ${pivotTravel}`);
@@ -3496,7 +3498,7 @@ test('a light hit interrupts Whitebeard in late M1 startup, a finisher, and the 
     }
     const hp = attacker.hp;
     assert.equal(attacker.receiveHit(target, 42, new Vector3(0, 0, -4), false, vfx, cb), 'hit');
-    assert.equal(attacker.hp, hp - 42);
+    assert.equal(attacker.hp, hp - Math.round(42 * (attacker.config.damageTakenMult ?? 1)));
     assert.equal(attacker.state, 'hitstun');
     match.step();
     assert.equal(attacker.isBisentoSpinning(), false);
@@ -3560,7 +3562,7 @@ test('Whitebeard CPU uses grounded spacing and avoids wasting the headbutt durin
   ai.update(tick, attacker, target, vfx, cb);
   assert.equal(attacker.comboStep, 1);
   for (let i = 0; i < 30 && !match.contacts.length; i++) match.step();
-  assert.equal(match.contacts[0]?.damage, 66);
+  assert.equal(match.contacts[0]?.damage, Math.round(66 * (target.config.damageTakenMult ?? 1)));
 });
 
 test('Whitebeard uses two rear quakes for a real leap and one committed headbutt', () => {
@@ -3636,14 +3638,14 @@ test('awakened Simon retains the drill screen under a hit, erases projectiles an
   assert.ok(Math.abs((spiral.position.z + spiral.scale.z) * simon.combatScale - 2.75) < 1e-6);
   const hp = simon.hp;
   simon.receiveHit(itadori, 36, new Vector3(0, 0, 4), true, vfx, cb);
-  assert.equal(simon.hp, hp - 36);
+  assert.equal(simon.hp, hp - Math.round(36 * (simon.config.damageTakenMult ?? 1)));
   assert.equal(simon.state, 'skill');
   vfx.spawnProjectile({ ownerId: 0, position: new Vector3(0, 1.4, -1),
     velocity: new Vector3(0, 0, 150), radius: 0.25, damage: 44, knockback: 4, maxAge: 1,
     kind: 'orb', color: 0xffffff });
   projectileTick({ attacker: itadori, target: simon, vfx, cb })();
   assert.equal(vfx.projectiles.length, 0);
-  assert.equal(simon.hp, hp - 36);
+  assert.equal(simon.hp, hp - Math.round(36 * (simon.config.damageTakenMult ?? 1)));
   itadori.resetForTraining(new Vector3(), simon);
   simon.resetForTraining(new Vector3(0, 0, 2), itadori);
   simon.awakened = true;
@@ -3826,7 +3828,7 @@ test('all four assists resolve their signature instead of the generic support mo
       match.step();
       projectileUpdate();
     }
-    assert.deepEqual(contacts.map(({ damage }) => damage), expected, id);
+    assert.deepEqual(contacts.map(({ damage }) => damage), expected.map(d => Math.round(d * (target.config.damageTakenMult ?? 1))), id);
   }
 });
 

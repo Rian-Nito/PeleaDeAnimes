@@ -42,8 +42,11 @@ const SIMULATION_STEP = 1 / 60;
 const ASSIST_RECHARGE_SECONDS = 20;
 const ASSIST_BREAKER_COST = 2;
 const ASSIST_ACTIVE_DURATION = 2.5;
-const ASSIST_MAX_DISTANCE = 14;
+const ASSIST_MAX_DISTANCE = 26;
 const ASSIST_CHARGE_LIMIT = 2;
+const ASSIST_HOLD_SWITCH_SECONDS = 0.22;
+const SWITCH_NEUTRAL_COOLDOWN = 1.6;
+const SWITCH_COMBO_COOLDOWN = 2.0;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -138,6 +141,7 @@ const LAB_INPUT_LABELS = {
   "skill3": "Skill 3",
   "skill4": "Skill 4",
   "assist": "Assistência",
+  "switchLeader": "Trocar Líder",
   "awaken": "Despertar",
   "ultimate": "Golpe Supremo",
   "lockon": "Travar Mira"
@@ -188,6 +192,14 @@ export class BattleGame {
   private assistCharges: [number, number] = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
   private assistRescue?: AssistRescue;
   private assistRecharge: [number, number] = [0, 0];
+  private assistRechargeDelay: [number, number] = [0, 0];
+  private teamSwapped: [boolean, boolean] = [false, false];
+  private teamSwitchCooldown: [number, number] = [0, 0];
+  private p1Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
+  private p2Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
+  private assistHoldActive = false;
+  private assistHoldElapsed = 0;
+  private assistHoldConsumed = false;
   private academyAssistStacks: [number, number] = [0, 0];
   private academyDumbbells: [THREE.Group | null, THREE.Group | null] = [null, null];
   private guestAssist1TargetPos = new THREE.Vector3();
@@ -1242,6 +1254,9 @@ export class BattleGame {
         if (dummy.state === 'hitstun') label = 'Breaker';
         result = this.summonAssist(1);
         break;
+      case 'switchLeader':
+        result = this.switchLeader(1);
+        break;
       case 'awaken': result = dummy.activateAwakening(this.vfx, cb); break;
       case 'ultimate': result = dummy.activateUltimate(opponent, this.vfx, cb); break;
       case 'lockon': this.labDummyLockedOn = !this.labDummyLockedOn; break;
@@ -1273,6 +1288,13 @@ export class BattleGame {
   private resetTrainingPositions(saved?: BattleGame['savedLabPosition'], keepPlayback = false) {
     if (this.matchMode !== 'training') return;
     if (!keepPlayback) this.stopLabRecording();
+    if (this.teamSwapped[0]) this.performLeaderSwap(0, false, false);
+    if (this.teamSwapped[1]) this.performLeaderSwap(1, false, false);
+    this.teamSwitchCooldown = [0, 0];
+    this.assistRechargeDelay = [0, 0];
+    this.assistHoldActive = false;
+    this.assistHoldElapsed = 0;
+    this.assistHoldConsumed = false;
     this.resetPracticePositions(this.trainingStartDistance);
     this.labAnalysis = new LabAnalysis();
     this.labQueuedInputs.length = 0;
@@ -1351,6 +1373,7 @@ export class BattleGame {
     this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
     this.assistRecharge = [0, 0];
+    this.assistRechargeDelay = [0, 0];
     this.p2ComboCount = 0;
     this.p2ComboDamage = 0;
     this.comboCount = 0;
@@ -1493,14 +1516,19 @@ export class BattleGame {
     };
     const { status, image: img, breaker } = view;
     const count = this.assistCharges[side];
+    const gauge = this.getSupportGauge(side);
+    const seg1 = Math.round(THREE.MathUtils.clamp(gauge * 2, 0, 100));
+    const seg2 = Math.round(THREE.MathUtils.clamp((gauge - 50) * 2, 0, 100));
     const nextChargeSeconds = Math.max(1, Math.ceil(ASSIST_RECHARGE_SECONDS - this.assistRecharge[side]));
     const statusText = assistActive ? 'Em campo' : this.unlimitedAssistCharges || count >= ASSIST_CHARGE_LIMIT
       ? 'Pronto' : count === 0 ? `Recarga ${nextChargeSeconds}s` : `+1 em ${nextChargeSeconds}s`;
     if (status && status.textContent !== statusText) status.textContent = statusText;
     const chargeText = this.unlimitedAssistCharges ? 'Assistência e breaker com uso ilimitado' : count + ' de 2 cargas de assistência';
     const visibleCharges = this.unlimitedAssistCharges ? '2' : String(count);
-    if (breaker?.dataset.charges !== visibleCharges || breaker?.getAttribute('aria-label') !== chargeText) {
-      if (breaker) {
+    if (breaker) {
+      breaker.style.setProperty('--seg-1-fill', `${seg1}%`);
+      breaker.style.setProperty('--seg-2-fill', `${seg2}%`);
+      if (breaker.dataset.charges !== visibleCharges || breaker.getAttribute('aria-label') !== chargeText) {
         breaker.dataset.charges = visibleCharges;
         breaker.classList.toggle('unlimited', this.unlimitedAssistCharges);
         breaker.setAttribute('aria-label', chargeText);
@@ -1644,7 +1672,12 @@ export class BattleGame {
 
     const toTarget = target.position.clone().sub(owner.position).setY(0);
     const distance = toTarget.length();
-    if (distance < 0.01 || distance > ASSIST_MAX_DISTANCE) return false;
+    if (distance < 0.01 || distance > ASSIST_MAX_DISTANCE) {
+      if (side === 0 && distance > ASSIST_MAX_DISTANCE) {
+        this.showToast('ALVO MUITO LONGE PARA ASSISTÊNCIA', '#94a3b8');
+      }
+      return false;
+    }
     const isAcademyTower = this.activeTowerRules?.towerId === ACADEMY_TOWER_ID;
     if (isAcademyTower) {
       if (!owner.startAcademyWeightLift(1.05)) return false;
@@ -1680,10 +1713,236 @@ export class BattleGame {
     return true;
   }
 
+  private getSupportGauge(side: 0 | 1): number {
+    if (this.unlimitedAssistCharges) return 100;
+    const charges = this.assistCharges?.[side] ?? 0;
+    if (charges >= ASSIST_CHARGE_LIMIT) return 100;
+    const partial = ((this.assistRecharge?.[side] ?? 0) / ASSIST_RECHARGE_SECONDS) * 50;
+    return Math.min(100, charges * 50 + partial);
+  }
+
+  public switchLeader(side: 0 | 1): boolean {
+    const owner = side === 0 ? this.p1 : this.p2;
+    const target = side === 0 ? this.p2 : this.p1;
+    const partner = this.assistFighters[side];
+    if (
+      !owner || !target || !partner ||
+      owner.hp <= 0 || target.hp <= 0 ||
+      this.roundTransitionTimer > 0 ||
+      this.assistRescue ||
+      this.matchEnded
+    ) {
+      return false;
+    }
+    if (this.activeTowerRules?.towerId === ACADEMY_TOWER_ID) return false;
+    if (this.assistActiveTimers[side] > 0 || this.teamSwitchCooldown[side] > 0) return false;
+    if (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0) return false;
+    if (
+      owner.state === 'hitstun' ||
+      owner.state === 'knockdown' ||
+      owner.state === 'getup' ||
+      owner.state === 'grab' ||
+      owner.state === 'captured' ||
+      owner.state === 'roll' ||
+      owner.state === 'ultimate' ||
+      owner.state === 'awakening'
+    ) {
+      return false;
+    }
+    const isAttackOrSkill = owner.state === 'attack' || owner.state === 'skill';
+    if (isAttackOrSkill) {
+      const canTagCancel = (owner.state === 'attack' && owner.attackConnected) ||
+        (owner.state === 'skill' && owner.canComboCancel('assist'));
+      if (!canTagCancel) return false;
+    }
+
+    if (!this.unlimitedAssistCharges) this.assistCharges[side] = Math.max(0, this.assistCharges[side] - 1);
+    if (this.assistRechargeDelay) this.assistRechargeDelay[side] = isAttackOrSkill ? 1.5 : 1.2;
+    this.teamSwitchCooldown[side] = isAttackOrSkill ? SWITCH_COMBO_COOLDOWN : SWITCH_NEUTRAL_COOLDOWN;
+
+    this.performLeaderSwap(side, isAttackOrSkill, true);
+    return true;
+  }
+
+  private performLeaderSwap(side: 0 | 1, isComboTag: boolean, emitEffects: boolean) {
+    const owner = side === 0 ? this.p1 : this.p2;
+    const target = side === 0 ? this.p2 : this.p1;
+    const partner = this.assistFighters[side];
+    if (!owner || !target || !partner) return;
+
+    const savedPos = owner.position.clone();
+    const savedYaw = owner.yaw;
+    const savedOnGround = owner.onGround;
+    const savedHp = owner.hp;
+    const savedMaxHp = owner.maxHp;
+    const savedGuard = owner.guard;
+    const savedStorm = owner.stormGauge;
+    const savedExhaustion = owner.stormExhaustionTimer;
+    const savedAwakened = owner.awakened && owner.awakeningTimer > 0;
+    const savedAwakeningTimer = savedAwakened ? owner.awakeningTimer : 0;
+    const savedRadius = owner.arenaRadius;
+    const savedBlackFlash = owner.towerBlackFlashFinisher;
+
+    owner.resetForSwitchOut();
+    owner.gyro?.setAssistOwner(partner);
+    partner.gyro?.setAssistOwner(undefined);
+
+    partner.maxHp = savedMaxHp;
+    partner.hp = savedHp;
+    partner.guard = savedGuard;
+    partner.stormGauge = savedStorm;
+    partner.stormExhaustionTimer = savedExhaustion;
+    partner.arenaRadius = savedRadius;
+    partner.towerBlackFlashFinisher = savedBlackFlash;
+    partner.awakened = savedAwakened;
+    partner.awakeningTimer = savedAwakeningTimer;
+    partner.rig.setAwakened(savedAwakened);
+
+    partner.position.copy(savedPos);
+    partner.onGround = savedOnGround;
+    partner.yaw = savedYaw;
+    partner.state = 'idle';
+    partner.stateTimer = 0;
+    partner.comboStep = 0;
+    partner.attackConnected = false;
+    partner.velocity.set(0, 0, 0);
+    partner.clampToArena();
+    partner.faceTarget(target);
+
+    if (isComboTag) {
+      const toTarget = target.position.clone().sub(savedPos).setY(0);
+      const dist = toTarget.length();
+      if (dist > 0.05) {
+        toTarget.divideScalar(dist);
+        const flank = new THREE.Vector3(toTarget.z, 0, -toTarget.x).multiplyScalar(side === 0 ? 1.1 : -1.1);
+        partner.position.copy(savedPos).add(flank).addScaledVector(toTarget, -1.35);
+        partner.clampToArena();
+        partner.faceTarget(target);
+      }
+      partner.startSwitchDashIn(target, this.vfx, this.combatCallbacks);
+    }
+
+    partner.rig.root.position.copy(partner.position);
+    partner.rig.root.rotation.y = partner.yaw;
+    partner.rig.root.visible = true;
+
+    if (side === 0) {
+      this.p1 = partner;
+      this.assistFighters[0] = owner;
+      this.p1Skins = [this.p1Skins[1], this.p1Skins[0]];
+    } else {
+      this.p2 = partner;
+      this.assistFighters[1] = owner;
+      this.p2Skins = [this.p2Skins[1], this.p2Skins[0]];
+    }
+    this.assistIds[side] = owner.config.id;
+    this.teamSwapped[side] = !this.teamSwapped[side];
+    if (this.previousRenderPositions?.[side]) {
+      this.previousRenderPositions[side].copy(partner.position);
+      this.previousRenderYaws[side] = partner.yaw;
+    }
+
+    this.refreshTeamHud(side);
+
+    if (emitEffects) {
+      this.vfx.spawnAfterimage(partner.position, partner.yaw, partner.config.accentHex);
+      this.vfx.spawnShockwave(partner.position, partner.config.accentHex, 3.8, 0.32);
+      sound.dash();
+      const toastText = isComboTag ? `TROCA EM COMBO: ${partner.config.name}` : `TROCA: ${partner.config.name}`;
+      if (side === 0 || this.matchMode === 'online_host') {
+        this.showToast(toastText, partner.config.primaryColor);
+      }
+      if (this.matchMode === 'online_host' && this.net) {
+        this.net.send({
+          type: 'event_fx',
+          fx: 'afterimage',
+          x: partner.position.x,
+          y: partner.position.y,
+          z: partner.position.z,
+          yaw: partner.yaw,
+          color: partner.config.accentHex,
+        });
+        this.net.send({
+          type: 'event_fx',
+          fx: 'shockwave',
+          x: partner.position.x,
+          y: partner.position.y,
+          z: partner.position.z,
+          color: partner.config.accentHex,
+          scale: 3.8,
+          duration: 0.32,
+        });
+        this.net.send({ type: 'event_toast', text: toastText, color: partner.config.primaryColor });
+      }
+    }
+  }
+
+  private applyGuestLeaderSwap(side: 0 | 1) {
+    const owner = side === 0 ? this.p1 : this.p2;
+    const partner = this.assistFighters[side];
+    if (!owner || !partner) return;
+    owner.resetForSwitchOut();
+    owner.gyro?.setAssistOwner(partner);
+    partner.gyro?.setAssistOwner(undefined);
+    partner.rig.root.visible = true;
+    if (side === 0) {
+      this.p1 = partner;
+      this.assistFighters[0] = owner;
+      this.p1Skins = [this.p1Skins[1], this.p1Skins[0]];
+    } else {
+      this.p2 = partner;
+      this.assistFighters[1] = owner;
+      this.p2Skins = [this.p2Skins[1], this.p2Skins[0]];
+    }
+    this.assistIds[side] = owner.config.id;
+    this.teamSwapped[side] = !this.teamSwapped[side];
+    this.refreshTeamHud(side);
+  }
+
+  private refreshTeamHud(side: 0 | 1) {
+    if (!this.hud) return;
+    const active = side === 0 ? this.p1 : this.p2;
+    if (!active) return;
+    const skin = side === 0 ? this.p1Skins[0] : this.p2Skins[0];
+    const nameEl = side === 0 ? this.hud.p1Name : this.hud.p2Name;
+    const titleEl = side === 0 ? this.hud.p1Title : this.hud.p2Title;
+    const portraitEl = side === 0 ? this.hud.p1Portrait : this.hud.p2Portrait;
+    const assistPortraitEl = side === 0 ? this.hud.p1AssistPortrait : this.hud.p2AssistPortrait;
+
+    if (nameEl) nameEl.textContent = active.config.name;
+    if (titleEl) titleEl.textContent = active.config.title;
+    if (portraitEl) {
+      portraitEl.style.background = `linear-gradient(135deg, ${active.config.primaryColor}, ${active.config.secondaryColor})`;
+      portraitEl.replaceChildren();
+      const img = document.createElement('img');
+      img.src = getPortraitUrl(active.config.id, skin);
+      img.alt = active.config.name;
+      img.addEventListener('error', () => { portraitEl.textContent = active.config.name.slice(0, 2); }, { once: true });
+      portraitEl.appendChild(img);
+    }
+    this.updateAssistPortrait(assistPortraitEl, this.assistIds[side], side);
+
+    const localSide = this.matchMode === 'online_guest' ? 1 : 0;
+    if (side === localSide) {
+      active.activeSkills.forEach((s, i) => {
+        const el = this.hud.skillNames[i];
+        if (el) el.textContent = s.name;
+        this.lastSkillNames[i] = s.name;
+      });
+      const ultName = active.activeUltimate.shortName;
+      if (this.hud.ultSlotName) this.hud.ultSlotName.textContent = ultName;
+      this.lastUltSlotName = ultName;
+    }
+  }
+
   private rechargeAssists(dt: number, secondsPerCharge = ASSIST_RECHARGE_SECONDS) {
     if (this.roundTransitionTimer > 0 || this.cinematicTimer > 0 || this.unlimitedAssistCharges) return;
     for (const side of [0, 1] as const) {
       if (this.assistCharges[side] >= ASSIST_CHARGE_LIMIT) continue;
+      if (this.assistRechargeDelay && this.assistRechargeDelay[side] > 0) {
+        this.assistRechargeDelay[side] = Math.max(0, this.assistRechargeDelay[side] - dt);
+        continue;
+      }
       this.assistRecharge[side] += dt;
       if (this.assistRecharge[side] + 1e-8 < secondsPerCharge) continue;
       this.assistCharges[side]++;
@@ -1808,6 +2067,7 @@ export class BattleGame {
           else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb, a.hold === true);
           else if (a.kind === 'skill_release') this.p2.releaseSkill(a.slot);
           else if (a.kind === 'assist') this.summonAssist(1);
+          else if (a.kind === 'switch') this.switchLeader(1);
           else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
           else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
         }
@@ -1825,6 +2085,12 @@ export class BattleGame {
         if (msg.p2Rounds !== undefined) this.p2Rounds = msg.p2Rounds;
         this.roundTransitionTimer = msg.roundTransitionTimer ?? (msg.roundTransition ? 0.5 : 0);
         this.updateRoundHud();
+        if (msg.p1Swapped !== undefined && msg.p1Swapped !== (this.teamSwapped?.[0] ?? false)) {
+          this.applyGuestLeaderSwap(0);
+        }
+        if (msg.p2Swapped !== undefined && msg.p2Swapped !== (this.teamSwapped?.[1] ?? false)) {
+          this.applyGuestLeaderSwap(1);
+        }
         this.applySnapshot(this.p1, msg.p1, true);
         this.applySnapshot(this.p2, msg.p2, false);
         const p1Assist = this.assistFighters[0];
@@ -1839,6 +2105,15 @@ export class BattleGame {
         }
         if (msg.assistCharges) this.assistCharges = [...msg.assistCharges];
         if (msg.assistRecharge) this.assistRecharge = [...msg.assistRecharge];
+        else if (msg.supportGauge) {
+          for (const s of [0, 1] as const) {
+            const g = THREE.MathUtils.clamp(msg.supportGauge[s], 0, 100);
+            this.assistCharges[s] = Math.min(ASSIST_CHARGE_LIMIT, Math.floor(g / 50));
+            this.assistRecharge[s] = this.assistCharges[s] >= ASSIST_CHARGE_LIMIT
+              ? 0
+              : ((g % 50) / 50) * ASSIST_RECHARGE_SECONDS;
+          }
+        }
         if (msg.p2ComboCount !== undefined) {
           this.comboCount = msg.p2ComboCount;
           this.comboDamage = msg.p2ComboDamage ?? 0;
@@ -1922,6 +2197,15 @@ export class BattleGame {
           else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4, msg.tilt);
           else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
           else if (msg.fx === 'shrine') this.vfx.spawnMalevolentShrine(pos, msg.yaw ?? 0, msg.scale ?? 0.9);
+          else if (msg.fx === 'ult_telegraph') this.vfx.spawnUltimateTelegraph(
+            pos,
+            msg.yaw ?? 0,
+            msg.color ?? 0x38bdf8,
+            msg.pattern === 0 ? 'sphere' : 'capsule',
+            msg.scale ?? 6,
+            msg.tilt ?? 1.2,
+            msg.duration ?? 0.35
+          );
           else if (msg.fx === 'awakening_power' || msg.fx === 'rotation_orbit') {
             if (msg.power) this.vfx.renderPowerEvent(msg.power, msg);
           } else if (msg.fx === 'quake') {
@@ -2018,6 +2302,7 @@ export class BattleGame {
       skillElapsed: f.skillElapsed,
       skillStartup: f.skillStartup,
       onGround: f.onGround,
+      switchDashIn: f.switchDashIn || undefined,
       bisentoSpinning: f.isBisentoSpinning(),
       skillCooldowns: [
         f.skillCooldowns[0],
@@ -2044,8 +2329,11 @@ export class BattleGame {
       p2Assist: this.assistFighters[1] ? this.captureSnapshot(this.assistFighters[1]) : undefined,
       p1AssistActive: this.assistActiveTimers[0] > 0,
       p2AssistActive: this.assistActiveTimers[1] > 0,
+      p1Swapped: this.teamSwapped?.[0] ?? false,
+      p2Swapped: this.teamSwapped?.[1] ?? false,
       assistCharges: [...this.assistCharges],
       assistRecharge: [...this.assistRecharge],
+      supportGauge: [this.getSupportGauge(0), this.getSupportGauge(1)],
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
       projectiles: this.vfx.projectiles.map((p) => ({
@@ -2179,6 +2467,11 @@ export class BattleGame {
     f.state = s.state;
     f.rollElapsed = s.rollElapsed ?? 0;
     f.onGround = s.onGround;
+    const wasSwitchDash = f.switchDashIn;
+    f.switchDashIn = s.switchDashIn === true;
+    if (f.switchDashIn && !wasSwitchDash) {
+      this.vfx.spawnAfterimage(f.position, f.yaw, f.config.accentHex);
+    }
     f.guestBisentoSpinning = s.bisentoSpinning;
     f.awakened = s.awakened;
     f.syncAwakeningAppearance();
@@ -2463,6 +2756,14 @@ export class BattleGame {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'grab' });
       else return this.p1.startGrab(this.p2);
     } else if (code === kb.block) {
+      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+      if (this.assistHoldActive && (local.state === 'attack' || local.state === 'skill')) {
+        this.assistHoldActive = false;
+        this.assistHoldConsumed = true;
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
+        else return this.switchLeader(0);
+        return;
+      }
       this.keys.add(kb.block);
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
       else this.p1.setBlocking(true);
@@ -2477,9 +2778,22 @@ export class BattleGame {
     } else if (code === kb.ultimate) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
       else return this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
+    } else if (code === kb.switchLeader) {
+      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
+      else return this.switchLeader(0);
     } else if (code === kb.assist) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
-      else return this.summonAssist(0);
+      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+      if (this.keys.has(kb.block) && (local.state === 'attack' || local.state === 'skill')) {
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
+        else return this.switchLeader(0);
+      } else if (local.state === 'hitstun') {
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
+        else return this.summonAssist(0);
+      } else {
+        this.assistHoldActive = true;
+        this.assistHoldElapsed = 0;
+        this.assistHoldConsumed = false;
+      }
     }
   }
 
@@ -2497,6 +2811,17 @@ export class BattleGame {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill_release', slot });
       else if (this.matchMode === 'training' && this.labPaused) this.labQueuedInputs.push({ releaseSkill: slot });
       else localFighter.releaseSkill(slot);
+    }
+    if (code === this.keybinds.assist && this.assistHoldActive) {
+      const shouldCallAssist = !this.assistHoldConsumed;
+      this.assistHoldActive = false;
+      this.assistHoldElapsed = 0;
+      this.assistHoldConsumed = false;
+      if (shouldCallAssist && this.running && !this.matchEnded && !this.onlineDisconnectPaused &&
+        this.roundTransitionTimer <= 0 && !this.labRecording.isRecording) {
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
+        else this.summonAssist(0);
+      }
     }
     if (code === this.keybinds.block && this.p1) {
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
@@ -2722,6 +3047,14 @@ export class BattleGame {
     this.assistActiveTimers = [0, 0];
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
     this.assistRecharge = [0, 0];
+    this.assistRechargeDelay = [0, 0];
+    this.teamSwapped = [false, false];
+    this.teamSwitchCooldown = [0, 0];
+    this.p1Skins = [config.p1Skin ?? 'default', 'default'];
+    this.p2Skins = [config.p2Skin ?? 'default', 'default'];
+    this.assistHoldActive = false;
+    this.assistHoldElapsed = 0;
+    this.assistHoldConsumed = false;
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);
@@ -2810,6 +3143,10 @@ export class BattleGame {
         this.p2.maxHp = Math.round(c2.maxHp * this.activeTowerRules.opponentHpMult);
         this.p2.hp = this.p2.maxHp;
         this.p2HpTrail = this.p2.maxHp;
+        if (this.assistFighters[1]) {
+          this.assistFighters[1].maxHp = this.p2.maxHp;
+          this.assistFighters[1].hp = this.p2.maxHp;
+        }
       }
       if (this.activeTowerRules.opponentDamageMult && this.activeTowerRules.opponentDamageMult !== 1) {
         this.p2.externalDamageMult = this.activeTowerRules.opponentDamageMult;
@@ -2855,6 +3192,10 @@ export class BattleGame {
     sound.stopMatchAudio('off');
     this.analogMove.x = 0;
     this.analogMove.y = 0;
+    this.assistHoldActive = false;
+    this.assistHoldElapsed = 0;
+    this.assistHoldConsumed = false;
+    this.teamSwitchCooldown = [0, 0];
     this.keys.clear();
     this.onTouchReset?.();
     this.stopLabRecording();
@@ -3076,7 +3417,8 @@ export class BattleGame {
   }
 
   private getMoveVector(applyMirror = true, projectileSteering = false): THREE.Vector3 {
-    if (projectileSteering) {
+    if (!this._camForward || !this.keys) return new THREE.Vector3();
+    if (projectileSteering && this.camera) {
       this.camera.getWorldDirection(this._camForward).setY(0).normalize();
     } else {
       const guest = this.matchMode === 'online_guest';
@@ -3140,6 +3482,11 @@ export class BattleGame {
   private handleRoundEnd(winner: Fighter, loser: Fighter, subtitle: string) {
     this.dismissAssists();
     this.clearTowerEntities();
+    this.teamSwitchCooldown = [0, 0];
+    this.assistRechargeDelay = [0, 0];
+    this.assistHoldActive = false;
+    this.assistHoldElapsed = 0;
+    this.assistHoldConsumed = false;
     if (winner === this.p1) this.p1Rounds++;
     else this.p2Rounds++;
     this.updateRoundHud();
@@ -4368,6 +4715,8 @@ export class BattleGame {
       this.ai?.shouldCallAssist(this.p2, this.p1, this.assistCharges[1], ASSIST_BREAKER_COST)) {
       this.summonAssist(1);
     }
+    this.teamSwitchCooldown[0] = Math.max(0, this.teamSwitchCooldown[0] - dt);
+    this.teamSwitchCooldown[1] = Math.max(0, this.teamSwitchCooldown[1] - dt);
     this.rechargeAssists(dt);
     this.updateAssists(dt);
     this.vfx.updateProjectiles(dt);
@@ -4477,6 +4826,15 @@ export class BattleGame {
     }
 
     if (this.running && this.p1 && this.p2 && !this.matchEnded) {
+      if (this.assistHoldActive && !this.assistHoldConsumed && !this.onlineDisconnectPaused && this.roundTransitionTimer <= 0) {
+        this.assistHoldElapsed += dt;
+        if (this.assistHoldElapsed >= ASSIST_HOLD_SWITCH_SECONDS) {
+          this.assistHoldConsumed = true;
+          this.assistHoldActive = false;
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
+          else this.switchLeader(0);
+        }
+      }
       if ((this.matchMode === 'online_host' || this.matchMode === 'online_guest') && this.net) {
         this.pingAccum += dt;
         if (this.pingAccum >= 1.0) {

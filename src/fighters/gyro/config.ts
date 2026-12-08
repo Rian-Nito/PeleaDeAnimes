@@ -4,11 +4,13 @@ import type { FighterConfig, SkillDef } from '../../types';
 const green = 0x56d69a;
 const gold = 0xffc04e;
 const sphere = (radius: number) => ({ shape: 'sphere' as const, radius });
+const capsule = (range: number, radius: number) => ({ shape: 'capsule' as const, range, radius });
 
 export const gyroTuning = {
   inventory: 2, fieldLimit: 8, lifespan: 30, warning: 5, repeat: 2,
   radius: 0.72, gravity: 24, friction: 5, pickup: 1.2,
-  guideDuration: 4, guideSpeed: 17, guideTurn: 5,
+  guideDuration: 4, guideSpeed: 22, guideTurn: 5,
+  guideMinDistance: 7.5, divePause: 0.05, diveSpeed: 42,
   guidePassRadius: 3.2, guideHookSpeed: 13, guideHookTurn: 7,
   recallSpeed: 23, recallRadiusMultiplier: 2, recallRiseMultiplier: 1.3, contactDamage: 30, contactInterval: 0.36,
   groundContactRepeat: 0.36, groundSpinRadius: 1.12, groundSpinRise: 1.55,
@@ -27,7 +29,7 @@ export const gyroTuning = {
   awakenedRadius: 1.25, awakenedSpeed: 1.18, agingDuration: 3, agingSpeed: 0.85,
   barrageBalls: 6, barrageInterval: 0.12,
   goldenSetupDamage: 38, goldenSetupScale: 1.25, goldenBarrageSpeed: 24,
-  guideCeiling: 12, lessonSpeed: 38, lessonRange: 12,
+  guideCeiling: 12, lessonSpeed: 42, lessonRange: 14, lessonSalvoCount: 3, lessonSalvoInterval: 0.07,
 } as const;
 
 export const gyroGoldenBarrage = {
@@ -62,7 +64,7 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
     finisherTone: { startHz: 325, endHz: 740, seconds: 0.21, wave: 'triangle' },
     tagline: 'Prepare a arena com Steel Balls e avance com Valkyrie.',
     primaryColor: '#56d69a', secondaryColor: '#412b57', accentHex: green, secondaryHex: 0x412b57,
-    maxHp: 1900, moveSpeed: 12.1, scale: 1, attackDamage: 48,
+    maxHp: 2400, damageTakenMult: 1.0, moveSpeed: 12.1, scale: 1, attackDamage: 48,
     frameData: { lightStartup: 0.14, lightTotal: 0.37, heavyStartup: 0.24, heavyTotal: 0.57,
       hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.2 },
     attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
@@ -74,14 +76,14 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
     assistConfig: { action: 'golden_spin', arrival: 'hold', startup: 0.32, active: 0.1, recovery: 0.45,
       damage: 66, guardDamage: 18, hitstun: 0.56, range: 24, hitboxRadius: 1.25, knockback: 25, knockbackY: 0, heavy: true },
     ultimate: { name: 'Barragem Espiral', shortName: 'Barragem Espiral', quote: 'Vamos, Valkyrie!',
-      description: 'Barragem de Steel Balls. Montado, executa a Lição 5.', damage: 230, duration: 1.2, colorHex: green, hitbox: sphere(4) },
+      description: 'Salva de Esferas de Aço em linha reta tensa (14m). Sem Ball Breaker na Forma Base.', damage: 230, duration: 1.2, colorHex: green, hitbox: capsule(14, 1.45) },
     awakenedUltimate: { name: 'Rotação Infinita', shortName: 'Rotação Infinita', quote: 'A rotação não termina.',
-      description: 'Avança montado e executa a Rotação Infinita ao confirmar o acerto.', damage: 350, duration: 1.85, colorHex: gold, hitbox: sphere(5) },
+      description: 'Salva dourada em linha reta (14m) que invoca o Ball Breaker ao confirmar.', damage: 335, duration: 1.85, colorHex: gold, hitbox: capsule(14, 1.85) },
     ultimateSequence: {
-      openingStyle: 'drill_dash', cinematicStyle: 'gyro_rotation', baseStartup: 0.32, awakenedStartup: 0.44,
-      baseOpeningHitbox: sphere(4), awakenedOpeningHitbox: sphere(4), baseOpeningDamage: 230, awakenedOpeningDamage: 32,
+      openingStyle: 'drill_dash', cinematicStyle: 'gyro_rotation', baseStartup: 0.30, awakenedStartup: 0.38,
+      baseOpeningHitbox: capsule(14, 1.45), awakenedOpeningHitbox: capsule(14, 1.85), baseOpeningDamage: 230, awakenedOpeningDamage: 30,
       guardDamage: 48, baseHitstun: 0.75, awakenedOpeningHitstun: 0.85, cinematicHitstun: 2.1,
-      baseRecovery: 0.65, baseWhiffRecovery: 1.35, awakenedWhiffRecovery: 1.75, cinematicDuration: 1.85,
+      baseRecovery: 0.65, baseWhiffRecovery: 1.05, awakenedWhiffRecovery: 1.30, cinematicDuration: 1.85,
       baseOpeningKnockback: 23, awakenedOpeningKnockback: 7, openingVerticalKnockback: 0,
       cinematicKnockback: 28, cinematicVerticalKnockback: 1,
     },

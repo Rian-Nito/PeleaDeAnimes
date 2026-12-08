@@ -37,7 +37,10 @@ export const itadoriSkillChoreography: Readonly<Partial<Record<string, Choreogra
   },
   manji_kick: {
     motion: motion([-0.46, -0.22, -0.36], [0, 0.35, -0.5], [0.22, 0.51, -0.42]),
-    poses: [pose(-1), pose(-0.44, { lift: -0.35, pitch: -0.24, twist: 0.92, lean: 0.28,
+    poses: [pose(-1),
+    pose(-0.82, { lift: -0.35, pitch: -0.24, twist: 0.92, lean: 0.28,
+      rightLeg: -0.8, rightKnee: 1.6, leftKnee: 0.98, rightShoulderRoll: -0.55 }),
+    pose(-0.18, { lift: -0.35, pitch: -0.24, twist: 0.92, lean: 0.28,
       rightLeg: -0.8, rightKnee: 1.6, leftKnee: 0.98, rightShoulderRoll: -0.55 }),
     pose(0, { lift: 0.16, pitch: -0.38, twist: -0.93, lean: 0.41, rightLeg: -1.8,
       rightKnee: 0.13, rightHipRoll: -0.52, leftArm: 0.42, rightArm: 0.41,

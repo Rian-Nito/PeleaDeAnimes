@@ -60,6 +60,7 @@ export interface FighterSnapshot {
   skillElapsed: number;
   skillStartup: number;
   onGround: boolean;
+  switchDashIn?: boolean;
   bisentoSpinning: boolean;
   skillCooldowns: [number, number, number, number];
 }
@@ -72,6 +73,7 @@ export type GuestAction =
   | { kind: 'skill'; slot: number; hold?: boolean }
   | { kind: 'skill_release'; slot: number }
   | { kind: 'assist' }
+  | { kind: 'switch' }
   | { kind: 'awaken' }
   | { kind: 'ultimate'; selection?: UltimateSelection };
 
@@ -104,8 +106,11 @@ export interface StateSyncPayload {
   p2Assist?: FighterSnapshot;
   p1AssistActive?: boolean;
   p2AssistActive?: boolean;
+  p1Swapped?: boolean;
+  p2Swapped?: boolean;
   assistCharges?: [number, number];
   assistRecharge?: [number, number];
+  supportGauge?: [number, number];
   p2ComboCount?: number;
   p2ComboDamage?: number;
   projectiles?: ProjectileSnapshot[];
@@ -149,7 +154,8 @@ export type FxEventPayload = {
   | 'cursed_cuts'
   | 'rotation_orbit'
   | 'awakening_power'
-  | 'shrine';
+  | 'shrine'
+  | 'ult_telegraph';
   x: number;
   y: number;
   z: number;

@@ -4,10 +4,10 @@ import { cursedPredictiveSlash, sasukeAerial, sasukeAwakenedAerial, sasukeAwaken
 
 const hitbox = { shape: 'capsule', range: 0, radius: 0 } as const;
 const capsule = (range: number, radius: number, offsetY: number) => ({ shape: 'capsule' as const, range, radius, offsetY });
-const manda = { name: 'MANDA: EMBOSCADA SUBTERRÂNEA', shortName: 'Manda', quote: '', damage: 228, duration: 1.40,
+const manda = { name: 'MANDA: EMBOSCADA SUBTERRÂNEA', shortName: 'Manda', quote: '', damage: 225, duration: 1.40,
   description: 'Marca uma área no chão e lança com uma mordida ascendente. Custa 50 Storm.',
   colorHex: 0x9a6cc4, hitbox: { shape: 'sphere' as const, radius: 3.7, offsetY: 1.15 } };
-const kirin = { name: 'KIRIN: FÚRIA DOS CÉUS', shortName: 'Kirin', quote: 'Desça, Kirin.', damage: 344, duration: 7.5,
+const kirin = { name: 'KIRIN: FÚRIA DOS CÉUS', shortName: 'Kirin', quote: 'Desça, Kirin.', damage: 335, duration: 7.5,
   description: 'Disponível durante o Selo nível 2. Encerra a forma na tentativa. Chidori Eisō precisa acertar para chamar Kirin.',
   colorHex: 0xa9d8ff, hitbox: { shape: 'sphere' as const, radius: 6.8, offsetY: 1.0 } };
 export const hebiUltTuning = {
@@ -55,7 +55,7 @@ export const sasukeConfig: FighterConfig = {
   id: 'sasuke', name: 'SASUKE UCHIHA (HEBI)', anime: 'Naruto Shippuden',
   title: 'O Duelista Prodígio', tagline: 'Esgrima técnica, finalizadores direcionais e punição com Sharingan.',
   primaryColor: '#93c5fd', secondaryColor: '#79619b', accentHex: 0x93c5fd, secondaryHex: 0x798cff,
-  maxHp: 1900, moveSpeed: 13 * 1.05, attackDamage: 62, dashSpeedMult: 1.05, scale: 0.98,
+  maxHp: 2400, damageTakenMult: 1.06, moveSpeed: 13 * 1.05, attackDamage: 62, dashSpeedMult: 1.05, scale: 0.98,
   frameData: sasukeFrameData, attackRoutes: sasukeRoutes, aerialCombo: sasukeAerial,
   m1ComboMode: 'finisherInput', restrictM1Assist: true, combatInsight: sasukeInsight,
   splitStormUltimates: { standardCost: 50, maximumCost: 'awakening' },
@@ -154,7 +154,7 @@ export const sasukeConfig: FighterConfig = {
     awakenedOpeningHitbox: capsule(7.6, 0.84, 1.47),
     baseStartup: 0.65, awakenedStartup: 0.40, baseOpeningDamage: manda.damage,
     awakenedOpeningDamage: 22, guardDamage: 55, baseHitstun: 1.18, awakenedOpeningHitstun: 0.53, cinematicHitstun: 1.02,
-    baseRecovery: 0.75, baseWhiffRecovery: 0.75, awakenedWhiffRecovery: 0.85, cinematicDuration: kirin.duration,
+    baseRecovery: 0.75, baseWhiffRecovery: 0.95, awakenedWhiffRecovery: 1.20, cinematicDuration: kirin.duration,
     baseOpeningKnockback: 4.4, awakenedOpeningKnockback: 0, openingVerticalKnockback: 0, baseOpeningVerticalKnockback: 4.1,
     cinematicKnockback: 6.8, cinematicVerticalKnockback: -2.9,
   },

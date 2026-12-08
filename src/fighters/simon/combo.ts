@@ -35,60 +35,60 @@ const move = (at: number, forward: number) => ({ at, forward, side: 0, ease: 'sm
 const contact = (range: number, radius: number, offsetY: number, lateralScale: number) =>
   ({ shape: 'capsule' as const, range, radius, offsetY, lateralScale });
 
-const boreTap = 0.37;
-const crossCut = 0.40;
-const drillRecast = 0.23;
-const drillBurst = 0.53;
+const boreTap = 0.34;
+const crossCut = 0.36;
+const drillRecast = 0.24;
+const drillBurst = 0.52;
 const tracking: NonNullable<ComboStepData['motionTracking']> = {
   turnRate: 5.4, maxTurn: 0.95, maxDistance: 3.8, maxHeightGap: 1.2,
-  desiredDistance: 1.95, catchUpSpeed: 2.1, orbitConfirmedTarget: true,
+  desiredDistance: 1.95, catchUpSpeed: 2.4, orbitConfirmedTarget: true,
 };
 const opening: readonly Partial<ComboStepData>[] = [
   {
-    startupMultiplier: 2.70, totalMultiplier: 2.60, hitstunMultiplier: 1.66, bufferTime: 0.64,
-    knockbackX: 6.4,
+    startupMultiplier: 1.25, totalMultiplier: 1.68, hitstunMultiplier: 1.48, bufferTime: 0.42,
+    knockbackX: 5.2,
     hits: [
-      { id: 'stepInPalm', at: 0, weight: 0.40, hitstop: 0.033, knockbackScale: 0.45,
-        hitbox: contact(2.50, 0.75, 1.52, 1.50), swingScale: 0, impactSparks: 4 },
-      { id: 'boosterJab', at: boreTap, weight: 0.60, requiresPriorHit: true, hitstop: 0.050,
-        hitbox: contact(3.05, 0.68, 1.28, 1.30), swingScale: 0, impactEffect: 'spiralDrive' },
+      { id: 'stepInPalm', at: 0, weight: 0.40, hitstop: 0.032, knockbackScale: 0.42,
+        hitbox: contact(2.95, 0.78, 1.45, 1.50), swingScale: 0.85, impactSparks: 4 },
+      { id: 'boosterJab', at: boreTap, weight: 0.60, requiresPriorHit: true, hitstop: 0.048,
+        hitbox: contact(3.15, 0.72, 1.28, 1.35), swingScale: 1.05, impactEffect: 'spiralDrive' },
     ],
-    motion: [move(0.10, 0.06), move(0.30, 1.00), move(0.46, 1.00),
-      move(0.56, 1.42)],
+    motion: [move(0.10, 0.08), move(0.30, 0.95), move(0.46, 0.95),
+      move(0.56, 1.32)],
     poseKeys: [pose(-1), pose(-0.67, { ...coil, leftLeg: -0.80, leftHipRoll: -0.40 }),
       pose(0, { ...sweep, twist: -0.61, lean: -0.16, leftArm: -1.73, leftElbow: -0.16,
         rightArm: 0.60, leftLeg: -0.85, rightLeg: 0.68, leftKnee: 0.96 }),
       pose(0.17, planted), pose(boreTap, thrust), pose(0.66, thrust), pose(1)],
   },
   {
-    startupMultiplier: 2.72, totalMultiplier: 2.98, hitstunMultiplier: 1.90, bufferTime: 0.74,
-    knockbackX: 6.9, groundHop: { height: 0.59, peakAt: 0.73 },
+    startupMultiplier: 1.45, totalMultiplier: 1.85, hitstunMultiplier: 1.55, bufferTime: 0.46,
+    knockbackX: 5.8, groundHop: { height: 0.56, peakAt: 0.55 },
     hits: [
-      { id: 'bankingKnee', at: 0, weight: 0.44, knockbackScale: 0.46, hitstop: 0.038, swingScale: 0,
-        hitbox: contact(2.65, 0.78, 0.98, 1.52), impactSparks: 6 },
-      { id: 'returnBore', at: crossCut, weight: 0.56, requiresPriorHit: true, hitstop: 0.059,
-        hitbox: contact(2.85, 0.82, 1.65, 1.60), swingScale: 1.35 },
+      { id: 'bankingKnee', at: 0, weight: 0.44, knockbackScale: 0.44, hitstop: 0.036, swingScale: 0.9,
+        hitbox: contact(2.95, 0.80, 1.05, 1.52), impactSparks: 6 },
+      { id: 'returnBore', at: crossCut, weight: 0.56, requiresPriorHit: true, hitstop: 0.054,
+        hitbox: contact(3.10, 0.82, 1.55, 1.60), swingScale: 1.35 },
     ],
-    motion: [move(0.08, 0.08), move(0.26, 0.95), move(0.46, 0.95),
-      move(0.56, 1.28)],
+    motion: [move(0.08, 0.08), move(0.26, 0.90), move(0.46, 0.90),
+      move(0.56, 1.20)],
     poseKeys: [pose(-1, thrust), pose(-0.59, { ...coil, lean: 0.15, rightLeg: -0.84 }),
       pose(0, knee), pose(0.19, { ...planted, lean: 0.16, twist: -1.15 }), pose(crossCut, sweep),
       pose(0.71, sweep), pose(1)],
   },
   {
-    startupMultiplier: 3.00, totalMultiplier: 4.10, hitstunMultiplier: 2.75, bufferTime: 1.00,
-    knockbackX: 7.3,
+    startupMultiplier: 1.50, totalMultiplier: 2.55, hitstunMultiplier: 2.05, bufferTime: 0.62,
+    knockbackX: 6.4,
     hits: [
-      { id: 'pivotElbow', at: 0, weight: 0.28, knockbackScale: 0.48, hitstop: 0.034, feelScale: 0.70,
-        hitbox: contact(2.60, 0.78, 1.50, 1.55), swingScale: 0, impactSparks: 5 },
-      { id: 'lowBore', at: drillRecast, weight: 0.29, knockbackScale: 0.55,
-        requiresPriorHit: true, hitstop: 0.032, swingScale: 0, feelScale: 0.72,
-        hitbox: contact(2.95, 0.76, 0.90, 1.45), impactEffect: 'spiralDrive' },
-      { id: 'spiralBurst', at: drillBurst, weight: 0.43, requiresPriorHit: true, hitstop: 0.071,
-        impactSparks: 9, hitbox: contact(3.32, 0.85, 1.48, 1.52), impactEffect: 'spiralDrive', swingScale: 0 },
+      { id: 'pivotElbow', at: 0, weight: 0.28, knockbackScale: 0.45, hitstop: 0.032, feelScale: 0.72,
+        hitbox: contact(2.95, 0.80, 1.45, 1.55), swingScale: 0.95, impactSparks: 5 },
+      { id: 'lowBore', at: drillRecast, weight: 0.29, knockbackScale: 0.50,
+        requiresPriorHit: true, hitstop: 0.034, swingScale: 1.0, feelScale: 0.78,
+        hitbox: contact(3.15, 0.78, 1.00, 1.45), impactEffect: 'spiralDrive' },
+      { id: 'spiralBurst', at: drillBurst, weight: 0.43, requiresPriorHit: true, hitstop: 0.066,
+        impactSparks: 9, hitbox: contact(3.40, 0.85, 1.45, 1.52), impactEffect: 'spiralDrive', swingScale: 1.35 },
     ],
-    motion: [move(0.09, 0.12), move(0.21, 0.77), move(0.32, 0.77),
-      move(0.40, 1.04), move(0.51, 1.04), move(0.63, 2.26)],
+    motion: [move(0.09, 0.12), move(0.21, 0.75), move(0.32, 0.75),
+      move(0.40, 1.02), move(0.51, 1.02), move(0.63, 2.05)],
     poseKeys: [pose(-1, sweep), pose(-0.64, { ...coil, twist: 0.87, leftArm: 0.42 }),
       pose(0, elbow), pose(0.11, planted),
       pose(drillRecast, { ...thrust, lift: -0.43, rightArm: -0.98, pitch: 0.61, lean: -0.25 }),
@@ -106,28 +106,36 @@ const diving: Partial<ComboPose> = {
 };
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
-    startupMultiplier: 1.90, totalMultiplier: 1.72,
-    hits: [{ id: 'spiralPiledriver', at: 0, weight: 1, swingScale: 2.25, hitstop: 0.116, impactEffect: 'spiralDrive' }],
+    startupMultiplier: 1.25, totalMultiplier: 1.28,
+    hits: [{ id: 'spiralPiledriver', at: 0, weight: 1, swingScale: 2.25, hitstop: 0.105, impactEffect: 'spiralDrive' }],
     motion: [move(0.20, 0), move(0.30, 0.25), move(0.42, 1.44), move(0.54, 1.58)],
     poseKeys: [pose(-1, thrust), pose(-0.56, { ...coil, lean: 0.22 }),
       pose(0, { ...thrust, pitch: 0.49, rightArm: -2.0 }), pose(0.28, thrust), pose(0.56, coil), pose(1)],
   },
   up: {
-    startupMultiplier: 1.92, totalMultiplier: 1.64,
-    hits: [{ id: 'risingSpiral', at: 0, weight: 1, swingScale: 2.15, hitstop: 0.105, impactEffect: 'spiralDrive' }],
+    startupMultiplier: 1.28, totalMultiplier: 1.25,
+    hits: [{ id: 'risingSpiral', at: 0, weight: 1, swingScale: 2.15, hitstop: 0.098, impactEffect: 'spiralDrive' }],
     motion: [move(0.17, 0.18), move(0.30, 0.44), move(0.43, 1.57), move(0.67, 1.90)],
     poseKeys: [pose(-1, thrust), pose(-0.39, { ...coil, lift: -0.40 }), pose(0, rising),
       pose(0.22, { ...rising, lift: 0.06 }), pose(0.58, { ...coil, lift: -0.22 }), pose(1)],
   },
   down: {
-    startupMultiplier: 1.98, totalMultiplier: 1.67, hitRecoveryCap: 0.42,
-    groundHop: { height: 0.68, peakAt: 0.60 },
-    hits: [{ id: 'groundBore', at: 0, weight: 1, swingScale: 2.27, hitstop: 0.118, impactEffect: 'spiralDrive' }],
+    startupMultiplier: 1.32, totalMultiplier: 1.28, hitRecoveryCap: 0.42,
+    groundHop: { height: 0.64, peakAt: 0.56 },
+    hits: [{ id: 'groundBore', at: 0, weight: 1, swingScale: 2.27, hitstop: 0.108, impactEffect: 'spiralDrive' }],
     motion: [move(0.16, 0.18), move(0.30, 0.67), move(0.43, 1.55), move(0.67, 1.86)],
     poseKeys: [pose(-1, thrust), pose(-0.40, { ...rising, rightArm: -2.86 }), pose(0, diving),
       pose(0.28, diving), pose(0.59, coil), pose(1)],
   },
 };
+
+export const simonFullDrillizedPoses: readonly ComboPoseKey[] = [
+  pose(-1, coil),
+  pose(0, { ...thrust, pitch: 0.45, rightArm: -2.0 }),
+  pose(0.25, { ...thrust, twist: -0.45, pitch: 0.5, rightArm: -2.15 }),
+  pose(0.58, { ...thrust, twist: 0.35, pitch: 0.48, rightArm: -2.05 }),
+  pose(1, { ...thrust, lift: 0.08, pitch: 0.54, rightArm: -2.25 }),
+];
 
 export const simonComboSpiral = {
   opening: { from: 0.24, to: 0.59, radius: 0.26, length: 0.72 },
@@ -142,7 +150,7 @@ export function createSimonComboRoutes(routes: Record<ComboRoute, ComboRouteData
     const stage = (base: ComboStepData, index: number): ComboStepData => ({
       ...base, motionTracking: tracking, ...opening[index],
       cancelWindow: {
-        ...base.cancelWindow!, afterStartup: [0.073, 0.088, 0.062][index], duration: 0.16,
+        ...base.cancelWindow!, afterStartup: [0.055, 0.065, 0.055][index], duration: 0.17,
         afterEvent: opening[index].hits?.at(-1)?.id,
       },
     });
