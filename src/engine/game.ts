@@ -197,6 +197,7 @@ export class BattleGame {
   private assistRechargeDelay: [number, number] = [0, 0];
   private teamSwapped: [boolean, boolean] = [false, false];
   private teamSwitchCooldown: [number, number] = [0, 0];
+  private bufferedSwitchTimer: [number, number] = [0, 0];
   private p1Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
   private p2Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
   private assistHoldActive = false;
@@ -1298,6 +1299,7 @@ export class BattleGame {
     if (this.teamSwapped[0]) this.performLeaderSwap(0, false, false);
     if (this.teamSwapped[1]) this.performLeaderSwap(1, false, false);
     this.teamSwitchCooldown = [0, 0];
+    this.bufferedSwitchTimer = [0, 0];
     this.assistRechargeDelay = [0, 0];
     this.assistHoldActive = false;
     this.assistHoldElapsed = 0;
@@ -1729,7 +1731,7 @@ export class BattleGame {
     return Math.min(100, charges * 50 + partial);
   }
 
-  public switchLeader(side: 0 | 1): boolean {
+  public switchLeader(side: 0 | 1, allowBuffer = true): boolean {
     const owner = side === 0 ? this.p1 : this.p2;
     const target = side === 0 ? this.p2 : this.p1;
     const partner = this.assistFighters[side];
@@ -1761,8 +1763,14 @@ export class BattleGame {
     if (isAttackOrSkill) {
       const canTagCancel = (owner.state === 'attack' && owner.attackConnected) ||
         (owner.state === 'skill' && owner.canComboCancel('assist'));
-      if (!canTagCancel) return false;
+      if (!canTagCancel) {
+        if (allowBuffer && this.bufferedSwitchTimer) {
+          this.bufferedSwitchTimer[side] = 0.28;
+        }
+        return false;
+      }
     }
+    if (this.bufferedSwitchTimer) this.bufferedSwitchTimer[side] = 0;
 
     if (!this.unlimitedAssistCharges) this.assistCharges[side] = Math.max(0, this.assistCharges[side] - 1);
     if (this.assistRechargeDelay) {
@@ -2602,6 +2610,7 @@ export class BattleGame {
           !!e.target.closest('#training-panel, #training-toggle, #combat-debug');
         if (usingPanel && code !== 'Escape' && code !== 'F2' &&
           (code !== 'KeyT' || Object.values(this.keybinds).includes(code))) return;
+        if (e.repeat && (code === this.keybinds.assist || code === this.keybinds.switchLeader)) return;
         if (!usingPanel) this.keys.add(code);
         if ((code === 'F2' || (code === 'KeyT' && !Object.values(this.keybinds).includes(code))) && e.repeat) return;
 
@@ -2798,8 +2807,6 @@ export class BattleGame {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
       else return this.switchLeader(0);
     } else if (code === kb.assist) {
-      if (this.keys.has(kb.assist)) return;
-      this.keys.add(kb.assist);
       const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if (this.keys.has(kb.block) && (local.state === 'attack' || local.state === 'skill')) {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
@@ -3515,6 +3522,7 @@ export class BattleGame {
     this.dismissAssists();
     this.clearTowerEntities();
     this.teamSwitchCooldown = [0, 0];
+    this.bufferedSwitchTimer = [0, 0];
     this.assistRechargeDelay = [0, 0];
     this.assistHoldActive = false;
     this.assistHoldElapsed = 0;
@@ -4771,6 +4779,14 @@ export class BattleGame {
     }
     this.teamSwitchCooldown[0] = Math.max(0, this.teamSwitchCooldown[0] - dt);
     this.teamSwitchCooldown[1] = Math.max(0, this.teamSwitchCooldown[1] - dt);
+    if (this.bufferedSwitchTimer) {
+      for (const side of [0, 1] as const) {
+        if (this.bufferedSwitchTimer[side] > 0) {
+          this.bufferedSwitchTimer[side] = Math.max(0, this.bufferedSwitchTimer[side] - dt);
+          if (this.switchLeader(side, false)) this.bufferedSwitchTimer[side] = 0;
+        }
+      }
+    }
     this.rechargeAssists(dt);
     this.updateAssists(dt);
     this.vfx.updateProjectiles(dt);
