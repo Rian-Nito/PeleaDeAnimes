@@ -43,11 +43,11 @@ const link = (afterEvent: string, afterStartup: number, duration: number, interm
 });
 
 const quickDraw = step({
-  hitstunMultiplier: 1.45, bufferTime: 0.48,
+  hitstunMultiplier: 1.45, bufferTime: 0.44,
   hits: [hit('quickDraw', 0, 1, { hitbox: drawVolume })],
   motion: [move(0.26, 0.73), move(0.44, 0.95)],
   poseKeys: [pose(-1), pose(-0.42, coil), pose(0, cut), pose(0.29, cut), pose(1)],
-  cancelWindow: link('quickDraw', 0.27, 0.11),
+  cancelWindow: link('quickDraw', 0.10, 0.14),
 });
 
 const predictiveSlash = step({
@@ -55,7 +55,7 @@ const predictiveSlash = step({
   hits: [hit('predictiveSlash', 0, 1, { hitbox: { ...drawVolume, range: drawVolume.range + 0.26 }, impactSparks: 12, impactEffect: 'hebiRead' })],
   motion: [move(0.26, 0.73, 0.32), move(0.44, 0.95, 0.36)],
   poseKeys: [pose(-1), pose(-0.42, { ...coil, lean: -0.22 }), pose(0, { ...cut, lean: 0.17 }), pose(0.29, cut), pose(1)],
-  cancelWindow: link('predictiveSlash', 0.27, 0.11),
+  cancelWindow: link('predictiveSlash', 0.10, 0.14),
 });
 
 export const sasukeInsight = {
@@ -63,7 +63,7 @@ export const sasukeInsight = {
 };
 
 const uchihaFlow = step({
-  startupMultiplier: 1.14, totalMultiplier: 1.05 / 0.55, hitstunMultiplier: 2.50, bufferTime: 0.64,
+  startupMultiplier: 1.05, totalMultiplier: 0.78 / 0.55, hitstunMultiplier: 2.50, bufferTime: 0.56,
   hits: [
     hit('sweep', 0, 0.36, { hitbox: capsule(2.85, 0.72, 1.48), swingTilt: 1.58, swingYaw: -0.26 }),
     hit('sideKick', 0.34, 0.25, { hitbox: capsule(2.45, 0.68, 1.18), swingScale: 0, impactEffect: 'hebiKick', requiresPriorHit: true }),
@@ -73,11 +73,11 @@ const uchihaFlow = step({
   motion: [move(0.15, 0.48, -0.31), move(0.44, 0.62, -0.52), move(0.71, 1.07, 0.09)],
   poseKeys: [pose(-1, cut), pose(-0.45, coil), pose(0, reverse), pose(0.20, coil), pose(0.34, kick),
     pose(0.48, reverse), pose(0.65, cut), pose(0.79, cut), pose(1)],
-  cancelWindow: link('pivotCut', 0.13, 0.13, true),
+  cancelWindow: link('pivotCut', 0.08, 0.14, true),
 });
 
 const lightningDance = step({
-  startupMultiplier: 1.14, totalMultiplier: 1.22 / 0.55, hitstunMultiplier: 3.1, bufferTime: 0.70,
+  startupMultiplier: 1.08, totalMultiplier: 0.94 / 0.55, hitstunMultiplier: 2.75, bufferTime: 0.62,
   hits: [
     hit('firstCut', 0, 0.24, { ...electric, hitbox: capsule(2.85, 0.70, 1.42) }),
     hit('crossCut', 0.30, 0.23, { ...electric, hitbox: capsule(2.90, 0.72, 1.48), swingTilt: 2.24, swingYaw: -0.31, requiresPriorHit: true }),
@@ -87,7 +87,7 @@ const lightningDance = step({
   motion: [move(0.12, 0.40), move(0.39, 0.68, 0.27), move(0.61, 0.97, -0.30), move(0.80, 1.52)],
   poseKeys: [pose(-1, cut), pose(-0.37, coil), pose(0, cut), pose(0.15, coil), pose(0.30, reverse),
     pose(0.44, reverse), pose(0.56, cut), pose(0.65, coil), pose(0.76, thrust), pose(0.87, thrust), pose(1)],
-  cancelWindow: link('thrust', 0.10, 0.14, true),
+  cancelWindow: link('thrust', 0.08, 0.15, true),
 });
 
 const rising = { ...kick, rightLeg: -2.1, pitch: -0.38, twist: -0.48 };

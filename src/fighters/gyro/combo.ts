@@ -14,14 +14,14 @@ const pose = (at: number, channels: Partial<ComboPose> = {}): ComboPoseKey => ({
 const move = (at: number, forward: number, side = 0) => ({ at, forward, side, ease: 'smooth' as const });
 const opening: Partial<ComboStepData>[] = [
   {
-    totalMultiplier: 1.86, hitstunMultiplier: 1.30, bufferTime: 0.5,
+    totalMultiplier: 1.55, hitstunMultiplier: 1.25, bufferTime: 0.44,
     hits: [{ id: 'wristCheck', at: 0, weight: 0.42, swingScale: 0, knockbackScale: 0.25, hitstop: 0.034, reachBonus: 0.24 },
       { id: 'rollingKnuckle', at: 0.40, weight: 0.58, requiresPriorHit: true, swingScale: 0.83, hitstop: 0.055 }],
     motion: [move(0.20, 1.05, 0.12), move(0.44, 1.05, 0.12), move(0.57, 1.48, 0.19)],
     poseKeys: [pose(-1), pose(-0.45, cup), pose(0, brush), pose(0.22, cup), pose(0.40, release), pose(0.68, release), pose(1)],
   },
   {
-    totalMultiplier: 1.75, bufferTime: 0.48, hitstunMultiplier: 1.12,
+    totalMultiplier: 1.52, bufferTime: 0.42, hitstunMultiplier: 1.12,
     hits: [{ id: 'pivotBackhand', at: 0, weight: 1, swingScale: 1.31, hitstop: 0.066 }],
     motion: [move(0.12, 0.12, -0.22), move(0.27, 0.86, -0.55), move(0.59, 1.20, -0.58)],
     poseKeys: [pose(-1, release), pose(-0.38, { ...cup, twist: 1.14, rightKnee: 0.9 }),

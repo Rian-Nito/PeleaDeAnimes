@@ -69,8 +69,8 @@ export const gojoSkillChoreography: Readonly<Partial<Record<string, {
 const opener: readonly Partial<ComboStepData>[] = [
   {
     hits: [{ ...strike('leadPalm', 3.05, 0.72, 1.48, 0.44, 4), hitstop: 0.04 }],
-    totalMultiplier: 1.48, bufferTime: 0.4,
-    cancelWindow: { afterStartup: 0.14, duration: 0.16, requiresHit: true, toM1: true },
+    totalMultiplier: 1.35, bufferTime: 0.38,
+    cancelWindow: { afterStartup: 0.08, duration: 0.16, requiresHit: true, toM1: true },
     knockbackX: 3.8,
     motion: [
       { at: 0.16, forward: -0.09, side: -0.17, ease: 'smooth' },

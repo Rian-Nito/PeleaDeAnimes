@@ -1726,6 +1726,7 @@ export class Fighter {
             damage: damageBudget, share: event.share, heavy: finisherStep,
             chip: impactPortion(Math.round(damageBudget * 0.12), event),
             priorContacts: timeline.confirmedContacts,
+            dominant: event.dominant,
           } : undefined,
           labTiming: cb.onLabContact ? {
             startup: Math.ceil(event.start * 60 - 1e-8),
@@ -2917,7 +2918,7 @@ export class Fighter {
       detached?: boolean;
       preserveGroundKnockdown?: boolean;
       forceRecovery?: boolean;
-      impactBudget?: { damage: number; share: number; heavy: boolean; chip: number; priorContacts?: number };
+      impactBudget?: { damage: number; share: number; heavy: boolean; chip: number; priorContacts?: number; dominant?: boolean };
       feelScale?: number;
       hitstop?: number;
       impactSparks?: number;
@@ -3228,6 +3229,7 @@ export class Fighter {
 
     const isHeavyBrawlerHit = !hitProperties?.environmental && !!attacker.config.frameData.heavyBrawler;
     const feelScale = hitProperties?.feelScale ?? 1;
+    const subHitScale = budget?.dominant === false ? 0.5 : 1;
     const m1StepIdx = attacker.state === 'attack' && attacker.comboStep >= 1 && attacker.comboStep <= 4
       ? attacker.comboStep - 1
       : -1;
@@ -3238,16 +3240,16 @@ export class Fighter {
     );
     if (!hitProperties?.environmental) {
       const starScale = m1StepIdx >= 0
-        ? [0.85, 0.95, 1.15, 1.48][m1StepIdx] * Math.max(0.75, feelScale)
+        ? [0.85, 0.95, 1.15, 1.48][m1StepIdx] * Math.max(0.75, feelScale) * (budget?.dominant === false ? 0.68 : 1)
         : (isHeavy || isHeavyBrawlerHit ? 1.35 : 0.95);
       vfx.spawnImpactStar(contactPoint, attacker.config.accentHex, starScale, M1_FEEL_TUNING.impactStarDuration);
     }
     if (m1StepIdx >= 0) {
-      const tunedHitstop = Math.max(hitProperties?.hitstop ?? 0, M1_FEEL_TUNING.hitstopByStep[m1StepIdx] * feelScale);
-      const tunedShake = Math.max(M1_FEEL_TUNING.shakeByStep[m1StepIdx] * feelScale, isHeavyBrawlerHit ? 0.32 * feelScale : 0);
+      const tunedHitstop = Math.max(hitProperties?.hitstop ?? 0, M1_FEEL_TUNING.hitstopByStep[m1StepIdx] * feelScale * subHitScale);
+      const tunedShake = Math.max(M1_FEEL_TUNING.shakeByStep[m1StepIdx] * feelScale * subHitScale, isHeavyBrawlerHit ? 0.32 * feelScale : 0);
       cb.onHitstop(tunedHitstop);
       cb.onShake(tunedShake);
-      cb.onFovKick(M1_FEEL_TUNING.fovKickByStep[m1StepIdx] * feelScale);
+      cb.onFovKick(M1_FEEL_TUNING.fovKickByStep[m1StepIdx] * feelScale * subHitScale);
       if (isHeavy || isHeavyBrawlerHit) {
         vfx.spawnShockwave(contactPoint, attacker.config.secondaryHex, isHeavyBrawlerHit ? 6.4 : 5.0, 0.36);
       }
