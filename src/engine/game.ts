@@ -3538,7 +3538,7 @@ export class BattleGame {
       const driftX = this.reducedEffects ? 0 : Math.sin(t * 0.45) * 0.32;
       const driftY = this.reducedEffects ? 0 : Math.cos(t * 0.65) * 0.05;
       if (this.titleStageMode) {
-        const narrow = window.innerWidth <= 820;
+        const narrow = window.innerWidth <= 820 && window.innerHeight > 520;
         const targetFov = narrow ? 54 : 48;
         if (Math.abs(this.camera.fov - targetFov) > 0.1) {
           this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-6 * dt));
