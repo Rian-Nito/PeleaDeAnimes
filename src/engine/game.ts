@@ -198,6 +198,7 @@ export class BattleGame {
   private teamSwapped: [boolean, boolean] = [false, false];
   private teamSwitchCooldown: [number, number] = [0, 0];
   private bufferedSwitchTimer: [number, number] = [0, 0];
+  private bufferedAssistTimer: [number, number] = [0, 0];
   private p1Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
   private p2Skins: [FighterSkin, FighterSkin] = ['default', 'default'];
   private assistHoldActive = false;
@@ -221,6 +222,7 @@ export class BattleGame {
   private ai: FighterAI | null = null;
   private net: NetManager | null = null;
   private matchMode: MatchMode = 'ai';
+  private localFighterSlot: 0 | 1 | null = 0;
   private netSyncAccum = 0;
   private pingAccum = 0;
   private netSeq = 0;
@@ -231,6 +233,10 @@ export class BattleGame {
   private remoteBlocking = false;
   private remoteGlideHeld = false;
   private remoteLockedOn = true;
+  private remoteP1MoveVec = new THREE.Vector3();
+  private remoteP1Blocking = false;
+  private remoteP1GlideHeld = false;
+  private remoteP1LockedOn = true;
   private guestP1TargetPos = new THREE.Vector3(-8, 0, 8);
   private guestP2TargetPos = new THREE.Vector3(8, 0, -8);
   private guestP1TargetYaw = 0;
@@ -413,7 +419,9 @@ export class BattleGame {
     this.applySettings(loadSettings());
     this.vfx.onFxSpawn = (payload) => {
       if (this.matchMode === 'online_host' && this.net) {
-        this.net.send({ type: 'event_fx', ...payload });
+        const fxMsg: NetMessage = { type: 'event_fx', ...payload };
+        this.net.send(fxMsg);
+        this.net.broadcastSpectators?.(fxMsg);
       }
     };
 
@@ -1394,15 +1402,36 @@ export class BattleGame {
     sound.select();
   }
 
+  private get isRemoteMirror(): boolean {
+    return this.matchMode === 'online_guest' || this.matchMode === 'online_spectator';
+  }
+
+  private get isSpectatorView(): boolean {
+    return this.matchMode === 'online_spectator' || (this.matchMode === 'online_host' && this.localFighterSlot === null);
+  }
+
+  private sendHostRelay(msg: NetMessage, reliableToAll = false) {
+    if (this.matchMode !== 'online_host' || !this.net) return;
+    if (reliableToAll) {
+      if (this.net.broadcastControl) this.net.broadcastControl(msg);
+      else this.net.send(msg);
+    } else {
+      this.net.send(msg);
+      this.net.broadcastSpectators?.(msg);
+    }
+  }
+
   private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction) {
-    if (this.matchMode !== 'online_guest' || !this.net) return;
+    if (this.matchMode !== 'online_guest' || !this.net || this.localFighterSlot === null) return;
+    const controlled = this.localFighterSlot === 0 ? this.p1 : this.p2;
     const mv = this.getMoveVector(false);
     const blocking = blockingOverride ?? this.keys.has(this.keybinds.block);
     this.net.send({
       type: 'guest_input',
-      guidedHeld: this.p2?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
-      glideHeld: this.p2?.hebi ? this.keys.has(this.keybinds.jump) : undefined,
-      guidedAim: this.p2?.gyro ? this.guideDirection(new THREE.Vector3()).toArray() : undefined,
+      slot: this.localFighterSlot,
+      guidedHeld: controlled?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
+      glideHeld: controlled?.hebi ? this.keys.has(this.keybinds.jump) : undefined,
+      guidedAim: controlled?.gyro ? this.guideDirection(new THREE.Vector3()).toArray() : undefined,
       moveX: mv.x,
       moveZ: mv.z,
       blocking,
@@ -1426,7 +1455,7 @@ export class BattleGame {
 
   public isOnlineMatchActive(): boolean {
     return this.running && !this.matchEnded &&
-      (this.matchMode === 'online_host' || this.matchMode === 'online_guest');
+      (this.matchMode === 'online_host' || this.matchMode === 'online_guest' || this.matchMode === 'online_spectator');
   }
 
   public handleConnectionLost() {
@@ -1442,6 +1471,9 @@ export class BattleGame {
     this.remoteMoveVec.set(0, 0, 0);
     this.remoteBlocking = false;
     this.remoteGlideHeld = false;
+    this.remoteP1MoveVec?.set(0, 0, 0);
+    this.remoteP1Blocking = false;
+    this.remoteP1GlideHeld = false;
     this.reconnectOverlay?.classList.remove('hidden');
     this.updateReconnectOverlay();
   }
@@ -1469,7 +1501,7 @@ export class BattleGame {
       this.matchMode === 'online_guest' && this.net?.remotePeerUnavailable ? 1 : 0;
     const winner = winnerSlot === 0 ? this.p1 : this.p2;
     const subtitle = 'Vitória por W.O. (adversário desconectou)';
-    this.net?.send({ type: 'event_ko', winner: winner.config.name, subtitle, winnerSlot });
+    this.sendHostRelay({ type: 'event_ko', winner: winner.config.name, subtitle, winnerSlot }, true);
     sound.ko();
     this.onMatchEndCallback(winner.config.name, subtitle, winnerSlot);
   }
@@ -1602,7 +1634,7 @@ export class BattleGame {
     this.vfx.spawnAfterimage(assist.position, assist.yaw, assist.config.accentHex);
     this.combatCallbacks.onShake(0.46);
     this.combatCallbacks.onToast('COMBO BREAKER!', '#7eeeff');
-    if (this.matchMode === 'online_host') this.net?.send({ type: 'event_feel', breakerSlot: side, assistRescue: path });
+    if (this.matchMode === 'online_host') this.sendHostRelay({ type: 'event_feel', breakerSlot: side, assistRescue: path });
     sound.parry();
     if (side === 0) {
       this.p2ComboCount = 0;
@@ -1662,9 +1694,11 @@ export class BattleGame {
     const assist = this.assistFighters[side];
     if (!owner || !target || !assist || owner.hp <= 0 || target.hp <= 0 || this.roundTransitionTimer > 0) return false;
     if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
-    if (this.teamSwitchCooldown?.[side] > SUPPORT_TUNING.switchNeutralCooldown - 0.35) return false;
-    if (this.assistActiveTimers[side] > 0 ||
-      (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0)) return false;
+    if (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0) return false;
+    if (this.teamSwitchCooldown?.[side] > SUPPORT_TUNING.switchNeutralCooldown - 0.35 || this.assistActiveTimers[side] > 0) {
+      if (allowBuffer && this.bufferedAssistTimer) this.bufferedAssistTimer[side] = 0.25;
+      return false;
+    }
     if (owner.config.restrictM1Assist && owner.state === 'attack' && !owner.canComboCancel('assist')) {
       return allowBuffer && owner.bufferAssistCancel();
     }
@@ -1677,6 +1711,9 @@ export class BattleGame {
       owner.state === 'ultimate' ||
       target.invulnTimer > 0
     ) {
+      if (allowBuffer && this.bufferedAssistTimer && owner.state !== 'knockdown' && owner.state !== 'captured') {
+        this.bufferedAssistTimer[side] = 0.22;
+      }
       return false;
     }
 
@@ -1873,7 +1910,7 @@ export class BattleGame {
         this.showToast(toastText, partner.config.primaryColor);
       }
       if (this.matchMode === 'online_host' && this.net) {
-        this.net.send({
+        this.sendHostRelay({
           type: 'event_fx',
           fx: 'afterimage',
           x: partner.position.x,
@@ -1882,7 +1919,7 @@ export class BattleGame {
           yaw: partner.yaw,
           color: partner.config.accentHex,
         });
-        this.net.send({
+        this.sendHostRelay({
           type: 'event_fx',
           fx: 'shockwave',
           x: partner.position.x,
@@ -1892,7 +1929,7 @@ export class BattleGame {
           scale: 3.8,
           duration: 0.32,
         });
-        this.net.send({ type: 'event_toast', text: toastText, color: partner.config.primaryColor });
+        this.sendHostRelay({ type: 'event_toast', text: toastText, color: partner.config.primaryColor });
       }
     }
   }
@@ -2059,44 +2096,57 @@ export class BattleGame {
 
     if (this.matchMode === 'online_host' && msg.type === 'guest_input') {
       if (this.onlineDisconnectPaused) return;
-      if (this.p2.gyro) {
-        this.p2.gyro.held = msg.guidedHeld === true;
+      const targetSlot: 0 | 1 = msg.slot === 0 ? 0 : 1;
+      const controlled = targetSlot === 0 ? this.p1 : this.p2;
+      const rival = targetSlot === 0 ? this.p2 : this.p1;
+      if (controlled.gyro) {
+        controlled.gyro.held = msg.guidedHeld === true;
         const aim = msg.guidedAim;
-        if (aim?.length === 3 && aim.every(Number.isFinite)) this.p2.gyro.aim.fromArray(aim).normalize();
+        if (aim?.length === 3 && aim.every(Number.isFinite)) controlled.gyro.aim.fromArray(aim).normalize();
       }
-      this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
-      this.remoteLockedOn = msg.lockedOn ?? true;
-      this.remoteBlocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
-      this.remoteGlideHeld = this.roundTransitionTimer <= 0 && msg.glideHeld === true;
-      if (this.p2.isBlocking !== this.remoteBlocking && !this.assistRescue) {
-        this.p2.setBlocking(this.remoteBlocking);
+      const blocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
+      const lockedOn = msg.lockedOn ?? true;
+      const glideHeld = this.roundTransitionTimer <= 0 && msg.glideHeld === true;
+      if (targetSlot === 0) {
+        this.remoteP1MoveVec.set(msg.moveX, 0, msg.moveZ);
+        this.remoteP1LockedOn = lockedOn;
+        this.remoteP1Blocking = blocking;
+        this.remoteP1GlideHeld = glideHeld;
+      } else {
+        this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
+        this.remoteLockedOn = lockedOn;
+        this.remoteBlocking = blocking;
+        this.remoteGlideHeld = glideHeld;
+      }
+      if (controlled.isBlocking !== blocking && !this.assistRescue) {
+        controlled.setBlocking(blocking);
       }
       if (msg.action && !this.matchEnded && !this.assistRescue) {
         const cb = this.combatCallbacks;
         const a = msg.action;
-        if (a.kind === 'jump') this.p2.jump();
+        if (a.kind === 'jump') controlled.jump();
         else if (a.kind === 'dash') {
           const direction = this._v1.set(a.dirX, 0, a.dirZ);
           if (this.mirrorMovementInverted) direction.negate();
-          this.p2.dash(direction, this.p1, this.vfx, cb, a.lateral, this.remoteLockedOn,
+          controlled.dash(direction, rival, this.vfx, cb, a.lateral, lockedOn,
             a.forward === true && !this.mirrorMovementInverted);
         }
         else if (this.roundTransitionTimer <= 0) {
-          if (a.kind === 'attack') this.p2.attackM1(this.p1, this.vfx, cb, a.route);
-          else if (a.kind === 'grab') this.p2.startGrab(this.p1);
-          else if (a.kind === 'skill') this.p2.useSkill(a.slot, this.p1, this.vfx, cb, a.hold === true);
-          else if (a.kind === 'skill_release') this.p2.releaseSkill(a.slot);
-          else if (a.kind === 'assist') this.summonAssist(1);
-          else if (a.kind === 'switch') this.switchLeader(1);
-          else if (a.kind === 'pushblock') this.p2.tryPushblock(this.p1, this.vfx, cb);
-          else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
-          else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
+          if (a.kind === 'attack') controlled.attackM1(rival, this.vfx, cb, a.route);
+          else if (a.kind === 'grab') controlled.startGrab(rival);
+          else if (a.kind === 'skill') controlled.useSkill(a.slot, rival, this.vfx, cb, a.hold === true);
+          else if (a.kind === 'skill_release') controlled.releaseSkill(a.slot);
+          else if (a.kind === 'assist') this.summonAssist(targetSlot);
+          else if (a.kind === 'switch') this.switchLeader(targetSlot);
+          else if (a.kind === 'pushblock') controlled.tryPushblock(rival, this.vfx, cb);
+          else if (a.kind === 'awaken') controlled.activateAwakening(this.vfx, cb);
+          else if (a.kind === 'ultimate') controlled.activateUltimate(rival, this.vfx, cb);
         }
       }
       return;
     }
 
-    if (this.matchMode === 'online_guest') {
+    if (this.isRemoteMirror) {
       if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
         if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
         this.lastSyncSeq = msg.seq;
@@ -2740,7 +2790,11 @@ export class BattleGame {
 
   private dispatchActionDown(code: string) {
     if (!this.running || this.matchEnded || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
+    if (this.isSpectatorView) return;
     const kb = this.keybinds;
+    const localSide: 0 | 1 = this.localFighterSlot === 1 ? 1 : 0;
+    const local = localSide === 1 ? this.p2 : this.p1;
+    const rival = localSide === 1 ? this.p1 : this.p2;
 
     if (code === 'F2') {
       if (this.matchMode === 'training') this.setCombatDebugVisible(!this.debugVisible);
@@ -2753,7 +2807,7 @@ export class BattleGame {
     } else if (code === kb.jump) {
       this.keys.add(kb.jump);
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'jump' });
-      else this.p1.jump();
+      else local.jump();
     } else if (code === kb.dash) {
       const keyLateral = (this.keys.has(kb.moveRight) ? 1 : 0) - (this.keys.has(kb.moveLeft) ? 1 : 0);
       const analogLateral = this.analogMove.x > 0.35 ? 1 : this.analogMove.x < -0.35 ? -1 : 0;
@@ -2770,65 +2824,61 @@ export class BattleGame {
       if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash });
       } else {
-        this.p1.dash(mv, this.p2, this.vfx, this.combatCallbacks, forwardDash ? 0 : lateral, this.lockedOn,
+        local.dash(mv, rival, this.vfx, this.combatCallbacks, forwardDash ? 0 : lateral, this.lockedOn,
           forwardDash && !this.mirrorMovementInverted);
       }
     } else if (this.roundTransitionTimer > 0) {
       return;
     } else if (code === kb.attack) {
-      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'pushblock' });
-        else return this.p1.tryPushblock(this.p2, this.vfx, this.combatCallbacks);
+        else return local.tryPushblock(rival, this.vfx, this.combatCallbacks);
       } else if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
       } else {
-        this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
+        local.attackM1(rival, this.vfx, this.combatCallbacks, this.getComboRoute());
       }
     } else if (code === kb.grab) {
-      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'pushblock' });
-        else return this.p1.tryPushblock(this.p2, this.vfx, this.combatCallbacks);
+        else return local.tryPushblock(rival, this.vfx, this.combatCallbacks);
       } else if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'grab' });
       } else {
-        return this.p1.startGrab(this.p2);
+        return local.startGrab(rival);
       }
     } else if (code === kb.block) {
-      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if (this.assistHoldActive && (local.state === 'attack' || local.state === 'skill')) {
         this.assistHoldActive = false;
         this.assistHoldConsumed = true;
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
-        else return this.switchLeader(0);
+        else return this.switchLeader(localSide);
         return;
       }
       this.keys.add(kb.block);
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(true);
-      else this.p1.setBlocking(true);
+      else local.setBlocking(true);
     } else if (this.skillSlotForCode(code) !== -1) {
       const slot = this.skillSlotForCode(code);
       if (this.matchMode === 'online_guest') {
-        this.sendGuestAction({ kind: 'skill', slot, hold: !!this.p2.activeSkills[slot].charge });
-      } else return this.p1.useSkill(slot, this.p2, this.vfx, this.combatCallbacks, true);
+        this.sendGuestAction({ kind: 'skill', slot, hold: !!local.activeSkills[slot].charge });
+      } else return local.useSkill(slot, rival, this.vfx, this.combatCallbacks, true);
     } else if (code === kb.awaken) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'awaken' });
-      else return this.p1.activateAwakening(this.vfx, this.combatCallbacks);
+      else return local.activateAwakening(this.vfx, this.combatCallbacks);
     } else if (code === kb.ultimate) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'ultimate' });
-      else return this.p1.activateUltimate(this.p2, this.vfx, this.combatCallbacks);
+      else return local.activateUltimate(rival, this.vfx, this.combatCallbacks);
     } else if (code === kb.switchLeader) {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
-      else return this.switchLeader(0);
+      else return this.switchLeader(localSide);
     } else if (code === kb.assist) {
-      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if (this.keys.has(kb.block) && (local.state === 'attack' || local.state === 'skill')) {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
-        else return this.switchLeader(0);
+        else return this.switchLeader(localSide);
       } else if (local.state === 'hitstun') {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
-        else return this.summonAssist(0);
+        else return this.summonAssist(localSide);
       } else {
         this.assistHoldActive = true;
         this.assistHoldElapsed = 0;
@@ -2858,24 +2908,26 @@ export class BattleGame {
       this.assistHoldElapsed = 0;
       this.assistHoldConsumed = false;
       if (shouldCallAssist && this.running && !this.matchEnded && !this.onlineDisconnectPaused &&
-        this.roundTransitionTimer <= 0 && !this.labRecording.isRecording) {
+        this.roundTransitionTimer <= 0 && !this.labRecording.isRecording && !this.isSpectatorView) {
+        const localSide: 0 | 1 = this.localFighterSlot === 1 ? 1 : 0;
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'assist' });
-        else this.summonAssist(0);
+        else this.summonAssist(localSide);
       }
     }
-    if (code === this.keybinds.block && this.p1) {
+    if (code === this.keybinds.block && this.p1 && !this.isSpectatorView) {
+      const local = this.localFighterSlot === 1 ? this.p2 : this.p1;
       if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
       else if (this.running && this.matchMode === 'training' && this.labPaused && !this.labRecording.isRecording) {
         const last = this.labQueuedInputs.at(-1);
         if (!last || !('releaseGuard' in last)) this.labQueuedInputs.push({ releaseGuard: true });
-      } else this.p1.setBlocking(false);
+      } else local?.setBlocking(false);
     }
   }
 
   private createCombatCallbacks(): CombatCallbacks {
     const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1 }) => {
       if (this.matchMode === 'online_host' && this.net) {
-        this.net.send({ type: 'event_feel', ...feel });
+        this.sendHostRelay({ type: 'event_feel', ...feel });
       }
     };
     return {
@@ -2944,7 +2996,7 @@ export class BattleGame {
       onCinematic: (fighter, mode, duration) => {
         this.triggerCinematic(fighter, mode, duration);
         if (this.matchMode === 'online_host' && this.net) {
-          this.net.send({
+          this.sendHostRelay({
             type: 'event_cinematic',
             slot: fighter.slotIndex as 0 | 1,
             mode,
@@ -2990,7 +3042,7 @@ export class BattleGame {
         this.showToast(text, color);
         if (cue === 'combat_insight') sound.combatInsight();
         if (this.matchMode === 'online_host' && this.net) {
-          this.net.send({ type: 'event_toast', text, color, cue });
+          this.sendHostRelay({ type: 'event_toast', text, color, cue });
         }
       },
     };
@@ -3109,6 +3161,7 @@ export class BattleGame {
     this.assistHoldActive = false;
     this.assistHoldElapsed = 0;
     this.assistHoldConsumed = false;
+    this.bufferedAssistTimer = [0, 0];
     this.p1.faceTarget(this.p2);
     this.p2.faceTarget(this.p1);
     this.guestP1TargetPos.copy(this.p1.position);
@@ -3117,6 +3170,15 @@ export class BattleGame {
     this.guestP2TargetYaw = this.p2.yaw;
 
     this.matchMode = config.mode ?? 'ai';
+    this.localFighterSlot =
+      config.localFighterSlot !== undefined
+        ? config.localFighterSlot
+        : this.matchMode === 'online_guest'
+          ? 1
+          : this.matchMode === 'online_spectator'
+            ? null
+            : 0;
+    document.getElementById('spectator-live-badge')?.classList.toggle('hidden', !this.isSpectatorView);
     this.labAnalysis = new LabAnalysis();
     this.labInputs.clear();
     this.combatCallbacks.onLabContact = this.matchMode === 'training' ? (attacker, defender, contact) => {
@@ -3133,6 +3195,10 @@ export class BattleGame {
     this.remoteMoveVec.set(0, 0, 0);
     this.remoteBlocking = false;
     this.remoteLockedOn = true;
+    this.remoteP1MoveVec.set(0, 0, 0);
+    this.remoteP1Blocking = false;
+    this.remoteP1GlideHeld = false;
+    this.remoteP1LockedOn = true;
     this.netSyncAccum = 0;
     this.pingAccum = 0;
     this.netSeq = 0;
@@ -3226,16 +3292,24 @@ export class BattleGame {
     );
     this.updateTowerConditionHud();
     if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = 'LOCK-ON: ON';
-    const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest';
+    const isOnline = this.matchMode === 'online_host' || this.matchMode === 'online_guest' || this.matchMode === 'online_spectator';
     this.hud.netPingPill?.classList.toggle('hidden', !isOnline);
     this.trainingPanelVisible = false;
     this.syncTrainingPanel();
-    document.getElementById('hud')?.classList.toggle('guest-view', this.matchMode === 'online_guest');
+    const hudRoot = document.getElementById('hud');
+    hudRoot?.classList.toggle('guest-view', this.localFighterSlot === 1);
+    hudRoot?.classList.toggle('spectator-view', this.isSpectatorView);
     if (this.matchMode === 'training') {
       this.p2.setBlocking(this.dummyMode === 'block');
     }
     this.hud.cinematicBanner?.classList.add('hidden');
     this.hud.comboDisplay?.classList.add('hidden');
+    // Reset limpo entre lutas da série: Host envia estado inicial completo imediatamente
+    if (this.matchMode === 'online_host' && this.net) {
+      const initialPayload = this.createStateSyncPayload();
+      this.net.send({ type: 'state_sync', ...initialPayload });
+      this.net.broadcastSpectators?.({ type: 'state_sync', ...initialPayload });
+    }
   }
 
   public stopMatch() {
@@ -3271,6 +3345,7 @@ export class BattleGame {
     this.hud.cinematicBanner?.classList.add('hidden');
     this.hud.trainingPanel?.classList.add('hidden');
     document.getElementById('training-toggle')?.classList.add('hidden');
+    document.getElementById('spectator-live-badge')?.classList.add('hidden');
     this.hud.netPingPill?.classList.add('hidden');
   }
 
@@ -3529,7 +3604,7 @@ export class BattleGame {
     }
 
     if (this.matchMode === 'online_host' && this.net) {
-      this.net.send({ type: 'event_round', text, color, soundKind });
+      this.sendHostRelay({ type: 'event_round', text, color, soundKind });
     }
   }
 
@@ -3644,7 +3719,7 @@ export class BattleGame {
           ? `${winner.config.name} (P1 HOST) VENCE!`
           : `${winner.config.name} (P2) VENCE!`;
     if (this.matchMode === 'online_host' && this.net) {
-      this.net.send({ type: 'event_ko', winner: label, subtitle, winnerSlot });
+      this.sendHostRelay({ type: 'event_ko', winner: label, subtitle, winnerSlot }, true);
     }
     if (this.koTimeoutId !== null) clearTimeout(this.koTimeoutId);
     this.koTimeoutId = window.setTimeout(() => {
@@ -4091,9 +4166,36 @@ export class BattleGame {
       return;
     }
 
-    // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera (adapts to P2 when Online Guest!)
-    const myFighter = this.matchMode === 'online_guest' ? this.p2 : this.p1;
-    const oppFighter = this.matchMode === 'online_guest' ? this.p1 : this.p2;
+    // Spectator broadcast camera: neutral side-flank framing both fighters smoothly
+    if (this.isSpectatorView) {
+      const p1Pos = this.p1.rig.root.position;
+      const p2Pos = this.p2.rig.root.position;
+      const midX = (p1Pos.x + p2Pos.x) * 0.5;
+      const midY = (p1Pos.y + p2Pos.y) * 0.5 + 1.85;
+      const midZ = (p1Pos.z + p2Pos.z) * 0.5;
+      const dx = p2Pos.x - p1Pos.x;
+      const dz = p2Pos.z - p1Pos.z;
+      const sep = Math.max(2, Math.hypot(dx, dz));
+      const nx = -dz / sep;
+      const nz = dx / sep;
+      const dist = THREE.MathUtils.clamp(sep * 1.05 + 8.6, 11.5, 21);
+      const height = THREE.MathUtils.clamp(3.8 + sep * 0.14, 4.0, 7.2);
+      this._desiredPos.set(midX + nx * dist, Math.max(2.6, midY + height - 1.2), midZ + nz * dist);
+      this.clampCameraToArena(this._desiredPos);
+      this._lookTarget.set(midX, midY, midZ);
+      this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-7 * dt));
+      this.camLookTarget.lerp(this._lookTarget, 1 - Math.exp(-10 * dt));
+      if (Math.abs(this.camera.fov - 50) > 0.15) {
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 50, 1 - Math.exp(-6 * dt));
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.lookAt(this.camLookTarget);
+      return;
+    }
+
+    // Storm 4 / Battlegrounds Over-the-shoulder Dynamic Lock-on Camera (adapts to P2 when local slot is 1!)
+    const myFighter = this.localFighterSlot === 1 ? this.p2 : this.p1;
+    const oppFighter = myFighter === this.p1 ? this.p2 : this.p1;
     const myPosition = myFighter.rig.root.position;
     const oppPosition = oppFighter.rig.root.position;
     let wallCompression = 0;
@@ -4729,43 +4831,77 @@ export class BattleGame {
     if (!this.p1.awakened && !this.p2.awakened && this.roundTransitionTimer <= 0) {
       sound.setBgmMode('battle');
     }
-    if (this.p1.gyro) {
-      this.p1.gyro.held = this.keys.has(this.keybinds.skill1) && !this.labRecording.isRecording;
-      this.guideDirection(this.p1.gyro.aim);
-    }
-    const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
-    const p1HoldingBlock = !this.labRecording.isRecording && this.roundTransitionTimer <= 0 && this.keys.has(this.keybinds.block);
-    if (p1HoldingBlock && !this.p1.isBlocking && this.p1.canAct()) {
-      // Hold-to-block responsivo: ao segurar guarda durante ataque/skill/hitstun, entra em bloqueio normal no 1º frame livre (sem Parry gratuito)
-      this.p1.setBlocking(true, false);
-    }
-    this.p1.glideHeld = !this.labRecording.isRecording && this.keys.has(this.keybinds.jump);
-    this.p1.move(playerMove, dt, this.p2, this.lockedOn);
-    if (this.matchMode === 'ai') {
-      if (this.roundTransitionTimer > 0) {
-        // IA apenas se reposiciona / circula durante a contagem regressiva
-        const toP1 = this._v1.subVectors(this.p1.position, this.p2.position).setY(0);
-        const d = toP1.length();
-        if (d > 0.01) toP1.divideScalar(d);
-        const strafe = this._v2.set(-toP1.z, 0, toP1.x).multiplyScalar(0.6);
-        if (d > 9) strafe.addScaledVector(toP1, 0.7);
-        else if (d < 5) strafe.addScaledVector(toP1, -0.5);
-        this.p2.move(strafe, dt, this.p1, true);
-      } else {
-        const tower = this.activeTowerRules;
-        this.ai?.update(dt, this.p2, this.p1, this.vfx, cb, {
-          avoidance: tower ? this.towerHazards.avoidanceDirection(this.p2.position, this.p2.arenaRadius) : null,
-          tryBreaker: () => this.summonAssist(1),
-          tryAcademyAssist: tower?.towerId === ACADEMY_TOWER_ID && this.assistCharges[1] > 0 &&
-            this.academyAssistStacks[1] < ACADEMY_MAX_ASSIST_STACKS ? () => this.summonAssist(1) : undefined,
-        });
-      }
-    } else if (this.matchMode === 'online_host') {
+    if (this.matchMode === 'online_host' && this.localFighterSlot === null) {
+      // Host is spectating: both fighters are driven by remote inputs
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
+      this._moveDir.copy(this.remoteP1MoveVec);
+      if (this.mirrorMovementInverted) this._moveDir.negate();
+      this.p1.move(this._moveDir, dt, this.p2, this.remoteP1LockedOn);
+
       this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
       this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
       this._remoteMoveCopy.copy(this.remoteMoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
       this.p2.move(this._remoteMoveCopy, dt, this.p1, this.remoteLockedOn);
+    } else if (this.matchMode === 'online_host' && this.localFighterSlot === 1) {
+      // Host swapped into P2 slot: remote drives P1, local drives P2
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
+      this._remoteMoveCopy.copy(this.remoteP1MoveVec);
+      if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
+      this.p1.move(this._remoteMoveCopy, dt, this.p2, this.remoteP1LockedOn);
+
+      if (this.p2.gyro) {
+        this.p2.gyro.held = this.keys.has(this.keybinds.skill1);
+        this.guideDirection(this.p2.gyro.aim);
+      }
+      const p2Move = this.getMoveVector();
+      const p2HoldingBlock = this.roundTransitionTimer <= 0 && this.keys.has(this.keybinds.block);
+      if (p2HoldingBlock && !this.p2.isBlocking && this.p2.canAct()) {
+        this.p2.setBlocking(true, false);
+      }
+      this.p2.glideHeld = this.keys.has(this.keybinds.jump);
+      this.p2.move(p2Move, dt, this.p1, this.lockedOn);
+    } else {
+      if (this.p1.gyro) {
+        this.p1.gyro.held = this.keys.has(this.keybinds.skill1) && !this.labRecording.isRecording;
+        this.guideDirection(this.p1.gyro.aim);
+      }
+      const playerMove = this.labRecording.isRecording ? this._moveDir.set(0, 0, 0) : this.getMoveVector();
+      const p1HoldingBlock = !this.labRecording.isRecording && this.roundTransitionTimer <= 0 && this.keys.has(this.keybinds.block);
+      if (p1HoldingBlock && !this.p1.isBlocking && this.p1.canAct()) {
+        // Hold-to-block responsivo: ao segurar guarda durante ataque/skill/hitstun, entra em bloqueio normal no 1º frame livre (sem Parry gratuito)
+        this.p1.setBlocking(true, false);
+      }
+      this.p1.glideHeld = !this.labRecording.isRecording && this.keys.has(this.keybinds.jump);
+      this.p1.move(playerMove, dt, this.p2, this.lockedOn);
+      if (this.matchMode === 'ai') {
+        if (this.roundTransitionTimer > 0) {
+          // IA apenas se reposiciona / circula durante a contagem regressiva
+          const toP1 = this._v1.subVectors(this.p1.position, this.p2.position).setY(0);
+          const d = toP1.length();
+          if (d > 0.01) toP1.divideScalar(d);
+          const strafe = this._v2.set(-toP1.z, 0, toP1.x).multiplyScalar(0.6);
+          if (d > 9) strafe.addScaledVector(toP1, 0.7);
+          else if (d < 5) strafe.addScaledVector(toP1, -0.5);
+          this.p2.move(strafe, dt, this.p1, true);
+        } else {
+          const tower = this.activeTowerRules;
+          this.ai?.update(dt, this.p2, this.p1, this.vfx, cb, {
+            avoidance: tower ? this.towerHazards.avoidanceDirection(this.p2.position, this.p2.arenaRadius) : null,
+            tryBreaker: () => this.summonAssist(1),
+            tryAcademyAssist: tower?.towerId === ACADEMY_TOWER_ID && this.assistCharges[1] > 0 &&
+              this.academyAssistStacks[1] < ACADEMY_MAX_ASSIST_STACKS ? () => this.summonAssist(1) : undefined,
+          });
+        }
+      } else if (this.matchMode === 'online_host') {
+        this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+        this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
+        this._remoteMoveCopy.copy(this.remoteMoveVec);
+        if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
+        this.p2.move(this._remoteMoveCopy, dt, this.p1, this.remoteLockedOn);
+      }
     }
     if (this.activeTowerRules?.magnetism && this.roundTransitionTimer <= 0) {
       const midpointX = (this.p1.position.x + this.p2.position.x) * 0.5;
@@ -4802,6 +4938,14 @@ export class BattleGame {
         }
       }
     }
+    if (this.bufferedAssistTimer) {
+      for (const side of [0, 1] as const) {
+        if (this.bufferedAssistTimer[side] > 0) {
+          this.bufferedAssistTimer[side] = Math.max(0, this.bufferedAssistTimer[side] - dt);
+          if (this.summonAssist(side, false)) this.bufferedAssistTimer[side] = 0;
+        }
+      }
+    }
     this.rechargeAssists(dt);
     this.updateAssists(dt);
     this.vfx.updateProjectiles(dt);
@@ -4818,18 +4962,20 @@ export class BattleGame {
       }
     }
 
-    // Host broadcasts authoritative state snapshot at ~30Hz with sequence number & projectile velocities
+    // Host broadcasts authoritative state snapshot at ~30Hz to fighters, and 24Hz fire-and-forget to spectators
     if (this.matchMode === 'online_host' && this.net) {
       this.netSyncAccum += dt;
       if (this.netSyncAccum >= 0.033) {
         this.netSyncAccum = 0;
-        this.net.send({ type: 'state_sync', ...this.createStateSyncPayload() });
+        const payload = this.createStateSyncPayload();
+        this.net.send({ type: 'state_sync', ...payload });
+        this.net.sendSpectatorStateSync?.(payload);
       }
     }
   }
 
   private renderLocalFighterPositions(alpha: number) {
-    if (this.matchMode === 'online_guest' || !this.localRenderReady || !this.p1 || !this.p2) return;
+    if (this.isRemoteMirror || !this.localRenderReady || !this.p1 || !this.p2) return;
     for (const slot of [0, 1] as const) {
       const fighter = slot === 0 ? this.p1 : this.p2;
       const previousPosition = this.previousRenderPositions[slot];
@@ -4896,6 +5042,19 @@ export class BattleGame {
       dt *= cinematicSpeed;
     }
 
+    // Contabiliza hold de Q em tempo real (inclusive durante hitstop) para Switch Combo responsivo
+    if (this.running && this.p1 && this.p2 && !this.matchEnded && !this.isSpectatorView &&
+      this.assistHoldActive && !this.assistHoldConsumed && !this.onlineDisconnectPaused && this.roundTransitionTimer <= 0) {
+      this.assistHoldElapsed += frameDt;
+      if (this.assistHoldElapsed >= ASSIST_HOLD_SWITCH_SECONDS) {
+        this.assistHoldConsumed = true;
+        this.assistHoldActive = false;
+        const localSide: 0 | 1 = this.localFighterSlot === 1 ? 1 : 0;
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
+        else this.switchLeader(localSide);
+      }
+    }
+
     if (this.hitstopTimer > 0 && dt > 0) {
       const paused = step ? dt : Math.min(this.hitstopTimer, dt);
       this.hitstopTimer = Math.max(0, this.hitstopTimer - paused);
@@ -4911,15 +5070,6 @@ export class BattleGame {
     }
 
     if (this.running && this.p1 && this.p2 && !this.matchEnded) {
-      if (this.assistHoldActive && !this.assistHoldConsumed && !this.onlineDisconnectPaused && this.roundTransitionTimer <= 0) {
-        this.assistHoldElapsed += dt;
-        if (this.assistHoldElapsed >= ASSIST_HOLD_SWITCH_SECONDS) {
-          this.assistHoldConsumed = true;
-          this.assistHoldActive = false;
-          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
-          else this.switchLeader(0);
-        }
-      }
       if ((this.matchMode === 'online_host' || this.matchMode === 'online_guest') && this.net) {
         this.pingAccum += dt;
         if (this.pingAccum >= 1.0) {
@@ -4928,12 +5078,14 @@ export class BattleGame {
         }
       }
 
-      if (this.matchMode === 'online_guest') {
-        // Guest streams movement & block to Host at ~30Hz and renders smoothly interpolated state
-        this.netSyncAccum += dt;
-        if (this.netSyncAccum >= 0.033 && this.net) {
-          this.netSyncAccum = 0;
-          this.sendGuestInputNow();
+      if (this.isRemoteMirror) {
+        // Guest streams movement & block to Host at ~30Hz; Spectator only interpolates smoothly
+        if (this.matchMode === 'online_guest') {
+          this.netSyncAccum += dt;
+          if (this.netSyncAccum >= 0.033 && this.net) {
+            this.netSyncAccum = 0;
+            this.sendGuestInputNow();
+          }
         }
         this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
         this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);

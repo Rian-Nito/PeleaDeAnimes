@@ -3544,3 +3544,294 @@ kbd {
   white-space: pre-wrap;
   pointer-events: none;
 }
+
+/* ===== MODO TORNEIO, TRAVA DE PERSONAGEM & COLA RÁPIDA DE CONTROLES ===== */
+.ui-svg-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  flex-shrink: 0;
+}
+
+.online-btn.tournament-btn {
+  background: linear-gradient(135deg, #b45309 0%, #d97706 100%);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fffbeb;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.online-btn.tournament-btn:hover {
+  filter: brightness(1.09);
+}
+
+.online-btn.quick-controls-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  background: rgba(18, 22, 30, 0.88);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #e5e7eb;
+  font-size: 11px;
+}
+
+.online-btn.quick-controls-toggle[aria-expanded='true'] {
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.tournament-lobby-bar {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(12, 15, 22, 0.92);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tournament-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tournament-format-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tournament-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #f59e0b;
+  margin-right: 4px;
+}
+
+.tournament-fmt-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(24, 28, 38, 0.9);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.tournament-fmt-btn.active {
+  background: #f59e0b;
+  border-color: #fde68a;
+  color: #111318;
+}
+
+.tournament-fmt-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.tournament-series-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tournament-series-pill {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  color: #f8fafc;
+}
+
+.tournament-reset-btn {
+  padding: 4px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border-radius: 4px;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  background: rgba(127, 29, 29, 0.55);
+  color: #fecaca;
+  cursor: pointer;
+}
+
+.tournament-reset-btn:hover {
+  background: rgba(185, 28, 28, 0.72);
+}
+
+.tournament-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tournament-slot-col {
+  background: rgba(20, 24, 33, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tournament-slot-col.slot-p1 {
+  border-left: 3px solid #38bdf8;
+}
+
+.tournament-slot-col.slot-p2 {
+  border-left: 3px solid #f43f5e;
+}
+
+.tournament-slot-col.slot-spectator {
+  border-left: 3px solid #f59e0b;
+}
+
+.tournament-slot-title {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tournament-peer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  color: #f1f5f9;
+}
+
+.tournament-peer-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tournament-peer-actions {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.tournament-move-btn {
+  padding: 2px 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 20, 28, 0.9);
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.tournament-move-btn:hover {
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.tournament-slot-empty {
+  font-size: 11px;
+  color: #64748b;
+  font-style: italic;
+  padding: 4px 2px;
+}
+
+.char-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(245, 158, 11, 0.72);
+  background: rgba(120, 53, 15, 0.55);
+  color: #fef3c7;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+}
+
+.lobby-quick-controls {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 13, 20, 0.92);
+}
+
+.quick-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 6px;
+}
+
+.qc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+
+.qc-label {
+  color: #94a3b8;
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.qc-key {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #1c222e;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fef3c7;
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.ko-series-banner {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 5px 14px;
+  border-radius: 4px;
+  border: 1px solid #f59e0b;
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.92), rgba(217, 119, 6, 0.92));
+  color: #fffbeb;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 780px) {
+  .tournament-slots-grid {
+    grid-template-columns: 1fr;
+  }
+}

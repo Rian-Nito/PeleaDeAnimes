@@ -204,6 +204,7 @@ export interface MatchConfig {
   p2AssistId?: FighterId;
   difficulty: Difficulty;
   mode?: MatchMode;
+  localFighterSlot?: 0 | 1 | null;
   p1Loadout?: FighterLoadout; p2Loadout?: FighterLoadout;
   towerRules?: ActiveTowerStageRules;
 }
@@ -461,6 +462,6 @@ export type ActionState =
   | 'grab'
   | 'captured';
 
-export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest';
+export type MatchMode = 'ai' | 'training' | 'online_host' | 'online_guest' | 'online_spectator';
 
 export type TrainingDummyMode = 'stand' | 'block' | 'block_after_hit' | 'counter' | 'attack' | 'jump' | 'parry' | 'backdash';

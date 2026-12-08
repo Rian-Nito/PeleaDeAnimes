@@ -522,3 +522,32 @@
   background: radial-gradient(circle at 33% 28%, #e2ffea, #6cddac 43%, #247857 78%);
   box-shadow: 0 0 6px #56d69a88;
 }
+
+/* ===== MODO ESPECTADOR & PLACAR DE TORNEIO NO HUD ===== */
+.spectator-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(245, 158, 11, 0.72);
+  background: rgba(14, 17, 24, 0.88);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.11em;
+}
+
+.spectator-live-badge .spec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+}
+
+#hud.spectator-view #touch-controls-layer,
+#hud.spectator-view .skills-bar,
+#hud.spectator-view #lockon-indicator {
+  display: none !important;
+}

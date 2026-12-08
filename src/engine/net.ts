@@ -4,6 +4,7 @@ import Peer, { DataConnection } from 'peerjs';
 import { ActionState, ChargeTier, CombatToastCue, ComboRoute, FighterId, FighterLoadout, FighterSkin, GrabPhase, UltimateSelection } from '../types';
 import type { PowerVisualSelection } from '../cosmetics/powerCatalog';
 import type { VoidOrbSnapshot } from '../towers/arenaHazards';
+import type { TournamentSlot, TournamentState } from './tournament';
 
 export type NetRole = 'none' | 'host' | 'guest';
 
@@ -175,9 +176,22 @@ export type FxEventPayload = {
 };
 
 export type NetMessage =
-  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; assistId?: FighterId; loadout?: FighterLoadout }
+  | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; assistId?: FighterId; loadout?: FighterLoadout; side?: 'p1' | 'p2' }
   | { type: 'lobby_ready'; ready: boolean }
   | { type: 'lobby_rematch_request' }
+  | {
+      type: 'tournament_state';
+      state: TournamentState;
+      yourId?: string;
+      p1?: FighterId;
+      p2?: FighterId;
+      p1Skin?: FighterSkin;
+      p2Skin?: FighterSkin;
+      p1AssistId?: FighterId;
+      p2AssistId?: FighterId;
+    }
+  | { type: 'tournament_return_lobby'; state: TournamentState }
+  | { type: 'room_rejected'; reason: string }
   | {
       type: 'start_match';
       p1: FighterId;
@@ -188,8 +202,9 @@ export type NetMessage =
       p2AssistId?: FighterId;
       p1Loadout?: FighterLoadout;
       p2Loadout?: FighterLoadout;
+      tournament?: TournamentState;
     }
-  | { type: 'guest_input'; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
+  | { type: 'guest_input'; slot?: 0 | 1; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
   | ({ type: 'reconnect_sync'; kirin?: KirinCinematicSnapshot } & StateSyncPayload)
   | { type: 'reconnect_ack' }
@@ -217,6 +232,18 @@ export type NetMessage =
   | ({ type: 'event_fx' } & FxEventPayload);
 
 const ROOM_PREFIX = 'ab3d-storm-';
+const SPECTATOR_CHANNEL_LABEL = 'spectator-stream';
+const SPECTATOR_SYNC_MIN_INTERVAL_MS = 42; // ~24 Hz cap for spectator snapshots
+const SPECTATOR_MAX_BUFFERED_BYTES = 65536;
+const MAX_TOURNAMENT_REMOTE_PEERS = 4; // Host + up to 4 remotes = 2 fighters + 3 spectators
+
+interface RemotePeerChannel {
+  id: string;
+  reliableConn: DataConnection;
+  spectatorConn: DataConnection | null;
+  slot: TournamentSlot;
+  lastPongAt: number;
+}
 
 const PEER_OPTIONS = {
   config: {
@@ -241,6 +268,9 @@ function generateRoomCode(): string {
 export class NetManager {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private spectatorInboundConn: DataConnection | null = null;
+  private remotePeers = new Map<string, RemotePeerChannel>();
+  private lastSpectatorSyncAt = 0;
   private lobbyPingTimer: number | null = null;
   private connectTimeout: number | null = null;
   private reconnectTimeout: number | null = null;
@@ -252,6 +282,8 @@ export class NetManager {
   private lastPongAt = 0;
 
   public role: NetRole = 'none';
+  public tournamentMode = false;
+  public localPeerId = 'host';
   public roomCode = '';
   public connected = false;
   public rttMs = 0;
@@ -260,7 +292,9 @@ export class NetManager {
 
   public onStatus: (text: string, isReady?: boolean) => void = () => { };
   public onPingUpdate: (rttMs: number) => void = () => { };
-  public onMessage: (msg: NetMessage) => void = () => { };
+  public onMessage: (msg: NetMessage, fromPeerId?: string) => void = () => { };
+  public onPeerJoin: (peerId: string) => void = () => { };
+  public onPeerLeave: (peerId: string, wasActiveFighter: boolean) => void = () => { };
   public onConnectionLost: () => void = () => { };
   public onConnectionRestored: () => void = () => { };
   public onDisconnect: () => void = () => { };
@@ -342,20 +376,29 @@ export class NetManager {
     }, 1000);
   }
 
-  public createRoom() {
+  public createRoom(options?: { tournament?: boolean }) {
     this.disconnect();
     this.role = 'host';
+    this.tournamentMode = options?.tournament === true;
+    this.localPeerId = 'host';
     this.roomCode = generateRoomCode();
-    this.onStatus('Criando sala...', false);
+    this.onStatus(this.tournamentMode ? 'Criando sala de torneio...' : 'Criando sala...', false);
 
     const peer = new Peer(ROOM_PREFIX + this.roomCode, PEER_OPTIONS);
     this.peer = peer;
 
     peer.on('open', () => {
-      this.onStatus(`Sala criada! Código: ${this.roomCode} — Aguardando amigo...`, false);
+      const label = this.tournamentMode
+        ? `Sala de Torneio criada! Código: ${this.roomCode} — Aguardando jogadores e espectadores...`
+        : `Sala criada! Código: ${this.roomCode} — Aguardando amigo...`;
+      this.onStatus(label, false);
     });
 
     peer.on('connection', (conn) => {
+      if (this.tournamentMode) {
+        this.handleTournamentIncomingConnection(conn);
+        return;
+      }
       if (this.conn?.open) {
         conn.close();
         return;
@@ -372,6 +415,132 @@ export class NetManager {
     peer.on('error', (err) => {
       this.onStatus(`Erro de conexão: ${err.type}`, false);
     });
+  }
+
+  private handleTournamentIncomingConnection(conn: DataConnection) {
+    if (conn.label === SPECTATOR_CHANNEL_LABEL) {
+      const existing = this.remotePeers.get(conn.peer);
+      if (!existing) {
+        conn.close();
+        return;
+      }
+      existing.spectatorConn = conn;
+      conn.on('close', () => {
+        if (existing.spectatorConn === conn) existing.spectatorConn = null;
+      });
+      conn.on('error', () => {
+        if (existing.spectatorConn === conn) existing.spectatorConn = null;
+      });
+      return;
+    }
+
+    if (!this.remotePeers.has(conn.peer) && this.remotePeers.size >= MAX_TOURNAMENT_REMOTE_PEERS) {
+      conn.on('open', () => {
+        conn.send({ type: 'room_rejected', reason: 'Sala de torneio cheia (2 lutadores + 3 espectadores).' } satisfies NetMessage);
+        window.setTimeout(() => conn.close(), 120);
+      });
+      return;
+    }
+
+    const entry: RemotePeerChannel = {
+      id: conn.peer,
+      reliableConn: conn,
+      spectatorConn: this.remotePeers.get(conn.peer)?.spectatorConn ?? null,
+      slot: this.remotePeers.get(conn.peer)?.slot ?? 'spectator',
+      lastPongAt: Date.now(),
+    };
+    this.remotePeers.set(conn.peer, entry);
+
+    conn.on('open', () => {
+      if (this.remotePeers.get(conn.peer)?.reliableConn !== conn) return;
+      const restored = this.reconnecting;
+      this.connected = this.remotePeers.size > 0;
+      entry.lastPongAt = Date.now();
+      if (restored && (entry.slot === 'p1' || entry.slot === 'p2')) {
+        this.reconnecting = false;
+        this.reconnectPending = true;
+        this.remotePeerUnavailable = false;
+        this.clearReconnectTimers();
+        this.onConnectionRestored();
+      }
+      this.onPeerJoin(conn.peer);
+      this.onStatus(`Sala de Torneio ${this.roomCode} • ${this.remotePeers.size + 1} participantes conectados.`, true);
+    });
+
+    conn.on('data', (data) => {
+      if (this.remotePeers.get(conn.peer)?.reliableConn !== conn) return;
+      if (data && typeof data === 'object' && 'type' in data) {
+        const msg = data as NetMessage;
+        if (msg.type === 'ping') {
+          if (conn.open) conn.send({ type: 'pong', t: msg.t } satisfies NetMessage);
+          return;
+        }
+        if (msg.type === 'pong') {
+          entry.lastPongAt = Date.now();
+          const sample = Math.max(1, Math.round(performance.now() - msg.t));
+          this.rttMs = this.rttMs === 0 ? sample : Math.round(this.rttMs * 0.7 + sample * 0.3);
+          this.onPingUpdate(this.rttMs);
+          return;
+        }
+        this.onMessage(msg, conn.peer);
+      }
+    });
+
+    const handlePeerDrop = () => {
+      const current = this.remotePeers.get(conn.peer);
+      if (!current || current.reliableConn !== conn) return;
+      const wasActiveFighter = current.slot === 'p1' || current.slot === 'p2';
+      current.spectatorConn?.close();
+      this.remotePeers.delete(conn.peer);
+      this.connected = this.remotePeers.size > 0;
+      this.onPeerLeave(conn.peer, wasActiveFighter);
+      // Only pause/reconnect if an active fighter disconnected; spectators NEVER pause the match
+      if (wasActiveFighter) {
+        this.startReconnectWindow();
+      }
+    };
+
+    conn.on('close', handlePeerDrop);
+    conn.on('error', handlePeerDrop);
+  }
+
+  public ensureSpectatorChannel() {
+    if (this.role !== 'guest' || !this.peer || !this.peer.open || !this.roomCode) return;
+    if (this.spectatorInboundConn?.open) return;
+    const specConn = this.peer.connect(ROOM_PREFIX + this.roomCode, {
+      reliable: false,
+      label: SPECTATOR_CHANNEL_LABEL,
+    });
+    this.spectatorInboundConn = specConn;
+    specConn.on('data', (data) => {
+      if (this.spectatorInboundConn !== specConn) return;
+      if (data && typeof data === 'object' && 'type' in data) {
+        this.onMessage(data as NetMessage, 'host');
+      }
+    });
+    specConn.on('close', () => {
+      if (this.spectatorInboundConn === specConn) this.spectatorInboundConn = null;
+    });
+    specConn.on('error', () => {
+      if (this.spectatorInboundConn === specConn) this.spectatorInboundConn = null;
+    });
+  }
+
+  public setPeerSlot(peerId: string, slot: TournamentSlot) {
+    const entry = this.remotePeers.get(peerId);
+    if (entry) entry.slot = slot;
+  }
+
+  public getConnectedPeerIds(): string[] {
+    return [...this.remotePeers.keys()];
+  }
+
+  public hasActiveRemoteFighter(): boolean {
+    if (!this.tournamentMode) return this.connected;
+    for (const peer of this.remotePeers.values()) {
+      if ((peer.slot === 'p1' || peer.slot === 'p2') && peer.reliableConn.open) return true;
+    }
+    return false;
   }
 
   public joinRoom(codeRaw: string) {
@@ -407,7 +576,8 @@ export class NetManager {
       }
     }, 12000);
 
-    peer.on('open', () => {
+    peer.on('open', (peerId) => {
+      this.localPeerId = peerId;
       const conn = peer.connect(ROOM_PREFIX + code, { reliable: true });
       this.setupConnection(conn);
     });
@@ -511,21 +681,73 @@ export class NetManager {
     this.sendRaw({ type: 'ping', t: performance.now() });
   }
 
-  private sendRaw(msg: NetMessage) {
-    const connection = this.conn;
-    if (!connection || !this.connected) return;
+  private sendOnConnection(connection: DataConnection | null, msg: NetMessage, checkBackpressure = false) {
+    if (!connection || connection.open === false) return;
+    if (checkBackpressure) {
+      const dc = (connection as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+      if (dc && dc.bufferedAmount > SPECTATOR_MAX_BUFFERED_BYTES) return;
+    }
     if (this.simulatedLatencyMs > 0) {
       const delay = this.simulatedLatencyMs * 0.5;
       setTimeout(() => {
-        if (this.conn === connection && this.connected) connection.send(msg);
+        if (connection.open !== false && (this.tournamentMode || (this.conn === connection && this.connected))) {
+          connection.send(msg);
+        }
       }, delay);
     } else {
       connection.send(msg);
     }
   }
 
+  private sendRaw(msg: NetMessage) {
+    if (this.role === 'host' && this.tournamentMode) {
+      for (const peer of this.remotePeers.values()) {
+        if (peer.slot === 'p1' || peer.slot === 'p2') {
+          this.sendOnConnection(peer.reliableConn, msg);
+        }
+      }
+      return;
+    }
+    const connection = this.conn;
+    if (!connection || !this.connected) return;
+    this.sendOnConnection(connection, msg);
+  }
+
   public send(msg: NetMessage) {
     this.sendRaw(msg);
+  }
+
+  public sendToPeer(peerId: string, msg: NetMessage) {
+    const peer = this.remotePeers.get(peerId);
+    if (!peer) return;
+    this.sendOnConnection(peer.reliableConn, msg);
+  }
+
+  public broadcastControl(msg: NetMessage) {
+    if (this.role === 'host' && this.tournamentMode) {
+      for (const peer of this.remotePeers.values()) {
+        this.sendOnConnection(peer.reliableConn, msg);
+      }
+      return;
+    }
+    this.sendRaw(msg);
+  }
+
+  public broadcastSpectators(msg: NetMessage) {
+    if (this.role !== 'host' || !this.tournamentMode) return;
+    for (const peer of this.remotePeers.values()) {
+      if (peer.slot !== 'spectator') continue;
+      // Prefer unreliable unordered channel (ordered: false, maxRetransmits: 0); fire-and-forget with backpressure cap
+      const target = peer.spectatorConn?.open ? peer.spectatorConn : peer.reliableConn;
+      this.sendOnConnection(target, msg, true);
+    }
+  }
+
+  public sendSpectatorStateSync(payload: StateSyncPayload, nowMs = performance.now()) {
+    if (this.role !== 'host' || !this.tournamentMode) return;
+    if (nowMs - this.lastSpectatorSyncAt < SPECTATOR_SYNC_MIN_INTERVAL_MS) return;
+    this.lastSpectatorSyncAt = nowMs;
+    this.broadcastSpectators({ type: 'state_sync', ...payload });
   }
 
   public confirmReconnect() {
@@ -544,12 +766,24 @@ export class NetManager {
     this.reconnectDeadline = 0;
     this.connected = false;
     this.role = 'none';
+    this.tournamentMode = false;
+    this.localPeerId = 'host';
     this.roomCode = '';
     this.rttMs = 0;
+    this.lastSpectatorSyncAt = 0;
     if (this.lobbyPingTimer !== null) {
       window.clearInterval(this.lobbyPingTimer);
       this.lobbyPingTimer = null;
     }
+    if (this.spectatorInboundConn) {
+      this.spectatorInboundConn.close();
+      this.spectatorInboundConn = null;
+    }
+    for (const peer of this.remotePeers.values()) {
+      peer.spectatorConn?.close();
+      peer.reliableConn.close();
+    }
+    this.remotePeers.clear();
     if (this.conn) {
       this.conn.close();
       this.conn = null;

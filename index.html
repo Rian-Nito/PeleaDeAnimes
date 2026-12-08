@@ -140,22 +140,47 @@
         <!-- ONLINE ROOM BAR (hidden unless ONLINE mode) -->
         <div id="online-panel" class="online-panel hidden">
           <div class="online-actions">
-            <button id="btn-create-room" class="online-btn primary">CRIAR SALA</button>
+            <button id="btn-create-room" class="online-btn primary" type="button">CRIAR SALA 1V1</button>
+            <button id="btn-create-tournament" class="online-btn tournament-btn" type="button">CRIAR TORNEIO</button>
             <div class="room-code-display hidden" id="room-code-box">
               <span>SALA:</span>
               <strong id="room-code-value">-----</strong>
-              <button id="btn-copy-code" class="copy-btn">CÓDIGO</button>
-              <button id="btn-copy-link" class="copy-btn link-btn">LINK CONVITE</button>
+              <button id="btn-copy-code" class="copy-btn" type="button">CÓDIGO</button>
+              <button id="btn-copy-link" class="copy-btn link-btn" type="button">LINK CONVITE</button>
             </div>
             <span class="online-sep">OU</span>
             <input id="input-room-code" class="room-input" type="text" maxlength="64" placeholder="CÓDIGO OU LINK" />
-            <button id="btn-join-room" class="online-btn">ENTRAR</button>
-            <button id="btn-leave-room" class="online-btn danger hidden">SAIR</button>
+            <button id="btn-join-room" class="online-btn" type="button">ENTRAR</button>
+            <button id="btn-leave-room" class="online-btn danger hidden" type="button">SAIR</button>
+            <button id="btn-quick-controls-toggle" class="online-btn quick-controls-toggle" type="button" aria-expanded="false" aria-controls="lobby-quick-controls-body">
+              <svg class="ui-svg-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6.5h1.5M7.25 6.5h1.5M10 6.5h1.5M4.5 9.5h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              <span>CONTROLES RÁPIDOS</span>
+            </button>
           </div>
           <div class="online-meta-row">
-            <span id="online-status" class="online-status">Crie uma sala ou cole o código/link do amigo para lutar
-              P2P!</span>
+            <span id="online-status" class="online-status">Crie uma sala ou cole o código/link do amigo para lutar P2P!</span>
             <span id="lobby-ping-badge" class="lobby-ping hidden">PING: --ms</span>
+          </div>
+
+          <!-- TOURNAMENT LOBBY BAR (hidden unless in Tournament room) -->
+          <div id="tournament-lobby-bar" class="tournament-lobby-bar hidden" aria-label="Configuração e slots do Torneio">
+            <div class="tournament-header-row">
+              <div class="tournament-format-group" role="group" aria-label="Formato da série">
+                <span class="tournament-kicker">MODO TORNEIO</span>
+                <button id="btn-format-ft2" class="tournament-fmt-btn active" data-format="ft2" type="button">FT2 (MD3)</button>
+                <button id="btn-format-ft3" class="tournament-fmt-btn" data-format="ft3" type="button">FT3 (MD5)</button>
+              </div>
+              <div class="tournament-series-status">
+                <span id="tournament-series-pill" class="tournament-series-pill">FT2 • P1 0 — 0 P2 • LUTA 1</span>
+                <button id="btn-tournament-reset" class="tournament-reset-btn hidden" type="button">RESETAR SÉRIE</button>
+              </div>
+            </div>
+            <div id="tournament-slots-grid" class="tournament-slots-grid"></div>
+          </div>
+
+          <!-- COLLAPSIBLE QUICK CONTROLS REFERENCE -->
+          <div id="lobby-quick-controls-body" class="lobby-quick-controls hidden" role="region" aria-label="Referência rápida de controles">
+            <div id="lobby-quick-controls-grid" class="quick-controls-grid"></div>
           </div>
         </div>
 
@@ -168,6 +193,10 @@
               <span class="fb-archetype" data-fb="archetype"></span>
             </header>
             <span class="fb-meta" id="p1-side-meta">VOCÊ • PADRÃO</span>
+            <span id="p1-lock-badge" class="char-lock-badge hidden">
+              <svg class="ui-svg-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+              <span>TRAVADO • VENCEDOR</span>
+            </span>
             <span id="p1-ready-pill" class="ready-pill ready hidden">ANFITRIÃO PRONTO ✓</span>
             <div class="fb-stats" data-fb="stats"></div>
             <div class="fb-chips" data-fb="chips" role="group" aria-label="Técnicas do jogador 1"></div>
@@ -202,6 +231,10 @@
               <span class="fb-archetype" data-fb="archetype"></span>
             </header>
             <span class="fb-meta" id="p2-side-meta">OPONENTE • PADRÃO</span>
+            <span id="p2-lock-badge" class="char-lock-badge hidden">
+              <svg class="ui-svg-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+              <span>TRAVADO • VENCEDOR</span>
+            </span>
             <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
             <div class="fb-stats" data-fb="stats"></div>
             <div class="fb-chips" data-fb="chips" role="group" aria-label="Técnicas do jogador 2"></div>
@@ -524,6 +557,7 @@
             <div class="tower-condition-details hidden" id="tower-condition-details" role="status"></div>
           </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
+          <div class="spectator-live-badge hidden" id="spectator-live-badge"><span class="spec-dot" aria-hidden="true"></span>MODO ESPECTADOR • AO VIVO</div>
           <div class="lockon-pill" id="lockon-indicator">TRAVAR MIRA: LIGADO</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
           <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
@@ -927,6 +961,7 @@
     <!-- KO / VICTORY OVERLAY -->
     <div id="ko-overlay" class="overlay hidden">
       <div class="ko-box">
+        <div class="ko-series-banner hidden" id="ko-series-banner">VITÓRIA DA SÉRIE • FT2</div>
         <div class="ko-tag" id="ko-tag">FINALIZAÇÃO!</div>
         <div class="ko-winner" id="ko-winner">GOJO VENCE!</div>
         <div class="ko-sub" id="ko-sub">Combate encerrado</div>

@@ -36,7 +36,7 @@ export const SUPPORT_TUNING = {
   activeDuration: 2.5,
   maxDistance: 26,
   chargeLimit: 2,
-  holdSwitchSeconds: 0.22,
+  holdSwitchSeconds: 0.16,
   switchNeutralCooldown: 1.6,
   switchComboCooldown: 2.0,
   switchNeutralRechargeDelay: 1.2,

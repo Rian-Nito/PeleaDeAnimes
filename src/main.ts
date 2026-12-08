@@ -20,6 +20,25 @@ import {
 } from './engine/settings';
 import { TouchControls } from './engine/touchControls';
 import { NetManager } from './engine/net';
+import {
+  addTournamentParticipant,
+  assignParticipantSlot,
+  createTournamentState,
+  formatSeriesHudLabel,
+  getParticipantBySlot,
+  getSpectators,
+  isSideCharacterLocked,
+  markTournamentMatchStarted,
+  MAX_TOURNAMENT_SPECTATORS,
+  recordTournamentGameResult,
+  removeTournamentParticipant,
+  resetTournamentSeries,
+  setParticipantReady,
+  setTournamentFormat,
+  TournamentFormat,
+  TournamentSlot,
+  TournamentState,
+} from './engine/tournament';
 import { sound } from './engine/audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
 import { getPortraitUrl } from './ui/portraits';
@@ -111,6 +130,8 @@ function initFullGame() {
   let awakenPreview = false;
   let selectedDiff: Difficulty = 'normal';
   let uiMode: 'ai' | 'training' | 'online' = 'ai';
+  let tournamentState: TournamentState | null = null;
+  let localTournamentPeerId = 'host';
   let guestReady = false;
   let armoryOpen = false;
   let activeMenuPanel: 'armory' | 'towers' | 'keybinds' | null = null;
@@ -238,9 +259,14 @@ function initFullGame() {
     if (titleFillEl) titleFillEl.style.width = `${info.pct}%`;
     setText('title-prog-meta', `${info.currentXp} / ${info.nextLevelXp} XP • ${progression.totalWins} Vitórias`);
 
-    setText('menu-p1-wins', String(sessionScore.p1Wins));
-    setText('menu-p2-wins', String(sessionScore.p2Wins));
-    setText('hud-score-pill', `P1 ${sessionScore.p1Wins} — ${sessionScore.p2Wins} P2`);
+    setText('menu-p1-wins', String(tournamentState?.enabled ? tournamentState.p1Wins : sessionScore.p1Wins));
+    setText('menu-p2-wins', String(tournamentState?.enabled ? tournamentState.p2Wins : sessionScore.p2Wins));
+    setText(
+      'hud-score-pill',
+      tournamentState?.enabled
+        ? formatSeriesHudLabel(tournamentState)
+        : `P1 ${sessionScore.p1Wins} — ${sessionScore.p2Wins} P2`
+    );
 
     const streakEl = document.getElementById('menu-streak');
     if (streakEl) {
@@ -319,15 +345,40 @@ function initFullGame() {
   }
 
   function showKO(winner: string, subtitle: string, winnerSlot: 0 | 1) {
+    const koSeriesBanner = document.getElementById('ko-series-banner');
+    koSeriesBanner?.classList.add('hidden');
+    const localTourSlot = getLocalTournamentSlot();
     const activeMode: MatchMode =
       uiMode === 'online'
-        ? net.role === 'guest'
-          ? 'online_guest'
-          : 'online_host'
+        ? tournamentState?.enabled
+          ? net.role === 'host'
+            ? 'online_host'
+            : localTourSlot === 'spectator'
+              ? 'online_spectator'
+              : 'online_guest'
+          : net.role === 'guest'
+            ? 'online_guest'
+            : 'online_host'
         : uiMode === 'training'
           ? 'training'
           : 'ai';
-    const localSlot: 0 | 1 = activeMode === 'online_guest' ? 1 : 0;
+    const localSlot: 0 | 1 =
+      tournamentState?.enabled && localTourSlot === 'p1'
+        ? 0
+        : tournamentState?.enabled && localTourSlot === 'p2'
+          ? 1
+          : activeMode === 'online_guest'
+            ? 1
+            : 0;
+
+    if (uiMode === 'online' && tournamentState?.enabled && net.role === 'host') {
+      const winnerSelection =
+        winnerSlot === 0
+          ? { fighter: selectedP1, skin: selectedP1Skin, assistId: selectedP1Assist }
+          : { fighter: selectedP2, skin: selectedP2Skin, assistId: selectedP2Assist };
+      tournamentState = recordTournamentGameResult(tournamentState, winnerSlot, winnerSelection);
+      broadcastTournamentState();
+    }
 
     const outcome = recordMatchOutcome(progression, sessionScore, {
       winnerSlot,
@@ -385,6 +436,31 @@ function initFullGame() {
       }
       rematchNotice.classList.add('hidden');
       renderProgressionAndScore();
+      koOverlay.classList.remove('hidden');
+      return;
+    }
+
+    if (uiMode === 'online' && tournamentState?.enabled) {
+      const seriesOver = tournamentState.seriesWinnerSlot !== null;
+      const formatTag = tournamentState.format.toUpperCase();
+      setText('ko-score-line', `PLACAR DO TORNEIO: ${formatSeriesHudLabel(tournamentState)}`);
+      if (seriesOver && koSeriesBanner) {
+        const winnerSide = tournamentState.seriesWinnerSlot === 0 ? 'P1' : 'P2';
+        koSeriesBanner.textContent = `VITÓRIA DA SÉRIE (${formatTag}) • ${winnerSide} CAMPEÃO`;
+        koSeriesBanner.classList.remove('hidden');
+      }
+      if (net.role === 'host') {
+        rematchBtn.textContent = seriesOver
+          ? 'RESETAR SÉRIE E VOLTAR AO LOBBY'
+          : `PRÓXIMA LUTA (LUTA ${tournamentState.gameNumber})`;
+        rematchBtn.disabled = false;
+      } else {
+        rematchBtn.textContent = seriesOver ? 'AGUARDANDO ANFITRIÃO' : 'AGUARDANDO PRÓXIMA LUTA';
+        rematchBtn.disabled = true;
+      }
+      rematchNotice.classList.add('hidden');
+      renderProgressionAndScore();
+      renderTournamentLobby();
       koOverlay.classList.remove('hidden');
       return;
     }
@@ -469,11 +545,46 @@ function initFullGame() {
     });
   }
 
+  function renderQuickControlsReference() {
+    const grid = document.getElementById('lobby-quick-controls-grid');
+    if (!grid) return;
+    const moveKeys = `${formatBindLabel(keybinds.moveUp)}/${formatBindLabel(keybinds.moveLeft)}/${formatBindLabel(keybinds.moveDown)}/${formatBindLabel(keybinds.moveRight)}`;
+    const items: [string, string][] = [
+      ['MOVER', moveKeys],
+      ['DASH / ESQUIVA', formatBindLabel(keybinds.dash)],
+      ['GUARDA / PARRY', formatBindLabel(keybinds.block)],
+      ['ATAQUE M1', formatBindLabel(keybinds.attack)],
+      ['AGARRÃO', formatBindLabel(keybinds.grab)],
+      ['SKILL 1', formatBindLabel(keybinds.skill1)],
+      ['SKILL 2', formatBindLabel(keybinds.skill2)],
+      ['SKILL 3', formatBindLabel(keybinds.skill3)],
+      ['SKILL 4', formatBindLabel(keybinds.skill4)],
+      ['ASSIST / BREAKER', formatBindLabel(keybinds.assist)],
+      ['AWAKENING', formatBindLabel(keybinds.awaken)],
+      ['ULTIMATE', formatBindLabel(keybinds.ultimate)],
+    ];
+    grid.replaceChildren(
+      ...items.map(([label, keyText]) => {
+        const cell = document.createElement('div');
+        cell.className = 'qc-item';
+        const l = document.createElement('span');
+        l.className = 'qc-label';
+        l.textContent = label;
+        const k = document.createElement('span');
+        k.className = 'qc-key';
+        k.textContent = keyText;
+        cell.append(l, k);
+        return cell;
+      })
+    );
+  }
+
   function applyKeybinds(next: KeybindMap) {
     keybinds = next;
     saveKeybinds(keybinds);
     game.setKeybinds(keybinds);
     syncKeybindLabels();
+    renderQuickControlsReference();
   }
 
   function closeKeybindsPanel() {
@@ -486,6 +597,17 @@ function initFullGame() {
 
   syncKeybindLabels();
   renderKeybindsPanel();
+  renderQuickControlsReference();
+
+  document.getElementById('btn-quick-controls-toggle')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const body = document.getElementById('lobby-quick-controls-body');
+    if (!body) return;
+    const expanded = body.classList.toggle('hidden') === false;
+    btn.setAttribute('aria-expanded', String(expanded));
+    if (expanded) renderQuickControlsReference();
+    sound.select();
+  });
 
   window.addEventListener(
     'keydown',
@@ -689,19 +811,200 @@ function initFullGame() {
     }
   }
 
+  function getLocalTournamentSlot(): TournamentSlot | null {
+    if (!tournamentState?.enabled) return null;
+    const myId = net.role === 'host' ? 'host' : localTournamentPeerId;
+    return tournamentState.participants.find((p) => p.id === myId)?.slot ?? null;
+  }
+
+  function isSideLockedForLocal(side: 'p1' | 'p2'): boolean {
+    if (uiMode !== 'online') return false;
+    if (tournamentState?.enabled) {
+      const mySlot = getLocalTournamentSlot();
+      if (mySlot !== side) return true;
+      return isSideCharacterLocked(tournamentState, side);
+    }
+    return (net.role === 'guest' && side === 'p1') || (net.role === 'host' && side === 'p2');
+  }
+
+  function broadcastTournamentState() {
+    if (!tournamentState?.enabled || net.role !== 'host') return;
+    for (const p of tournamentState.participants) {
+      if (!p.isHost) {
+        net.setPeerSlot(p.id, p.slot);
+        net.sendToPeer(p.id, {
+          type: 'tournament_state',
+          state: tournamentState,
+          yourId: p.id,
+          p1: selectedP1,
+          p2: selectedP2,
+          p1Skin: selectedP1Skin,
+          p2Skin: selectedP2Skin,
+          p1AssistId: selectedP1Assist ?? undefined,
+          p2AssistId: selectedP2Assist ?? undefined,
+        });
+      }
+    }
+  }
+
+  function renderTournamentLobby() {
+    const bar = document.getElementById('tournament-lobby-bar');
+    const p1LockBadge = document.getElementById('p1-lock-badge');
+    const p2LockBadge = document.getElementById('p2-lock-badge');
+    const active = uiMode === 'online' && Boolean(tournamentState?.enabled);
+    bar?.classList.toggle('hidden', !active);
+    p1LockBadge?.classList.toggle('hidden', !active || !isSideCharacterLocked(tournamentState, 'p1'));
+    p2LockBadge?.classList.toggle('hidden', !active || !isSideCharacterLocked(tournamentState, 'p2'));
+    if (!active || !tournamentState) return;
+
+    const state = tournamentState;
+    const isHost = net.role === 'host';
+    const canManageSlots = isHost && !state.inMatch;
+
+    const ft2Btn = document.getElementById('btn-format-ft2') as HTMLButtonElement | null;
+    const ft3Btn = document.getElementById('btn-format-ft3') as HTMLButtonElement | null;
+    if (ft2Btn) {
+      ft2Btn.classList.toggle('active', state.format === 'ft2');
+      ft2Btn.disabled = !canManageSlots;
+    }
+    if (ft3Btn) {
+      ft3Btn.classList.toggle('active', state.format === 'ft3');
+      ft3Btn.disabled = !canManageSlots;
+    }
+
+    const resetBtn = document.getElementById('btn-tournament-reset') as HTMLButtonElement | null;
+    if (resetBtn) {
+      resetBtn.classList.toggle('hidden', !isHost);
+      resetBtn.disabled = state.inMatch;
+    }
+
+    const pill = document.getElementById('tournament-series-pill');
+    if (pill) {
+      pill.textContent =
+        state.seriesWinnerSlot !== null
+          ? `${formatSeriesHudLabel(state)} • SÉRIE ENCERRADA`
+          : `${formatSeriesHudLabel(state)} • LUTA ${state.gameNumber}`;
+    }
+
+    const grid = document.getElementById('tournament-slots-grid');
+    if (!grid) return;
+
+    const createSlotCol = (
+      title: string,
+      slotClass: string,
+      peers: TournamentState['participants'],
+      emptyLabel: string
+    ) => {
+      const col = document.createElement('div');
+      col.className = `tournament-slot-col ${slotClass}`;
+      const head = document.createElement('div');
+      head.className = 'tournament-slot-title';
+      head.textContent = title;
+      col.appendChild(head);
+
+      if (peers.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'tournament-slot-empty';
+        empty.textContent = emptyLabel;
+        col.appendChild(empty);
+        return col;
+      }
+
+      for (const peer of peers) {
+        const row = document.createElement('div');
+        row.className = 'tournament-peer-row';
+        const isMe = (isHost && peer.isHost) || (!isHost && peer.id === localTournamentPeerId);
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'tournament-peer-name';
+        nameSpan.textContent = `${peer.name}${isMe ? ' (VOCÊ)' : ''}${peer.slot !== 'spectator' && peer.ready ? ' • PRONTO' : ''}`;
+        row.appendChild(nameSpan);
+
+        if (canManageSlots) {
+          const actions = document.createElement('div');
+          actions.className = 'tournament-peer-actions';
+          const targets: { slot: TournamentSlot; label: string }[] = [
+            { slot: 'p1', label: 'P1' },
+            { slot: 'p2', label: 'P2' },
+            { slot: 'spectator', label: 'ESPEC.' },
+          ];
+          for (const target of targets) {
+            if (peer.slot === target.slot) continue;
+            const moveBtn = document.createElement('button');
+            moveBtn.type = 'button';
+            moveBtn.className = 'tournament-move-btn';
+            moveBtn.textContent = target.label;
+            moveBtn.addEventListener('click', () => {
+              if (!tournamentState) return;
+              tournamentState = assignParticipantSlot(tournamentState, peer.id, target.slot);
+              sound.select();
+              broadcastTournamentState();
+              renderAllCards();
+              updateLobbyUiState();
+            });
+            actions.appendChild(moveBtn);
+          }
+          row.appendChild(actions);
+        }
+        col.appendChild(row);
+      }
+      return col;
+    };
+
+    const p1Peer = getParticipantBySlot(state, 'p1');
+    const p2Peer = getParticipantBySlot(state, 'p2');
+    const spectators = getSpectators(state);
+
+    grid.replaceChildren(
+      createSlotCol('LUTADOR P1', 'slot-p1', p1Peer ? [p1Peer] : [], 'Slot P1 livre'),
+      createSlotCol('LUTADOR P2', 'slot-p2', p2Peer ? [p2Peer] : [], 'Aguardando P2...'),
+      createSlotCol(
+        `ESPECTADORES (${spectators.length}/${MAX_TOURNAMENT_SPECTATORS})`,
+        'slot-spectator',
+        spectators,
+        'Nenhum espectador'
+      )
+    );
+  }
+
   function sendLocalLobbySelection() {
-    if (uiMode === 'online' && net.connected && net.role !== 'none') {
-      const isGuest = net.role === 'guest';
-      const fighter = isGuest ? selectedP2 : selectedP1;
-      const skin = isGuest ? selectedP2Skin : selectedP1Skin;
-      const assistId = isGuest ? selectedP2Assist : selectedP1Assist;
-      net.send({
-        type: 'lobby_select',
-        fighter,
-        skin,
-        assistId: assistId ?? undefined,
-        loadout: getSideLoadout(isGuest ? 'p2' : 'p1'),
-      });
+    if (uiMode === 'online' && net.role !== 'none') {
+      if (tournamentState?.enabled) {
+        const mySlot = getLocalTournamentSlot();
+        if (mySlot === 'spectator' || mySlot === null) {
+          renderStageStatus();
+          return;
+        }
+        if (net.role === 'host') {
+          broadcastTournamentState();
+          renderStageStatus();
+          return;
+        }
+        if (net.connected) {
+          const fighter = mySlot === 'p1' ? selectedP1 : selectedP2;
+          const skin = mySlot === 'p1' ? selectedP1Skin : selectedP2Skin;
+          const assistId = mySlot === 'p1' ? selectedP1Assist : selectedP2Assist;
+          net.send({
+            type: 'lobby_select',
+            side: mySlot,
+            fighter,
+            skin,
+            assistId: assistId ?? undefined,
+            loadout: getSideLoadout(mySlot),
+          });
+        }
+      } else if (net.connected) {
+        const isGuest = net.role === 'guest';
+        const fighter = isGuest ? selectedP2 : selectedP1;
+        const skin = isGuest ? selectedP2Skin : selectedP1Skin;
+        const assistId = isGuest ? selectedP2Assist : selectedP1Assist;
+        net.send({
+          type: 'lobby_select',
+          fighter,
+          skin,
+          assistId: assistId ?? undefined,
+          loadout: getSideLoadout(isGuest ? 'p2' : 'p1'),
+        });
+      }
     }
     renderStageStatus();
   }
@@ -1207,7 +1510,62 @@ function initFullGame() {
       return;
     }
 
-    // ONLINE P2P MODE
+    if (tournamentState?.enabled) {
+      const p1Peer = getParticipantBySlot(tournamentState, 'p1');
+      const p2Peer = getParticipantBySlot(tournamentState, 'p2');
+      const mySlot = getLocalTournamentSlot();
+      const myPeer = tournamentState.participants.find(
+        (p) => p.id === (net.role === 'host' ? 'host' : localTournamentPeerId)
+      );
+      const bothFightersPresent = Boolean(p1Peer && p2Peer);
+
+      p1ColLabel.textContent = p1Peer ? `${p1Peer.name} • P1` : 'SLOT P1 LIVRE';
+      p2ColLabel.textContent = p2Peer
+        ? `${p2Peer.name} • ${FIGHTER_CONFIGS[selectedP2].name}`
+        : 'AGUARDANDO P2';
+
+      const inRoom = net.role !== 'none';
+      leaveRoomBtn.classList.toggle('hidden', !inRoom);
+      lobbyPingBadge.classList.toggle('hidden', !net.connected);
+      p1ReadyPill.classList.toggle('hidden', !p1Peer);
+      p2ReadyPill.classList.toggle('hidden', !p2Peer);
+
+      if (p1Peer) {
+        p1ReadyPill.textContent = p1Peer.ready ? 'P1 PRONTO' : 'P1 ESCOLHENDO...';
+        p1ReadyPill.classList.toggle('ready', p1Peer.ready);
+      }
+      if (p2Peer) {
+        p2ReadyPill.textContent = p2Peer.ready ? 'P2 PRONTO' : 'P2 ESCOLHENDO...';
+        p2ReadyPill.classList.toggle('ready', p2Peer.ready);
+      }
+
+      if (net.role === 'host') {
+        fightBtn.disabled = !bothFightersPresent;
+        fightBtn.textContent = bothFightersPresent
+          ? `INICIAR LUTA ${tournamentState.gameNumber} (${tournamentState.format.toUpperCase()})`
+          : 'AGUARDANDO P1 E P2';
+        fightBtn.style.opacity = bothFightersPresent ? '1' : '0.5';
+      } else if (mySlot === 'spectator') {
+        fightBtn.disabled = true;
+        fightBtn.textContent = 'MODO ESPECTADOR • AGUARDANDO';
+        fightBtn.style.opacity = '0.7';
+      } else if (net.connected && myPeer) {
+        fightBtn.disabled = false;
+        fightBtn.textContent = myPeer.ready ? 'PRONTO (CANCELAR)' : 'ESTOU PRONTO';
+        fightBtn.style.opacity = '1';
+      } else {
+        fightBtn.disabled = true;
+        fightBtn.textContent = 'CONECTE UMA SALA';
+        fightBtn.style.opacity = '0.5';
+      }
+      renderTournamentLobby();
+      renderProgressionAndScore();
+      renderStageStatus();
+      return;
+    }
+
+    renderTournamentLobby();
+    // ONLINE P2P MODE (1V1 PADRÃO)
     p1ColLabel.textContent = net.role === 'guest' ? 'HOST • P1' : 'VOCÊ • P1';
     p2ColLabel.textContent = net.role === 'guest' ? `VOCÊ • ${FIGHTER_CONFIGS[selectedP2].name}` : `CONVIDADO • ${FIGHTER_CONFIGS[selectedP2].name}`;
 
@@ -1259,17 +1617,89 @@ function initFullGame() {
     lobbyPingBadge.style.color = rtt > 130 ? '#ef4444' : rtt > 65 ? '#facc15' : '#4ade80';
   };
 
-  net.onMessage = (msg) => {
+  net.onPeerJoin = (peerId) => {
+    if (!tournamentState?.enabled || net.role !== 'host') return;
+    const { state } = addTournamentParticipant(tournamentState, peerId);
+    tournamentState = state;
+    broadcastTournamentState();
+    renderAllCards();
+    updateLobbyUiState();
+  };
+
+  net.onPeerLeave = (peerId, wasActiveFighter) => {
+    if (!tournamentState?.enabled || net.role !== 'host') return;
+    tournamentState = removeTournamentParticipant(tournamentState, peerId);
+    broadcastTournamentState();
+    if (!wasActiveFighter && game.isOnlineMatchActive()) {
+      // Spectator disconnect: silently update lobby state without disrupting combat
+      renderTournamentLobby();
+      return;
+    }
+    renderAllCards();
+    updateLobbyUiState();
+  };
+
+  net.onMessage = (msg, fromPeerId) => {
+    if (msg.type === 'room_rejected') {
+      onlineStatus.textContent = msg.reason;
+      onlineStatus.style.color = '#ef4444';
+      tournamentState = null;
+      net.disconnect();
+      updateLobbyUiState();
+      return;
+    }
+    if (msg.type === 'tournament_state' && net.role === 'guest') {
+      tournamentState = msg.state;
+      if (msg.yourId) localTournamentPeerId = msg.yourId;
+      net.ensureSpectatorChannel();
+      if (msg.p1 && msg.p1 in FIGHTER_CONFIGS) selectedP1 = msg.p1;
+      if (msg.p2 && msg.p2 in FIGHTER_CONFIGS) selectedP2 = msg.p2;
+      if (msg.p1Skin) selectedP1Skin = ALTERNATE_SKINS[selectedP1] === msg.p1Skin ? msg.p1Skin : 'default';
+      if (msg.p2Skin) selectedP2Skin = ALTERNATE_SKINS[selectedP2] === msg.p2Skin ? msg.p2Skin : 'default';
+      if (msg.p1AssistId !== undefined) selectedP1Assist = msg.p1AssistId !== selectedP1 ? msg.p1AssistId : null;
+      if (msg.p2AssistId !== undefined) selectedP2Assist = msg.p2AssistId !== selectedP2 ? msg.p2AssistId : null;
+      syncShowcase();
+      renderAllCards();
+      updateLobbyUiState();
+      return;
+    }
+    if (msg.type === 'tournament_return_lobby' && net.role === 'guest') {
+      tournamentState = msg.state;
+      game.stopMatch();
+      showMenu();
+      renderTournamentLobby();
+      updateLobbyUiState();
+      return;
+    }
     if (msg.type === 'lobby_select') {
       if (!(msg.fighter in FIGHTER_CONFIGS)) return;
       const skin = ALTERNATE_SKINS[msg.fighter] === msg.skin ? msg.skin ?? 'default' : 'default';
       const loadout = sanitizeLoadout(msg.fighter, msg.loadout, skin);
       if (net.role === 'host') {
-        selectedP2 = msg.fighter;
-        selectedP2Skin = skin;
-        selectedP2Assist = msg.assistId && msg.assistId !== selectedP2 ? msg.assistId : null;
-        remoteP2Loadout = loadout;
-        guestReady = false;
+        if (tournamentState?.enabled && fromPeerId) {
+          const sender = tournamentState.participants.find((p) => p.id === fromPeerId);
+          if (!sender || sender.slot === 'spectator') return;
+          if (isSideCharacterLocked(tournamentState, sender.slot)) return;
+          if (sender.slot === 'p1') {
+            selectedP1 = msg.fighter;
+            selectedP1Skin = skin;
+            selectedP1Assist = msg.assistId && msg.assistId !== selectedP1 ? msg.assistId : null;
+            remoteP1Loadout = loadout;
+          } else {
+            selectedP2 = msg.fighter;
+            selectedP2Skin = skin;
+            selectedP2Assist = msg.assistId && msg.assistId !== selectedP2 ? msg.assistId : null;
+            remoteP2Loadout = loadout;
+          }
+          tournamentState = setParticipantReady(tournamentState, fromPeerId, false);
+          broadcastTournamentState();
+        } else {
+          selectedP2 = msg.fighter;
+          selectedP2Skin = skin;
+          selectedP2Assist = msg.assistId && msg.assistId !== selectedP2 ? msg.assistId : null;
+          remoteP2Loadout = loadout;
+          guestReady = false;
+        }
       } else if (net.role === 'guest') {
         selectedP1 = msg.fighter;
         selectedP1Skin = skin;
@@ -1283,7 +1713,12 @@ function initFullGame() {
       return;
     }
     if (msg.type === 'lobby_ready') {
-      guestReady = msg.ready;
+      if (tournamentState?.enabled && net.role === 'host' && fromPeerId) {
+        tournamentState = setParticipantReady(tournamentState, fromPeerId, msg.ready);
+        broadcastTournamentState();
+      } else {
+        guestReady = msg.ready;
+      }
       sound.select();
       updateLobbyUiState();
       return;
@@ -1295,6 +1730,7 @@ function initFullGame() {
     }
     if (msg.type === 'start_match' && net.role === 'guest') {
       if (!(msg.p1 in FIGHTER_CONFIGS) || !(msg.p2 in FIGHTER_CONFIGS)) return;
+      if (msg.tournament) tournamentState = msg.tournament;
       selectedP1 = msg.p1;
       selectedP2 = msg.p2;
       selectedP1Skin = ALTERNATE_SKINS[msg.p1] === msg.p1Skin ? msg.p1Skin ?? 'default' : 'default';
@@ -1303,6 +1739,10 @@ function initFullGame() {
       selectedP2Assist = msg.p2AssistId && msg.p2AssistId !== selectedP2 ? msg.p2AssistId : null;
       remoteP1Loadout = sanitizeLoadout(msg.p1, msg.p1Loadout, selectedP1Skin);
       guestReady = false;
+      const myTourSlot = getLocalTournamentSlot();
+      const guestMode: MatchMode = myTourSlot === 'spectator' ? 'online_spectator' : 'online_guest';
+      const localSlot: 0 | 1 | null =
+        myTourSlot === 'spectator' ? null : myTourSlot === 'p1' ? 0 : 1;
       sound.awaken();
       showHud();
       game.startMatch({
@@ -1315,7 +1755,8 @@ function initFullGame() {
         p1Loadout: remoteP1Loadout,
         p2Loadout: sanitizeLoadout(msg.p2, msg.p2Loadout, selectedP2Skin),
         difficulty: selectedDiff,
-        mode: 'online_guest',
+        mode: guestMode,
+        localFighterSlot: localSlot,
       });
       return;
     }
@@ -1341,6 +1782,7 @@ function initFullGame() {
       return;
     }
     guestReady = false;
+    tournamentState = null;
     remoteP1Loadout = null;
     remoteP2Loadout = null;
     net.disconnect();
@@ -1349,8 +1791,8 @@ function initFullGame() {
   };
 
   function renderDualPortraitGrids() {
-    const p1Locked = uiMode === 'online' && net.role === 'guest';
-    const p2Locked = uiMode === 'online' && net.role === 'host';
+    const p1Locked = isSideLockedForLocal('p1');
+    const p2Locked = isSideLockedForLocal('p2');
 
     const buildSideGrid = (
       containerId: string,
@@ -1516,13 +1958,14 @@ function initFullGame() {
   }
 
   function setSelectedAssist(side: 'p1' | 'p2', nextAssist: FighterId | null) {
+    if (isSideLockedForLocal(side)) return;
     const mainId = side === 'p1' ? selectedP1 : selectedP2;
     const selected = nextAssist && nextAssist !== mainId ? nextAssist : null;
     if (side === 'p1') selectedP1Assist = selected;
     else selectedP2Assist = selected;
 
-    if (uiMode === 'online' && ((side === 'p1' && net.role === 'host') || (side === 'p2' && net.role === 'guest'))) {
-      if (side === 'p2') guestReady = false;
+    if (uiMode === 'online' && !isSideLockedForLocal(side)) {
+      if (side === 'p2' && !tournamentState?.enabled) guestReady = false;
       sendLocalLobbySelection();
     }
     sound.select();
@@ -1531,9 +1974,7 @@ function initFullGame() {
   }
 
   function toggleFighterSkin(side: 'p1' | 'p2') {
-    const locked = side === 'p1'
-      ? uiMode === 'online' && net.role === 'guest'
-      : uiMode === 'online' && net.role === 'host';
+    const locked = isSideLockedForLocal(side);
     const fighter = side === 'p1' ? selectedP1 : selectedP2;
     const alternate = ALTERNATE_SKINS[fighter];
     if (locked || !alternate || !isAlternateSkinUnlocked(alternate)) return;
@@ -1557,6 +1998,7 @@ function initFullGame() {
     onlinePanel.classList.toggle('hidden', uiMode !== 'online');
     if (uiMode !== 'online') {
       guestReady = false;
+      tournamentState = null;
       net.disconnect();
       roomCodeBox.classList.add('hidden');
     }
@@ -1595,7 +2037,38 @@ function initFullGame() {
   document.getElementById('btn-create-room')?.addEventListener('click', () => {
     sound.select();
     guestReady = false;
-    net.createRoom();
+    tournamentState = null;
+    net.createRoom({ tournament: false });
+    renderAllCards();
+    updateLobbyUiState();
+  });
+
+  document.getElementById('btn-create-tournament')?.addEventListener('click', () => {
+    sound.select();
+    guestReady = false;
+    tournamentState = createTournamentState('ANFITRIÃO', 'ft2', true);
+    localTournamentPeerId = 'host';
+    net.createRoom({ tournament: true });
+    renderAllCards();
+    updateLobbyUiState();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.tournament-fmt-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!tournamentState?.enabled || net.role !== 'host' || tournamentState.inMatch) return;
+      const fmt = btn.dataset.format as TournamentFormat;
+      tournamentState = setTournamentFormat(tournamentState, fmt);
+      sound.select();
+      broadcastTournamentState();
+      updateLobbyUiState();
+    });
+  });
+
+  document.getElementById('btn-tournament-reset')?.addEventListener('click', () => {
+    if (!tournamentState?.enabled || net.role !== 'host' || tournamentState.inMatch) return;
+    tournamentState = resetTournamentSeries(tournamentState);
+    sound.select();
+    broadcastTournamentState();
     renderAllCards();
     updateLobbyUiState();
   });
@@ -1603,6 +2076,7 @@ function initFullGame() {
   document.getElementById('btn-join-room')?.addEventListener('click', () => {
     sound.select();
     guestReady = false;
+    tournamentState = null;
     net.joinRoom(inputRoomCode.value);
     renderAllCards();
     updateLobbyUiState();
@@ -1613,6 +2087,7 @@ function initFullGame() {
       e.preventDefault();
       sound.select();
       guestReady = false;
+      tournamentState = null;
       net.joinRoom(inputRoomCode.value);
       renderAllCards();
       updateLobbyUiState();
@@ -1622,6 +2097,7 @@ function initFullGame() {
   leaveRoomBtn.addEventListener('click', () => {
     sound.select();
     guestReady = false;
+    tournamentState = null;
     net.disconnect();
     roomCodeBox.classList.add('hidden');
     onlineStatus.textContent = 'Você saiu da sala.';
@@ -1661,6 +2137,15 @@ function initFullGame() {
 
     if (uiMode === 'online') {
       if (net.role === 'guest' && net.connected) {
+        if (tournamentState?.enabled) {
+          const mySlot = getLocalTournamentSlot();
+          if (mySlot === 'spectator' || mySlot === null) return;
+          const myPeer = tournamentState.participants.find((p) => p.id === localTournamentPeerId);
+          const nextReady = !(myPeer?.ready ?? false);
+          sound.select();
+          net.send({ type: 'lobby_ready', ready: nextReady });
+          return;
+        }
         // Guest toggles READY state!
         guestReady = !guestReady;
         sound.select();
@@ -1668,7 +2153,46 @@ function initFullGame() {
         updateLobbyUiState();
         return;
       }
-      if (net.role !== 'host' || !net.connected) return;
+      if (net.role !== 'host') return;
+      if (tournamentState?.enabled) {
+        const p1Peer = getParticipantBySlot(tournamentState, 'p1');
+        const p2Peer = getParticipantBySlot(tournamentState, 'p2');
+        if (!p1Peer || !p2Peer) return;
+        tournamentState = markTournamentMatchStarted(tournamentState);
+        broadcastTournamentState();
+        const hostSlot = getLocalTournamentSlot();
+        const hostLocalSlot: 0 | 1 | null =
+          hostSlot === 'p1' ? 0 : hostSlot === 'p2' ? 1 : null;
+        net.broadcastControl({
+          type: 'start_match',
+          p1: selectedP1,
+          p2: selectedP2,
+          p1Skin: selectedP1Skin,
+          p2Skin: selectedP2Skin,
+          p1AssistId: selectedP1Assist ?? undefined,
+          p2AssistId: selectedP2Assist ?? undefined,
+          p1Loadout,
+          p2Loadout,
+          tournament: tournamentState,
+        });
+        sound.awaken();
+        showHud();
+        game.startMatch({
+          p1: selectedP1,
+          p2: selectedP2,
+          p1Skin: selectedP1Skin,
+          p2Skin: selectedP2Skin,
+          p1AssistId: selectedP1Assist ?? undefined,
+          p2AssistId: selectedP2Assist ?? undefined,
+          difficulty: selectedDiff,
+          mode: 'online_host',
+          localFighterSlot: hostLocalSlot,
+          p1Loadout,
+          p2Loadout,
+        });
+        return;
+      }
+      if (!net.connected) return;
       guestReady = false;
       net.send({
         type: 'start_match',
@@ -1692,6 +2216,7 @@ function initFullGame() {
         p2AssistId: selectedP2Assist ?? undefined,
         difficulty: selectedDiff,
         mode: 'online_host',
+        localFighterSlot: 0,
         p1Loadout,
         p2Loadout,
       });
@@ -1914,6 +2439,19 @@ function initFullGame() {
       }
       return;
     }
+    if (uiMode === 'online' && tournamentState?.enabled) {
+      if (net.role !== 'host') return;
+      if (tournamentState.seriesWinnerSlot !== null) {
+        tournamentState = resetTournamentSeries(tournamentState);
+        broadcastTournamentState();
+        net.broadcastControl({ type: 'tournament_return_lobby', state: tournamentState });
+        game.stopMatch();
+        showMenu();
+        return;
+      }
+      launchMatch();
+      return;
+    }
     if (uiMode === 'online' && net.role === 'guest') {
       if (net.connected) {
         net.send({ type: 'lobby_rematch_request' });
@@ -1931,6 +2469,11 @@ function initFullGame() {
     towerModeActive = false;
     towerPendingAction = null;
     towerManager.clearRun();
+    if (uiMode === 'online' && tournamentState?.enabled && net.role === 'host') {
+      tournamentState = { ...tournamentState, inMatch: false };
+      broadcastTournamentState();
+      net.broadcastControl({ type: 'tournament_return_lobby', state: tournamentState });
+    }
     game.stopMatch();
     showMenu();
   });
