@@ -411,6 +411,8 @@ body {
     justify-content: space-between;
     gap: 6px;
     flex: 0 0 auto;
+    width: 100%;
+    overflow: hidden;
   }
 
   #menu-overlay .prog-card,
@@ -425,25 +427,26 @@ body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    flex: 0 0 auto;
     min-width: 0;
   }
 
   #menu-overlay .game-logo-img {
-    height: 28px;
+    height: 24px;
     width: auto;
     margin: 0;
   }
 
   #menu-overlay .mode-tabs {
     display: flex;
-    gap: 4px;
+    gap: 3px;
     margin: 0;
   }
 
   #menu-overlay .mode-tab {
-    padding: 4px 8px;
-    font-size: 0.64rem;
+    padding: 3px 6px;
+    font-size: 0.58rem;
     white-space: nowrap;
   }
 
@@ -453,14 +456,17 @@ body {
     min-width: 0;
     flex: 1 1 auto;
     justify-content: flex-end;
+    overflow: hidden;
   }
 
   #menu-overlay .menu-quick-actions {
-    flex-wrap: nowrap;
+    flex-wrap: nowrap !important;
+    justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
     gap: 4px;
     padding: 2px 0;
+    max-width: 100%;
   }
 
   #menu-overlay .menu-quick-actions::-webkit-scrollbar {
@@ -468,9 +474,9 @@ body {
   }
 
   #menu-overlay .menu-quick-actions button {
-    height: 25px;
-    padding: 0 7px;
-    font-size: 0.62rem;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 0.58rem;
     flex: 0 0 auto;
   }
 
@@ -623,6 +629,202 @@ body.reduce-flashes #impact-frame {
 body.touch-active #hud .combat-skills,
 body.touch-active #hud .hud-assist-key {
   display: none !important;
+}
+
+/* Move o botão Treino para o centro superior (abaixo de MENU) no modo touch para não colidir com as técnicas */
+body.touch-active #training-toggle {
+  top: max(122px, calc(env(safe-area-inset-top) + 118px));
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  font-size: 0.64rem;
+}
+
+/* Compacta o cluster touch em telas baixas (celular deitado <= 440px) para nunca invadir a barra de HP/Assist do P2 */
+@media (max-height: 460px) {
+  .touch-combat-cluster {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    gap: calc(5px * var(--touch-scale, 1));
+  }
+
+  .touch-context-row,
+  .touch-skills-arc {
+    gap: calc(6px * var(--touch-scale, 1));
+  }
+
+  .touch-ctx {
+    height: calc(26px * var(--touch-scale, 1));
+    min-width: calc(48px * var(--touch-scale, 1));
+    padding: 0 6px;
+  }
+
+  .touch-ctx .touch-btn-label {
+    font-size: calc(0.56rem * var(--touch-scale, 1));
+  }
+
+  .touch-ctx .touch-btn-meta {
+    font-size: calc(0.52rem * var(--touch-scale, 1));
+  }
+
+  .touch-skill {
+    width: calc(46px * var(--touch-scale, 1));
+    height: calc(42px * var(--touch-scale, 1));
+    padding: 3px 2px;
+  }
+
+  .touch-skill-icon {
+    width: calc(14px * var(--touch-scale, 1));
+    height: calc(14px * var(--touch-scale, 1));
+  }
+
+  .touch-skill-name {
+    font-size: calc(0.46rem * var(--touch-scale, 1));
+  }
+
+  .touch-core-arc {
+    width: calc(184px * var(--touch-scale, 1));
+    height: calc(122px * var(--touch-scale, 1));
+  }
+
+  .touch-m1 {
+    width: calc(58px * var(--touch-scale, 1));
+    height: calc(58px * var(--touch-scale, 1));
+  }
+
+  .touch-ring {
+    width: calc(44px * var(--touch-scale, 1));
+    height: calc(44px * var(--touch-scale, 1));
+  }
+
+  .touch-block {
+    right: calc(68px * var(--touch-scale, 1));
+    bottom: 0;
+  }
+
+  .touch-dash {
+    right: calc(60px * var(--touch-scale, 1));
+    bottom: calc(54px * var(--touch-scale, 1));
+  }
+
+  .touch-jump {
+    right: calc(6px * var(--touch-scale, 1));
+    bottom: calc(68px * var(--touch-scale, 1));
+  }
+
+  .touch-grab {
+    right: calc(122px * var(--touch-scale, 1));
+    bottom: calc(28px * var(--touch-scale, 1));
+  }
+
+  body.touch-left-handed .touch-block {
+    left: calc(68px * var(--touch-scale, 1));
+  }
+
+  body.touch-left-handed .touch-dash {
+    left: calc(60px * var(--touch-scale, 1));
+  }
+
+  body.touch-left-handed .touch-jump {
+    left: calc(6px * var(--touch-scale, 1));
+  }
+
+  body.touch-left-handed .touch-grab {
+    left: calc(122px * var(--touch-scale, 1));
+  }
+}
+
+/* Editor Interativo de HUD Touch */
+.touch-controls-layer.is-editing {
+  background: rgba(8, 10, 16, 0.52);
+  pointer-events: auto;
+  z-index: 120;
+}
+
+.touch-controls-layer.is-editing .touch-btn,
+.touch-controls-layer.is-editing .touch-stick-base {
+  outline: 2px dashed rgba(250, 204, 21, 0.7);
+  outline-offset: 2px;
+  cursor: move;
+}
+
+.touch-controls-layer.is-editing .touch-btn.is-editor-selected,
+.touch-controls-layer.is-editing .touch-stick-base.is-editor-selected {
+  outline: 3px solid #facc15;
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.28);
+}
+
+.touch-hud-editor-bar {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 130;
+  width: min(760px, calc(100dvw - 16px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(10, 12, 18, 0.96);
+  color: var(--paper);
+  border: 2px solid var(--paper);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.touch-hud-editor-bar.hidden {
+  display: none !important;
+}
+
+.touch-editor-selected-label {
+  font: 700 0.72rem/1.1 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.touch-editor-sliders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.touch-editor-sliders label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 0.68rem/1 var(--font-ui);
+  color: var(--paper);
+}
+
+.touch-editor-sliders input[type='range'] {
+  width: 82px;
+  accent-color: var(--gold);
+}
+
+.touch-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.touch-editor-actions button {
+  padding: 5px 9px;
+  background: #171c29;
+  color: var(--paper);
+  border: 2px solid rgba(245, 242, 234, 0.35);
+  font: 700 0.68rem/1 var(--font-ui);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.touch-editor-actions button.primary {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 /* --------------------------------------------------------------------------

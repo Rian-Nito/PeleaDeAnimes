@@ -2172,6 +2172,11 @@ function initFullGame() {
   document.getElementById('setting-touch-left')?.addEventListener('change', (e) => {
     saveSettings({ touchLeftHanded: (e.target as HTMLInputElement).checked });
   });
+  document.getElementById('btn-touch-hud-editor')?.addEventListener('click', () => {
+    openSettingsPanel(false);
+    touchControls.openHudEditor();
+    sound.select();
+  });
   reducedEffectsBtn?.addEventListener('click', () => {
     saveSettings({ reduceMotion: !gameSettings.reduceMotion });
     sound.select();

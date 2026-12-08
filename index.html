@@ -424,6 +424,9 @@
               <span><strong>Modo Canhoto</strong><small>Espelha joystick para a direita e ações para a esquerda</small></span>
               <input id="setting-touch-left" type="checkbox" />
             </label>
+            <button id="btn-touch-hud-editor" class="settings-seg-btn is-active" type="button">
+              PERSONALIZAR HUD TOUCH (ARRASTAR)
+            </button>
           </div>
         </div>
 
@@ -807,6 +810,19 @@
           <button id="btn-landscape-fullscreen" type="button" class="portrait-btn primary">TELA CHEIA</button>
           <button id="btn-portrait-dismiss" type="button" class="portrait-btn">OCULTAR</button>
         </div>
+      </div>
+    </div>
+
+    <!-- BARRA DO EDITOR INTERATIVO DE HUD TOUCH -->
+    <div id="touch-hud-editor-bar" class="touch-hud-editor-bar hidden" role="dialog" aria-label="Editor de HUD Touch">
+      <span class="touch-editor-selected-label" id="touch-editor-selected">Toque em um controle para mover</span>
+      <div class="touch-editor-sliders">
+        <label>Tam. <input id="touch-editor-scale" type="range" min="65" max="145" step="5" value="100" /><strong id="touch-editor-scale-val">100%</strong></label>
+        <label>Opac. <input id="touch-editor-opacity" type="range" min="30" max="100" step="5" value="100" /><strong id="touch-editor-opacity-val">100%</strong></label>
+      </div>
+      <div class="touch-editor-actions">
+        <button id="touch-editor-reset" type="button">Resetar</button>
+        <button id="touch-editor-save" type="button" class="primary">Salvar e Fechar</button>
       </div>
     </div>
 

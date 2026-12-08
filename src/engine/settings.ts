@@ -11,6 +11,13 @@ export interface GraphicsProfile {
   particleScale: number;
 }
 
+export interface TouchControlOverride {
+  dx: number;      // offset horizontal em px relativos ao layout padrão
+  dy: number;      // offset vertical em px relativos ao layout padrão
+  scale: number;   // 0.65 a 1.45
+  opacity: number; // 0.30 a 1.00
+}
+
 export interface GameSettings {
   graphics: GraphicsQuality;
   reduceFlashes: boolean;
@@ -21,6 +28,7 @@ export interface GameSettings {
   touchScale: number;
   touchOpacity: number;
   touchLeftHanded: boolean;
+  touchLayout: Record<string, TouchControlOverride>;
 }
 
 const SETTINGS_STORAGE_KEY = 'pelea_settings_v1';
@@ -123,7 +131,23 @@ function defaultSettings(): GameSettings {
     touchScale: 1,
     touchOpacity: 0.86,
     touchLeftHanded: false,
+    touchLayout: {},
   };
+}
+
+function sanitizeTouchLayout(raw: unknown): Record<string, TouchControlOverride> {
+  const out: Record<string, TouchControlOverride> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const item = val as Partial<TouchControlOverride>;
+    const dx = typeof item.dx === 'number' && Number.isFinite(item.dx) ? clamp(item.dx, -420, 420) : 0;
+    const dy = typeof item.dy === 'number' && Number.isFinite(item.dy) ? clamp(item.dy, -320, 320) : 0;
+    const scale = typeof item.scale === 'number' && Number.isFinite(item.scale) ? clamp(item.scale, 0.65, 1.45) : 1;
+    const opacity = typeof item.opacity === 'number' && Number.isFinite(item.opacity) ? clamp(item.opacity, 0.3, 1) : 1;
+    out[key] = { dx, dy, scale, opacity };
+  }
+  return out;
 }
 
 function sanitizeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
@@ -147,6 +171,7 @@ function sanitizeSettings(raw: Partial<GameSettings> | null | undefined): GameSe
     touchScale: typeof raw.touchScale === 'number' && Number.isFinite(raw.touchScale) ? clamp(raw.touchScale, 0.8, 1.3) : base.touchScale,
     touchOpacity: typeof raw.touchOpacity === 'number' && Number.isFinite(raw.touchOpacity) ? clamp(raw.touchOpacity, 0.4, 1.0) : base.touchOpacity,
     touchLeftHanded: typeof raw.touchLeftHanded === 'boolean' ? raw.touchLeftHanded : base.touchLeftHanded,
+    touchLayout: sanitizeTouchLayout(raw.touchLayout),
   };
 }
 

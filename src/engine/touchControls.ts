@@ -1,5 +1,5 @@
 import type { GameAction } from './keybinds';
-import { GameSettings, isCoarsePointer, isTouchControlsActive } from './settings';
+import { GameSettings, isCoarsePointer, isTouchControlsActive, saveSettings, TouchControlOverride } from './settings';
 
 export interface TouchHudSnapshot {
   skills: Array<{ name: string; cooldown: number }>;
@@ -42,6 +42,14 @@ export class TouchControls {
   private portraitDismissed = false;
   private enabled = false;
   private touchScale = 1;
+  private touchLayout: Record<string, TouchControlOverride> = {};
+  private editorActive = false;
+  private editorSelectedKey = 'attack';
+  private editorDragPointerId: number | null = null;
+  private editorDragStartX = 0;
+  private editorDragStartY = 0;
+  private editorDragBaseDx = 0;
+  private editorDragBaseDy = 0;
   private rafId = 0;
   private disposed = false;
   private readonly abortController = new AbortController();
@@ -66,8 +74,79 @@ export class TouchControls {
   public applySettings(settings: GameSettings): void {
     this.enabled = isTouchControlsActive(settings);
     this.touchScale = settings.touchScale;
+    this.touchLayout = { ...(settings.touchLayout ?? {}) };
+    this.applyCustomLayout();
     this.updateVisibility();
     this.updatePortraitNotice();
+  }
+
+  public openHudEditor(): void {
+    this.editorActive = true;
+    this.reset();
+    this.layer?.classList.remove('hidden');
+    this.layer?.classList.add('is-editing');
+    document.getElementById('touch-hud-editor-bar')?.classList.remove('hidden');
+    this.selectEditorControl('attack');
+    this.applyCustomLayout();
+  }
+
+  public closeHudEditor(): void {
+    if (!this.editorActive) return;
+    this.editorActive = false;
+    this.editorDragPointerId = null;
+    this.layer?.classList.remove('is-editing');
+    this.layer?.querySelectorAll('.is-editor-selected').forEach((el) => el.classList.remove('is-editor-selected'));
+    document.getElementById('touch-hud-editor-bar')?.classList.add('hidden');
+    saveSettings({ touchLayout: this.touchLayout });
+    this.updateVisibility();
+  }
+
+  private getControlElementByKey(key: string): HTMLElement | null {
+    if (key === 'stick') return this.stickBase;
+    return this.layer?.querySelector<HTMLElement>(`[data-touch-action="${key}"]`) ?? null;
+  }
+
+  private getOverride(key: string): TouchControlOverride {
+    return this.touchLayout[key] ?? { dx: 0, dy: 0, scale: 1, opacity: 1 };
+  }
+
+  private applyCustomLayout(): void {
+    if (!this.layer) return;
+    const keys = ['stick', ...Array.from(this.buttons.values())];
+    for (const key of keys) {
+      const el = this.getControlElementByKey(key);
+      if (!el) continue;
+      const ov = this.touchLayout[key];
+      if (!ov) {
+        el.style.translate = '';
+        el.style.scale = '';
+        el.style.opacity = '';
+      } else {
+        el.style.translate = `${Math.round(ov.dx)}px ${Math.round(ov.dy)}px`;
+        el.style.scale = ov.scale.toFixed(2);
+        el.style.opacity = ov.opacity < 0.99 ? ov.opacity.toFixed(2) : '';
+      }
+    }
+  }
+
+  private selectEditorControl(key: string): void {
+    this.editorSelectedKey = key;
+    this.layer?.querySelectorAll('.is-editor-selected').forEach((el) => el.classList.remove('is-editor-selected'));
+    const el = this.getControlElementByKey(key);
+    el?.classList.add('is-editor-selected');
+
+    const labelEl = document.getElementById('touch-editor-selected');
+    const scaleInput = document.getElementById('touch-editor-scale') as HTMLInputElement | null;
+    const scaleVal = document.getElementById('touch-editor-scale-val');
+    const opInput = document.getElementById('touch-editor-opacity') as HTMLInputElement | null;
+    const opVal = document.getElementById('touch-editor-opacity-val');
+    const ov = this.getOverride(key);
+    const friendly = key === 'stick' ? 'JOYSTICK' : (el?.getAttribute('aria-label') ?? key.toUpperCase());
+    if (labelEl) labelEl.textContent = `Editando: ${friendly}`;
+    if (scaleInput) scaleInput.value = String(Math.round(ov.scale * 100));
+    if (scaleVal) scaleVal.textContent = `${Math.round(ov.scale * 100)}%`;
+    if (opInput) opInput.value = String(Math.round(ov.opacity * 100));
+    if (opVal) opVal.textContent = `${Math.round(ov.opacity * 100)}%`;
   }
 
   public reset(): void {
@@ -99,6 +178,10 @@ export class TouchControls {
   }
 
   private updateVisibility(): void {
+    if (this.editorActive) {
+      this.layer?.classList.remove('hidden');
+      return;
+    }
     const active = this.enabled && this.host.isMatchRunning() && !this.host.isRoundTransitioning();
     if (this.layer) {
       const wasHidden = this.layer.classList.contains('hidden');
@@ -124,6 +207,18 @@ export class TouchControls {
 
     if (this.stickZone) {
       this.stickZone.addEventListener('pointerdown', (e) => {
+        if (this.editorActive) {
+          e.preventDefault();
+          this.selectEditorControl('stick');
+          const ov = this.getOverride('stick');
+          this.editorDragPointerId = e.pointerId;
+          this.editorDragStartX = e.clientX;
+          this.editorDragStartY = e.clientY;
+          this.editorDragBaseDx = ov.dx;
+          this.editorDragBaseDy = ov.dy;
+          this.stickZone?.setPointerCapture?.(e.pointerId);
+          return;
+        }
         if (!this.enabled || !this.host.isMatchRunning() || this.host.isRoundTransitioning()) return;
         if (this.stickPointerId !== null) return;
         e.preventDefault();
@@ -149,12 +244,27 @@ export class TouchControls {
       }, { signal });
 
       this.stickZone.addEventListener('pointermove', (e) => {
+        if (this.editorActive && e.pointerId === this.editorDragPointerId) {
+          e.preventDefault();
+          const cur = this.getOverride('stick');
+          this.touchLayout.stick = {
+            ...cur,
+            dx: Math.max(-420, Math.min(420, this.editorDragBaseDx + (e.clientX - this.editorDragStartX))),
+            dy: Math.max(-320, Math.min(320, this.editorDragBaseDy + (e.clientY - this.editorDragStartY))),
+          };
+          this.applyCustomLayout();
+          return;
+        }
         if (e.pointerId !== this.stickPointerId) return;
         e.preventDefault();
         this.updateStickFromPoint(e.clientX, e.clientY);
       }, { signal });
 
       const endStick = (e: PointerEvent) => {
+        if (this.editorActive && e.pointerId === this.editorDragPointerId) {
+          this.editorDragPointerId = null;
+          return;
+        }
         if (e.pointerId !== this.stickPointerId) return;
         this.stickPointerId = null;
         this.host.setAnalogMove(0, 0);
@@ -172,6 +282,19 @@ export class TouchControls {
         this.buttons.set(el, action);
 
         el.addEventListener('pointerdown', (e) => {
+          if (this.editorActive) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.selectEditorControl(action);
+            const ov = this.getOverride(action);
+            this.editorDragPointerId = e.pointerId;
+            this.editorDragStartX = e.clientX;
+            this.editorDragStartY = e.clientY;
+            this.editorDragBaseDx = ov.dx;
+            this.editorDragBaseDy = ov.dy;
+            el.setPointerCapture?.(e.pointerId);
+            return;
+          }
           if (!this.enabled || !this.host.isMatchRunning() || this.host.isRoundTransitioning()) return;
           e.preventDefault();
           e.stopPropagation();
@@ -181,7 +304,23 @@ export class TouchControls {
           this.host.triggerActionDown(action);
         }, { signal });
 
+        el.addEventListener('pointermove', (e) => {
+          if (!this.editorActive || e.pointerId !== this.editorDragPointerId || this.editorSelectedKey !== action) return;
+          e.preventDefault();
+          const cur = this.getOverride(action);
+          this.touchLayout[action] = {
+            ...cur,
+            dx: Math.max(-420, Math.min(420, this.editorDragBaseDx + (e.clientX - this.editorDragStartX))),
+            dy: Math.max(-320, Math.min(320, this.editorDragBaseDy + (e.clientY - this.editorDragStartY))),
+          };
+          this.applyCustomLayout();
+        }, { signal });
+
         const releaseBtn = (e: PointerEvent) => {
+          if (this.editorActive && e.pointerId === this.editorDragPointerId) {
+            this.editorDragPointerId = null;
+            return;
+          }
           const entry = this.pointerToButton.get(e.pointerId);
           if (!entry) return;
           this.pointerToButton.delete(e.pointerId);
@@ -192,6 +331,37 @@ export class TouchControls {
         el.addEventListener('pointercancel', releaseBtn, { signal });
       });
     }
+
+    document.getElementById('touch-editor-scale')?.addEventListener('input', (e) => {
+      if (!this.editorActive) return;
+      const val = Number((e.target as HTMLInputElement).value) / 100;
+      const cur = this.getOverride(this.editorSelectedKey);
+      this.touchLayout[this.editorSelectedKey] = { ...cur, scale: val };
+      const label = document.getElementById('touch-editor-scale-val');
+      if (label) label.textContent = `${Math.round(val * 100)}%`;
+      this.applyCustomLayout();
+    }, { signal });
+
+    document.getElementById('touch-editor-opacity')?.addEventListener('input', (e) => {
+      if (!this.editorActive) return;
+      const val = Number((e.target as HTMLInputElement).value) / 100;
+      const cur = this.getOverride(this.editorSelectedKey);
+      this.touchLayout[this.editorSelectedKey] = { ...cur, opacity: val };
+      const label = document.getElementById('touch-editor-opacity-val');
+      if (label) label.textContent = `${Math.round(val * 100)}%`;
+      this.applyCustomLayout();
+    }, { signal });
+
+    document.getElementById('touch-editor-reset')?.addEventListener('click', () => {
+      this.touchLayout = {};
+      this.applyCustomLayout();
+      this.selectEditorControl(this.editorSelectedKey);
+      saveSettings({ touchLayout: {} });
+    }, { signal });
+
+    document.getElementById('touch-editor-save')?.addEventListener('click', () => {
+      this.closeHudEditor();
+    }, { signal });
 
     this.fullscreenBtn?.addEventListener('click', async () => {
       try {
