@@ -253,9 +253,15 @@ export class TouchControls {
       const snap = this.host.getLocalTouchHudState();
       if (snap) {
         for (let i = 0; i < 4; i++) {
-          const cd = snap.skills[i]?.cooldown ?? 0;
+          const skill = snap.skills[i];
+          const cd = skill?.cooldown ?? 0;
           const cdEl = document.getElementById(`touch-cd-${i}`);
+          const nameEl = document.getElementById(`touch-name-${i}`);
           const btnEl = document.getElementById(`touch-btn-skill${i + 1}`);
+          if (nameEl && skill?.name && nameEl.textContent !== skill.name) {
+            nameEl.textContent = skill.name;
+            btnEl?.setAttribute('aria-label', skill.name);
+          }
           if (cdEl) cdEl.textContent = cd > 0.05 ? `${cd.toFixed(1)}s` : '';
           btnEl?.classList.toggle('on-cooldown', cd > 0.05);
         }

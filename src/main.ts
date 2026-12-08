@@ -1478,9 +1478,8 @@ function initFullGame() {
       const activeId = selected && selected !== fighter ? selected : null;
       const activeCfg = activeId ? FIGHTER_CONFIGS[activeId] : null;
       if (infoEl) {
-        infoEl.textContent = activeCfg
-          ? `${activeCfg.name} • ${activeCfg.title}`
-          : 'Automática (Elenco)';
+        infoEl.textContent = activeCfg ? activeCfg.name.split(' ')[0].toUpperCase() : 'AUTO';
+        infoEl.title = activeCfg ? `${activeCfg.name} — ${activeCfg.title}` : 'Automática (Elenco)';
       }
 
       const nodes: HTMLButtonElement[] = [];
@@ -1496,20 +1495,19 @@ function initFullGame() {
       nodes.push(autoBtn);
 
       for (const candidate of FIGHTER_LIST) {
-        if (candidate.id === fighter) continue;
+        const isMain = candidate.id === fighter;
         const isSelected = activeId === candidate.id;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `assist-chip${isSelected ? ' is-selected' : ''}`;
-        btn.disabled = locked;
+        btn.className = `assist-chip${isSelected ? ' is-selected' : ''}${isMain ? ' is-main-fighter' : ''}`;
+        btn.disabled = locked || isMain;
         btn.setAttribute('aria-pressed', String(isSelected));
-        btn.title = `${candidate.name} — ${candidate.title}`;
-        btn.style.setProperty('--assist-accent', candidate.primaryColor);
-        btn.innerHTML = `
-          <img class="assist-chip-img" src="${getPortraitUrl(candidate.id)}" alt="${candidate.name}" loading="lazy" />
-          <span class="assist-chip-name">${candidate.name.split(' ')[0]}</span>
-        `;
-        btn.addEventListener('click', () => setSelectedAssist(side, candidate.id));
+        btn.setAttribute('aria-label', isMain ? `${candidate.name} (lutador principal)` : `Assistência ${candidate.name}`);
+        btn.title = isMain ? `${candidate.name} (já selecionado como principal)` : `${candidate.name} — ${candidate.title}`;
+        btn.innerHTML = `<img class="assist-chip-img" src="${getPortraitUrl(candidate.id)}" alt="${candidate.name}" loading="lazy" />`;
+        if (!isMain) {
+          btn.addEventListener('click', () => setSelectedAssist(side, candidate.id));
+        }
         nodes.push(btn);
       }
 

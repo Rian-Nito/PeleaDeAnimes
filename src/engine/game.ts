@@ -390,8 +390,8 @@ export class BattleGame {
     buildArena(this.scene);
     this.initShowcaseStage();
     this.postFx = createAnimeComposer(this.renderer, this.scene, this.camera);
-    this.applySettings(loadSettings());
     this.vfx = new VfxManager(this.scene);
+    this.applySettings(loadSettings());
     this.vfx.onFxSpawn = (payload) => {
       if (this.matchMode === 'online_host' && this.net) {
         this.net.send({ type: 'event_fx', ...payload });
@@ -601,13 +601,13 @@ export class BattleGame {
     this.reduceMotion = settings.reduceMotion;
     this.reducedEffects = settings.reduceMotion;
     this.hapticsEnabled = settings.haptics;
-    this.vfx.setParticleScale(profile.particleScale);
+    this.vfx?.setParticleScale(profile.particleScale);
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const height = typeof window !== 'undefined' ? window.innerHeight : 720;
     this.renderer.setPixelRatio(Math.min(dpr, this.maxPixelRatio));
-    this.renderer.setSize(width, height, false);
+    this.renderer.setSize(width, height);
     this.postFx.resize(width, height);
 
     const shadowChanged = this.renderer.shadowMap.enabled !== profile.shadows;
@@ -2229,7 +2229,7 @@ export class BattleGame {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
         this.renderer.setPixelRatio(Math.min(dpr, this.maxPixelRatio));
-        this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.postFx.resize(window.innerWidth, window.innerHeight);
       },
       { signal }

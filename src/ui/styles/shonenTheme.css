@@ -692,6 +692,12 @@ body.touch-active #hud .hud-assist-key {
 /* --------------------------------------------------------------------------
    CONTROLES TOUCH MULTITOUCH EM PAISAGEM (#touch-controls-layer)
    -------------------------------------------------------------------------- */
+#game-canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
 #game-canvas,
 .touch-controls-layer,
 .touch-controls-layer * {
@@ -866,15 +872,68 @@ body.touch-active #hud .hud-assist-key {
   bottom: calc(36px * var(--touch-scale, 1));
 }
 
-/* Arco externo: Skills 1–4 (46px) */
+/* Arco externo: Skills 1–4 com ícone de categoria + nome curto da técnica */
 .touch-skill {
-  width: calc(46px * var(--touch-scale, 1));
-  height: calc(46px * var(--touch-scale, 1));
+  width: calc(56px * var(--touch-scale, 1));
+  height: calc(54px * var(--touch-scale, 1));
+  border-radius: 10px;
+  padding: 4px 3px;
+  gap: 2px;
+}
+
+.touch-skill-icon {
+  display: grid;
+  place-items: center;
+  width: calc(17px * var(--touch-scale, 1));
+  height: calc(17px * var(--touch-scale, 1));
+  color: var(--paper);
+  pointer-events: none;
+}
+
+.touch-skill-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.touch-skill-name {
+  width: 100%;
+  padding: 0 2px;
+  font: 700 calc(0.52rem * var(--touch-scale, 1))/1.05 var(--font-ui);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--paper);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.touch-skill.is-pressed .touch-skill-icon,
+.touch-skill.is-pressed .touch-skill-name {
+  color: var(--ink);
+}
+
+.touch-skill .touch-btn-cd {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  font: 700 calc(0.76rem * var(--touch-scale, 1))/1 var(--font-ui);
+  color: #ffffff;
+  background: rgba(9, 11, 16, 0.78);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .touch-skill.on-cooldown {
-  opacity: 0.52;
   border-color: rgba(245, 242, 234, 0.35);
+}
+
+.touch-skill.on-cooldown .touch-btn-cd {
+  opacity: 1;
 }
 
 /* Contextuais acima do arco */
@@ -988,7 +1047,40 @@ body.touch-left-handed .touch-grab {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
+  align-items: center;
+  gap: 5px;
+}
+
+#menu-overlay .menu-quick-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 29px;
+  padding: 0 10px;
+  font-family: var(--font-ui);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Impede área vazia do menu-top-bar de interceptar cliques no botão Voltar do Armário */
+#menu-overlay.menu-3d-stage.panel-focus .menu-top-bar {
+  pointer-events: none;
+}
+
+#menu-overlay.menu-3d-stage.panel-focus .menu-top-bar button,
+#menu-overlay.menu-3d-stage.panel-focus .menu-top-bar input,
+#menu-overlay.menu-3d-stage.panel-focus .menu-top-bar .audio-mixer-popover {
+  pointer-events: auto;
+}
+
+#menu-overlay.menu-3d-stage.panel-focus #armory-panel,
+#menu-overlay.menu-3d-stage.panel-focus #towers-panel {
+  z-index: 52;
+  pointer-events: auto;
 }
 
 #menu-overlay .mode-tab,
@@ -1040,67 +1132,96 @@ body.touch-left-handed .touch-grab {
   box-shadow: 4px 4px 0 var(--ink), 0 0 0 2px var(--crimson);
 }
 
-/* Rework visual da Seleção de Assistência (mini-retratos clicáveis) */
+/* Dock inferior compacto + Seleção de Assistência em mini-ícones quadrados */
+#menu-overlay .bottom-menu-dock {
+  gap: 3px;
+  padding-bottom: max(2px, env(safe-area-inset-bottom));
+}
+
+#menu-overlay .dual-roster-bar {
+  padding: 4px 6px;
+  gap: 6px;
+}
+
 #menu-overlay .assist-picker {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  background: rgba(12, 14, 20, 0.88);
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  background: rgba(10, 12, 18, 0.9);
   border: 2px solid var(--ink);
-  box-shadow: 3px 3px 0 var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
 }
 
 #menu-overlay .assist-picker-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  min-width: 64px;
+  max-width: 96px;
 }
 
 #menu-overlay .assist-picker-tag {
-  font: 700 0.68rem/1 var(--font-ui);
-  letter-spacing: 0.1em;
+  font: 700 0.58rem/1 var(--font-ui);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 #menu-overlay .assist-picker-info {
-  font: 700 0.72rem/1.1 var(--font-ui);
-  color: var(--paper);
+  font: 700 0.72rem/1.05 var(--font-ui);
+  letter-spacing: 0.04em;
+  color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 #menu-overlay .assist-portrait-strip {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px;
+  scrollbar-width: none;
+}
+
+#menu-overlay .assist-portrait-strip::-webkit-scrollbar {
+  display: none;
 }
 
 #menu-overlay .assist-chip {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  height: 48px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: calc(clamp(32px, 4.2dvh, 42px) * var(--ui-scale, 1));
+  height: calc(clamp(32px, 4.2dvh, 42px) * var(--ui-scale, 1));
+  aspect-ratio: 1 / 1;
   padding: 0;
   overflow: hidden;
-  background: #171b26;
+  background: #141720;
   color: var(--paper);
-  border: 2px solid var(--ink);
+  border: 2px solid rgba(255, 255, 255, 0.22);
   box-shadow: 2px 2px 0 var(--ink);
   cursor: pointer;
-  transition: transform 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
+  transition: transform 0.1s ease, border-color 0.1s ease, opacity 0.1s ease;
 }
 
 #menu-overlay .assist-chip:hover:not(:disabled),
 #menu-overlay .assist-chip:focus-visible:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--paper);
+  border-color: rgba(255, 255, 255, 0.85);
   outline: none;
 }
 
@@ -1109,66 +1230,48 @@ body.touch-left-handed .touch-grab {
 }
 
 #menu-overlay .assist-chip.is-selected {
-  border-color: var(--paper);
-  box-shadow: 2px 2px 0 var(--ink), 0 0 0 2px var(--crimson);
-}
-
-#menu-overlay .assist-chip.is-selected::after {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: var(--crimson);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px var(--ink), 2px 2px 0 var(--ink);
+  transform: scale(1.06);
+  z-index: 1;
 }
 
 #menu-overlay .assist-chip:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
+#menu-overlay .assist-chip.is-main-fighter {
+  opacity: 0.28;
+  pointer-events: none;
+  filter: grayscale(1);
+}
+
 #menu-overlay .assist-chip-img {
-  position: absolute;
-  inset: 0;
   width: 100%;
   height: 100%;
+  display: block;
   object-fit: cover;
-  object-position: center top;
+  object-position: top center;
   pointer-events: none;
 }
 
-#menu-overlay .assist-chip-name {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  padding: 2px 3px;
-  background: linear-gradient(180deg, transparent 0%, rgba(9, 11, 16, 0.92) 45%);
-  font: 700 0.6rem/1.05 var(--font-ui);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  text-align: center;
-  color: var(--paper);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 #menu-overlay .assist-chip-auto {
-  justify-content: center;
-  background: #1a1f2c;
+  background: #181c26;
 }
 
 #menu-overlay .assist-chip-auto-label {
-  font: 700 0.7rem/1 var(--font-ui);
-  letter-spacing: 0.08em;
+  font: 700 0.62rem/1 var(--font-ui);
+  letter-spacing: 0.06em;
   color: var(--muted);
 }
 
 #menu-overlay .assist-chip-auto.is-selected {
-  background: var(--paper);
+  background: #ffffff;
 }
 
 #menu-overlay .assist-chip-auto.is-selected .assist-chip-auto-label {
-  color: var(--ink);
+  color: #090b10;
 }
 
 #menu-overlay .vs-floating-badge {

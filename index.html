@@ -301,8 +301,8 @@
               <div id="p1-roster-grid" class="roster-grid"></div>
               <div class="assist-picker" id="p1-assist-picker" role="group" aria-label="Escolher assistência do jogador 1">
                 <div class="assist-picker-head">
-                  <span class="assist-picker-tag">ASSISTÊNCIA P1</span>
-                  <span class="assist-picker-info" id="p1-assist-info">Automática (Elenco)</span>
+                  <span class="assist-picker-tag">ASSIST P1</span>
+                  <span class="assist-picker-info" id="p1-assist-info">AUTO</span>
                 </div>
                 <div class="assist-portrait-strip" id="p1-assist-grid"></div>
               </div>
@@ -322,8 +322,8 @@
               <div id="p2-roster-grid" class="roster-grid"></div>
               <div class="assist-picker" id="p2-assist-picker" role="group" aria-label="Escolher assistência do jogador 2">
                 <div class="assist-picker-head">
-                  <span class="assist-picker-tag">ASSISTÊNCIA P2</span>
-                  <span class="assist-picker-info" id="p2-assist-info">Automática (Elenco)</span>
+                  <span class="assist-picker-tag">ASSIST P2</span>
+                  <span class="assist-picker-info" id="p2-assist-info">AUTO</span>
                 </div>
                 <div class="assist-portrait-strip" id="p2-assist-grid"></div>
               </div>
@@ -841,19 +841,31 @@
         <!-- Arco Externo: Skills 1 a 4 -->
         <div class="touch-skills-arc">
           <button type="button" class="touch-btn touch-skill" data-touch-action="skill1" id="touch-btn-skill1" aria-label="Técnica 1">
-            <span class="touch-btn-label">1</span>
+            <span class="touch-skill-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M19 5L9 15"/><path d="M14 5h5v5"/><path d="M6 12l6 6"/><path d="M4 20l4-4"/></svg>
+            </span>
+            <span class="touch-skill-name" id="touch-name-0">Téc. 1</span>
             <span class="touch-btn-cd" id="touch-cd-0"></span>
           </button>
           <button type="button" class="touch-btn touch-skill" data-touch-action="skill2" id="touch-btn-skill2" aria-label="Técnica 2">
-            <span class="touch-btn-label">2</span>
+            <span class="touch-skill-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M12 3l8 3.5v6c0 4.6-3.4 7.7-8 9-4.6-1.3-8-4.4-8-9v-6L12 3z"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+            </span>
+            <span class="touch-skill-name" id="touch-name-1">Téc. 2</span>
             <span class="touch-btn-cd" id="touch-cd-1"></span>
           </button>
           <button type="button" class="touch-btn touch-skill" data-touch-action="skill3" id="touch-btn-skill3" aria-label="Técnica 3">
-            <span class="touch-btn-label">3</span>
+            <span class="touch-skill-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><path d="M4 17l7-7-3-3 12-3-3 12-3-3-7 7z"/></svg>
+            </span>
+            <span class="touch-skill-name" id="touch-name-2">Téc. 3</span>
             <span class="touch-btn-cd" id="touch-cd-2"></span>
           </button>
           <button type="button" class="touch-btn touch-skill" data-touch-action="skill4" id="touch-btn-skill4" aria-label="Técnica 4">
-            <span class="touch-btn-label">4</span>
+            <span class="touch-skill-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter"><polygon points="12,2 15,9 22,12 15,15 12,22 9,15 2,12 9,9"/></svg>
+            </span>
+            <span class="touch-skill-name" id="touch-name-3">Téc. 4</span>
             <span class="touch-btn-cd" id="touch-cd-3"></span>
           </button>
         </div>
