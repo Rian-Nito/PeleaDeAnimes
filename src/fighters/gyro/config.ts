@@ -42,18 +42,25 @@ const skills: FighterConfig['skills'] = [
     cooldown: 8, damage: 88, range: 24, hitbox: sphere(0.72), color: green, startup: 0.22, recovery: 0.25,
     description: 'Segure para guiar a Steel Ball. Ao passar perto do alvo, ela faz a curva de volta. Solte para deixá-la cair. Acertar libera Gyro para perseguir.' },
   { id: 'resonant_recall', category: 'utility', tags: ['combo-extender', 'area-control'], name: 'Retorno Ressonante',
-    cooldown: 18, damage: 62, range: 24, hitbox: sphere(gyroTuning.groundSpinRadius * gyroTuning.recallRadiusMultiplier), color: green, startup: 0.28, recovery: 0.35,
+    cooldown: 10, damage: 62, range: 24, hitbox: sphere(gyroTuning.groundSpinRadius * gyroTuning.recallRadiusMultiplier), color: green, startup: 0.28, recovery: 0.35,
     description: 'Chame todas as bolas posicionadas. Cada retorno que acerta puxa o adversário em sua direção.' },
   { id: 'valkyrie_ride', category: 'engage', tags: ['mobility'], name: 'Cavalgada Valkyrie',
-    cooldown: 15, damage: 0, range: 18, hitbox: sphere(1), color: green, startup: 0.32, recovery: 0.42,
+    cooldown: 11, damage: 0, range: 18, hitbox: sphere(1), color: green, startup: 0.32, recovery: 0.42,
     skillCommitment: 'grounded', description: 'Monte e arranque na direção em que estava andando, com proteção breve ao subir. Pressione novamente para desmontar.' },
   { id: 'golden_spin', category: 'signature', tags: ['projectile', 'finisher'], name: 'Rotação Áurea',
-    cooldown: 20, damage: 138, range: gyroTuning.goldenRange, hitbox: sphere(0.82), color: gold, startup: 0.34, recovery: 0.52,
+    cooldown: 13, damage: 138, range: gyroTuning.goldenRange, hitbox: sphere(0.82), color: gold, startup: 0.34, recovery: 0.52,
     description: 'Lance uma bola dourada que rebate as Steel Balls no chão quando passa perto delas.' },
 ];
 
 function golden(skill: SkillDef, name: string): SkillDef {
-  return { ...skill, name, color: gold };
+  return {
+    ...skill,
+    name,
+    color: gold,
+    startup: Number((skill.startup * 0.80).toFixed(2)),
+    cooldown: Number((skill.cooldown * 0.80).toFixed(1)),
+    damage: Math.round(skill.damage * 1.12),
+  };
 }
 
 export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): FighterConfig {

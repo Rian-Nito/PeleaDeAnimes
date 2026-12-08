@@ -1245,7 +1245,7 @@ export class BattleGame {
       case 'jump': dummy.jump(); break;
       case 'dash': {
         const lateral = Number(held.has('moveRight')) - Number(held.has('moveLeft'));
-        const forward = held.has('moveUp') && !held.has('moveDown');
+        const forward = held.has('moveUp') && !held.has('moveDown') && lateral === 0;
         dummy.dash(this.getLabDummyVector(dummy, opponent), opponent, this.vfx, cb, forward ? 0 : lateral, this.labDummyLockedOn, forward);
         break;
       }
@@ -2766,7 +2766,7 @@ export class BattleGame {
         mv.copy(this._camForward);
         if (applyMirror && this.mirrorMovementInverted) mv.negate();
       }
-      const forwardDash = forwardHeld || (!this.lockedOn && neutral);
+      const forwardDash = (forwardHeld && lateral === 0) || (!this.lockedOn && neutral);
       if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash });
       } else {

@@ -693,9 +693,9 @@ test('CPU Hebi reserves Serpent Rush for space or enough time to summon it', () 
   assert.equal(serpentAvailable(5), false);
   assert.equal(serpentAvailable(10), true);
   target.state = 'hitstun';
-  target.stateTimer = 0.40;
+  target.stateTimer = 0.25;
   assert.equal(serpentAvailable(5), false);
-  target.stateTimer = 0.85;
+  target.stateTimer = 0.55;
   assert.equal(serpentAvailable(5), true);
 });
 
@@ -767,7 +767,7 @@ test('Hebi Host resolves charge start and release while the Guest follows snapsh
   sync();
   assert.equal(guest.chargeWindow, undefined);
   assert.equal(guest.releasedChargeTier, 'perfect');
-  assert.equal(guest.skillCooldowns[0], 14);
+  assert.equal(guest.skillCooldowns[0], 9.5);
   run(match, 30);
   assert.deepEqual(contacts.map(contact => contact.damage), [112]);
   guest.updateGuestVisuals(tick, game.guestP2TargetPos, game.guestP2TargetYaw);
@@ -838,7 +838,7 @@ test('Hebi Serpent Rush moves a real hitbox, stops at the wall and cannot exceed
   const { attacker, target, vfx, cb, contacts } = match;
   target.position.z = 5;
   attacker.useSkill(2, target, vfx, cb);
-  run(match, 38);
+  run(match, 21);
   assert.equal(attacker.position.z, 0);
   assert.equal(contacts.length, 0);
   for (let i = 0; i < 80 && contacts.length < 3; i++) match.step();
@@ -871,7 +871,7 @@ test('Hebi Great Dragon Barrage keeps its full three-shot timing as support and 
     target.position.z = 16;
     if (assisting) attacker.startAssistAction(target);
     else attacker.useSkill(3, target, vfx, cb);
-    run(match, 53);
+    run(match, 27);
     assert.equal(vfx.projectiles.length, 0);
     assert.equal(attacker.atmosphericPreparation, 0);
     run(match, 23);
@@ -898,7 +898,7 @@ test('Hebi dragons obey scaling across three contacts and interruption before th
   const interrupted = makeMatch(undefined, 'neutral', true, 'sasuke');
   const other = interrupted.attacker;
   other.useSkill(3, interrupted.target, interrupted.vfx, interrupted.cb);
-  run(interrupted, 50);
+  run(interrupted, 25);
   other.receiveHit(interrupted.target, 40, new Vector3(), false, interrupted.vfx, interrupted.cb);
   run(interrupted, 65);
   assert.equal(interrupted.vfx.projectiles.length, 0);
@@ -1605,7 +1605,7 @@ test('Hebi Dragon Descent fixes its path and explodes once with central or outer
     awakenHebi(match);
     target.position.set(0, 0, 8);
     attacker.useSkill(3, target, vfx, cb);
-    run(match, 38);
+    run(match, 26);
     assert.equal(vfx.projectiles.length, 0);
     assert.equal(attacker.atmosphericPreparation, 0);
     run(match, 1);
@@ -1736,7 +1736,7 @@ test('Hebi airborne Dragon Descent stabilizes before firing and does not refund 
   attacker.velocity.y = -9;
   target.position.z = 10;
   assert.equal(attacker.useSkill(3, target, vfx, cb), true);
-  run(match, 39);
+  run(match, 27);
   assert.equal(vfx.projectiles.length, 3);
   assert.ok(attacker.position.y > 5);
   assert.ok(attacker.velocity.y < 0);
@@ -2587,15 +2587,19 @@ test('Gojo exposes all eight casts to interruption after a 200 ms reaction and T
       attacker.awakened = awakened;
       attacker.awakeningTimer = awakened ? 10 : 0;
       assert.ok(attacker.useSkill(slot, target, vfx, cb));
-      run(match, 12);
-      assert.ok(attacker.pendingSkillCast);
-      assert.equal(vfx.projectiles.length, 0);
-      assert.equal(contacts.length, 0);
       if (slot === 2) {
+        run(match, 12);
+        assert.ok(attacker.pendingSkillCast);
+        assert.equal(vfx.projectiles.length, 0);
+        assert.equal(contacts.length, 0);
         target.setBlocking(true, false);
         run(match, 20);
         assert.ok(contacts[0]?.blocked);
       } else {
+        run(match, 3);
+        assert.ok(attacker.pendingSkillCast);
+        assert.equal(vfx.projectiles.length, 0);
+        assert.equal(contacts.length, 0);
         target.attackM1(attacker, vfx, cb);
         run(match, 60);
         assert.equal(attacker.pendingSkillCast, null);
@@ -4255,7 +4259,7 @@ test('Valkyrie starts its cooldown on dismount and reset clears Gyro state', () 
   assert.equal(attacker.useSkill(2, target, vfx, cb), true);
   run(match, 27);
   assert.equal(attacker.gyro.mounted, false);
-  assert.ok(attacker.skillCooldowns[2] > 14);
+  assert.ok(attacker.skillCooldowns[2] > 10);
   attacker.gyro.finish('up');
   attacker.applyGyroAging();
   attacker.resetForTraining(new Vector3(), target);
