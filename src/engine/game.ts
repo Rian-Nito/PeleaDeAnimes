@@ -73,6 +73,8 @@ interface HudCache {
   comboDisplay: HTMLElement | null;
   comboNum: HTMLElement | null;
   comboDmg: HTMLElement | null;
+  comboTimerRing: HTMLElement | null;
+  comboMoveName: HTMLElement | null;
   matchTimer: HTMLElement | null;
   towerConditionHud: HTMLElement | null;
   towerConditionLabel: HTMLElement | null;
@@ -239,6 +241,9 @@ export class BattleGame {
   // P2 combo tracking (for Online Guest HUD)
   private p2ComboCount = 0;
   private p2ComboDamage = 0;
+  private p2ComboMove = '';
+  private comboMoveName = '';
+  private guestComboRatio = 1;
 
   // Training Mode state
   private dummyMode: TrainingDummyMode = 'stand';
@@ -433,6 +438,8 @@ export class BattleGame {
       comboDisplay: byId('combo-display'),
       comboNum: byId('combo-num'),
       comboDmg: byId('combo-dmg'),
+      comboTimerRing: byId('combo-timer-ring'),
+      comboMoveName: byId('combo-move-name'),
       matchTimer: byId('match-timer'),
       towerConditionHud: byId('tower-condition-hud'),
       towerConditionLabel: byId('tower-condition-label'),
@@ -1653,6 +1660,7 @@ export class BattleGame {
     const assist = this.assistFighters[side];
     if (!owner || !target || !assist || owner.hp <= 0 || target.hp <= 0 || this.roundTransitionTimer > 0) return false;
     if (owner.state === 'hitstun') return this.tryAssistBreaker(side, owner, target, assist);
+    if (this.teamSwitchCooldown?.[side] > SUPPORT_TUNING.switchNeutralCooldown - 0.35) return false;
     if (this.assistActiveTimers[side] > 0 ||
       (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0)) return false;
     if (owner.config.restrictM1Assist && owner.state === 'attack' && !owner.canComboCancel('assist')) {
@@ -2121,6 +2129,8 @@ export class BattleGame {
         if (msg.p2ComboCount !== undefined) {
           this.comboCount = msg.p2ComboCount;
           this.comboDamage = msg.p2ComboDamage ?? 0;
+          this.guestComboRatio = msg.p2ComboRatio ?? 1;
+          this.comboMoveName = msg.p2ComboMove ?? '';
           this.comboTimer = msg.p2ComboCount >= 2 ? 2.0 : 0;
           if (this.comboTimer === 0) this.hud.comboDisplay?.classList.add('hidden');
         }
@@ -2340,6 +2350,8 @@ export class BattleGame {
       supportGauge: [this.getSupportGauge(0), this.getSupportGauge(1)],
       p2ComboCount: this.p2ComboCount,
       p2ComboDamage: this.p2ComboDamage,
+      p2ComboRatio: this.p1.comboBudgetRatio,
+      p2ComboMove: this.p2ComboMove,
       projectiles: this.vfx.projectiles.map((p) => ({
         id: p.mesh.id,
         power: p.power, powerCue: p.powerCue,
@@ -2786,6 +2798,8 @@ export class BattleGame {
       if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
       else return this.switchLeader(0);
     } else if (code === kb.assist) {
+      if (this.keys.has(kb.assist)) return;
+      this.keys.add(kb.assist);
       const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if (this.keys.has(kb.block) && (local.state === 'attack' || local.state === 'skill')) {
         if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'switch' });
@@ -2855,12 +2869,24 @@ export class BattleGame {
           this.comboCount++;
           this.comboDamage += damage;
           this.comboTimer = 2.6;
+          if (attacker.state === 'skill' && attacker.activeSkillId) {
+            const sk = attacker.activeSkills.find((s) => s.id === attacker.activeSkillId);
+            if (sk) this.comboMoveName = sk.name;
+          } else if (attacker.state === 'ultimate') {
+            this.comboMoveName = attacker.activeUltimate.shortName;
+          }
           if (this.comboDamage > this.trainingMaxComboDmg) {
             this.trainingMaxComboDmg = this.comboDamage;
           }
         } else if (comboHit && attacker.slotIndex === 1 && defender === this.p1) {
           this.p2ComboCount++;
           this.p2ComboDamage += damage;
+          if (attacker.state === 'skill' && attacker.activeSkillId) {
+            const sk = attacker.activeSkills.find((s) => s.id === attacker.activeSkillId);
+            if (sk) this.p2ComboMove = sk.name;
+          } else if (attacker.state === 'ultimate') {
+            this.p2ComboMove = attacker.activeUltimate.shortName;
+          }
         }
         if (!environmental && this.matchMode === 'training' && attacker.slotIndex === 0) {
           if (!parried && defender === this.p2 && (blocked || damage > 0)) this.combatLab.observeContact(blocked);
@@ -2885,10 +2911,12 @@ export class BattleGame {
           this.comboCount = 0;
           this.comboDamage = 0;
           this.comboTimer = 0;
+          this.comboMoveName = '';
           this.hud.comboDisplay?.classList.add('hidden');
         } else if (defender === this.p1) {
           this.p2ComboCount = 0;
           this.p2ComboDamage = 0;
+          this.p2ComboMove = '';
         }
       },
       onCinematic: (fighter, mode, duration) => {
@@ -4384,6 +4412,19 @@ export class BattleGame {
         comboEl.classList.remove('hidden');
         if (this.hud.comboNum) this.hud.comboNum.textContent = String(this.comboCount);
         if (this.hud.comboDmg) this.hud.comboDmg.textContent = `${this.comboDamage} DMG`;
+        if (this.hud.comboMoveName) {
+          this.hud.comboMoveName.textContent = this.comboMoveName;
+          this.hud.comboMoveName.classList.toggle('hidden', !this.comboMoveName);
+        }
+        if (this.hud.comboTimerRing) {
+          const ratio = this.matchMode === 'online_guest'
+            ? this.guestComboRatio
+            : (this.p2?.comboBudgetRatio ?? 1);
+          const deg = Math.round(THREE.MathUtils.clamp(ratio, 0, 1) * 360);
+          const color = ratio > 0.6 ? '#ef4444' : ratio > 0.3 ? '#facc15' : '#38bdf8';
+          this.hud.comboTimerRing.style.setProperty('--combo-ring-deg', `${deg}deg`);
+          this.hud.comboTimerRing.style.setProperty('--combo-ring-color', color);
+        }
       }
       if (this.comboTimer <= 0) {
         comboEl?.classList.add('hidden');

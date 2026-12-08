@@ -371,6 +371,37 @@
 #hud .hud-breaker.unlimited .hud-breaker-pips i { display: none; }
 #hud .hud-breaker.unlimited .hud-breaker-pips::before { content: '∞'; font: 800 .85rem/1 ui-monospace, monospace; }
 
+#hud .combo-move-name {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fde68a;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+  margin-bottom: 2px;
+}
+#hud .combo-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#hud .combo-timer-ring {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: conic-gradient(var(--combo-ring-color, #ef4444) var(--combo-ring-deg, 360deg), rgba(15, 23, 42, 0.75) 0deg);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.65);
+  position: relative;
+}
+#hud .combo-timer-ring::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: rgba(10, 14, 22, 0.88);
+}
+
 #hud .tp-distance select { min-width: 0; max-width: 61%; }
 #hud .tp-distance input[type="number"] {
   width: 4.2rem;

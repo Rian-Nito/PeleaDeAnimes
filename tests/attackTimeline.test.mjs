@@ -3999,7 +3999,7 @@ test('assist attack and breaker share charges independently of CD Zero in the La
   game.dismissAssists();
   game.trainingZeroCd = true;
   assert.equal(game.summonAssist(0), false);
-  for (let i = 0; i < 1199; i++) game.rechargeAssists(tick);
+  for (let i = 0; i < 779; i++) game.rechargeAssists(tick);
   assert.equal(game.assistCharges[0], 0);
   game.rechargeAssists(tick);
   assert.equal(game.assistCharges[0], 1);

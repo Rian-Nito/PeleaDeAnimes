@@ -696,6 +696,13 @@ export class Fighter {
     }
   }
 
+  public get comboBudgetRatio(): number {
+    if (this.hitsTakenInCombo <= 0 && this.comboLockElapsed <= 0) return 1;
+    const hitUsed = this.hitsTakenInCombo / COMBO_RECOVERY_HIT_LIMIT;
+    const timeUsed = this.comboLockElapsed / COMBO_RECOVERY_TIME_LIMIT;
+    return THREE.MathUtils.clamp(1 - Math.max(hitUsed, timeUsed), 0, 1);
+  }
+
   public get damageMult(): number {
     const form = this.awakened ? this.config.awakening.damageMult :
       1 + (this.hebi ? this.hebi.intensity(this.stormGauge) * this.hebi.config.damageBonus : 0);
@@ -1338,6 +1345,7 @@ export class Fighter {
 
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
     vfx.spawnShockwave(this.position, this.config.accentHex, 3.6, 0.28);
+    vfx.spawnDashWindRings(this.position, this.yaw, this.config.accentHex);
     sound.dash();
   }
 
@@ -1367,6 +1375,7 @@ export class Fighter {
     this.steerForwardDash(opponent, 1 / 60, true);
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
     vfx.spawnShockwave(this.position, this.config.accentHex, 4.2, 0.30);
+    vfx.spawnDashWindRings(this.position, this.yaw, this.config.accentHex);
     sound.dash();
     cb.onFovKick(5);
   }
@@ -3063,6 +3072,9 @@ export class Fighter {
       attacker.grantCombatInsight(vfx, cb);
     }
 
+    if (attacker.state === 'skill') {
+      attacker.globalSkillLock = Math.min(attacker.globalSkillLock, COMBO_TUNING.globalSkillLockConfirmed);
+    }
     if (attacker.config.id === 'simon' && attacker.state === 'attack' && attacker.comboStep === 4) {
       attacker.addSpiralPower(1, cb);
     }

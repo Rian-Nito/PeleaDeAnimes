@@ -113,6 +113,8 @@ export interface StateSyncPayload {
   supportGauge?: [number, number];
   p2ComboCount?: number;
   p2ComboDamage?: number;
+  p2ComboRatio?: number;
+  p2ComboMove?: string;
   projectiles?: ProjectileSnapshot[];
   towerOrbs?: VoidOrbSnapshot[];
 }

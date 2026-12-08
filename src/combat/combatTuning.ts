@@ -19,11 +19,11 @@ export const COMBO_TUNING = {
   antiInfiniteHits: 20,
   antiInfiniteSeconds: 9.0,
   globalSkillLockBase: 0.90,
-  globalSkillLockConfirmed: 0.90, // Reduzido no Pacote 2 (Q4)
+  globalSkillLockConfirmed: 0.42,
 } as const;
 
 export const SUPPORT_TUNING = {
-  rechargeSeconds: 20, // Ajustado no Pacote 2 (Q6)
+  rechargeSeconds: 13,
   activeDuration: 2.5,
   maxDistance: 26,
   chargeLimit: 2,

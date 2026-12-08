@@ -81,6 +81,7 @@ export class VfxManager {
   private powerSelection?: PowerVisualSelection;
   private readonly sparkGeometry = new THREE.ConeGeometry(0.075, 1.55, 4).rotateX(Math.PI / 2);
   private readonly impactStarGeo = new THREE.OctahedronGeometry(0.16, 0);
+  private readonly dashWindRingGeo = new THREE.TorusGeometry(0.95, 0.045, 6, 20);
   private readonly sparkPool: HitSparkBurst[] = [];
 
   // D. Reusable Pool of 2 Dynamic PointLights (illuminates floor & fighters on impact without spawning infinite lights!)
@@ -534,6 +535,60 @@ export class VfxManager {
       release: () => {
         coreMat.dispose();
         accentMat.dispose();
+      },
+    });
+  }
+
+  /** Anéis brancos de pressão de vento atrás do lutador no Dash / Switch Dash-In (estilo HC2). */
+  public spawnDashWindRings(pos: THREE.Vector3, yaw: number, accentColor = 0xe2f4ff) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.position.y += 1.2;
+    group.rotation.y = yaw;
+    const whiteMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const tintMat = new THREE.MeshBasicMaterial({
+      color: accentColor,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const rings: THREE.Mesh[] = [];
+    const specs: Array<[number, number, THREE.MeshBasicMaterial]> = [
+      [-0.35, 0.75, whiteMat],
+      [-1.05, 1.05, whiteMat],
+      [-1.75, 1.35, tintMat],
+    ];
+    for (const [zOff, sc, mat] of specs) {
+      const m = new THREE.Mesh(this.dashWindRingGeo, mat);
+      m.position.z = zOff;
+      m.scale.setScalar(sc);
+      group.add(m);
+      rings.push(m);
+    }
+    this.scene.add(group);
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: 0.24,
+      update: (dt, t) => {
+        rings.forEach((r, idx) => {
+          r.position.z -= dt * (2.6 + idx * 1.1);
+          const s = (0.75 + idx * 0.3) * (1 + t * 0.55);
+          r.scale.setScalar(s);
+        });
+        whiteMat.opacity = Math.max(0, (1 - t) * 0.78);
+        tintMat.opacity = Math.max(0, (1 - t) * 0.55);
+      },
+      release: () => {
+        whiteMat.dispose();
+        tintMat.dispose();
       },
     });
   }
