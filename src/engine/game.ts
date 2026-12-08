@@ -4,6 +4,7 @@ import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { ARENA_RADIUS, buildArena } from '../rendering/arena';
+import { CAMERA_FLANK_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
 import { Fighter, CombatCallbacks } from '../combat/fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
 import { createPowerMotif } from '../cosmetics/powerVisual';
@@ -38,15 +39,14 @@ import { getTowerFighterModifier, TOWER_MODIFIERS } from '../towers/catalog';
 import { advanceCameraHeading, targetHeading } from '../combat/combatMovement';
 
 const HP_PER_BAR = 600;
-const SIMULATION_STEP = 1 / 60;
-const ASSIST_RECHARGE_SECONDS = 20;
+const ASSIST_RECHARGE_SECONDS = SUPPORT_TUNING.rechargeSeconds;
 const ASSIST_BREAKER_COST = 2;
-const ASSIST_ACTIVE_DURATION = 2.5;
-const ASSIST_MAX_DISTANCE = 26;
-const ASSIST_CHARGE_LIMIT = 2;
-const ASSIST_HOLD_SWITCH_SECONDS = 0.22;
-const SWITCH_NEUTRAL_COOLDOWN = 1.6;
-const SWITCH_COMBO_COOLDOWN = 2.0;
+const ASSIST_ACTIVE_DURATION = SUPPORT_TUNING.activeDuration;
+const ASSIST_MAX_DISTANCE = SUPPORT_TUNING.maxDistance;
+const ASSIST_CHARGE_LIMIT = SUPPORT_TUNING.chargeLimit;
+const ASSIST_HOLD_SWITCH_SECONDS = SUPPORT_TUNING.holdSwitchSeconds;
+const SWITCH_NEUTRAL_COOLDOWN = SUPPORT_TUNING.switchNeutralCooldown;
+const SWITCH_COMBO_COOLDOWN = SUPPORT_TUNING.switchComboCooldown;
 const HP_BAR_GRADIENTS = [
   'linear-gradient(90deg, #dc2626, #f97316)', // Barra 1 (última): Vermelho-Laranja
   'linear-gradient(90deg, #eab308, #fde047)', // Barra 2: Amarelo
@@ -1757,7 +1757,11 @@ export class BattleGame {
     }
 
     if (!this.unlimitedAssistCharges) this.assistCharges[side] = Math.max(0, this.assistCharges[side] - 1);
-    if (this.assistRechargeDelay) this.assistRechargeDelay[side] = isAttackOrSkill ? 1.5 : 1.2;
+    if (this.assistRechargeDelay) {
+      this.assistRechargeDelay[side] = isAttackOrSkill
+        ? SUPPORT_TUNING.switchComboRechargeDelay
+        : SUPPORT_TUNING.switchNeutralRechargeDelay;
+    }
     this.teamSwitchCooldown[side] = isAttackOrSkill ? SWITCH_COMBO_COOLDOWN : SWITCH_NEUTRAL_COOLDOWN;
 
     this.performLeaderSwap(side, isAttackOrSkill, true);
@@ -2149,7 +2153,7 @@ export class BattleGame {
         if (msg.finisherSlot !== undefined) {
           triggerHaptic(25, this.hapticsEnabled);
           sound.finisher((msg.finisherSlot === 0 ? this.p1 : this.p2).config.finisherTone);
-          this.comboCameraHold = 0.32;
+          this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
         }
       } else if (msg.type === 'event_cinematic') {
         const f = msg.slot === 0 ? this.p1 : this.p2;
@@ -4052,10 +4056,18 @@ export class BattleGame {
       const confirmedUltimateCombo = [myFighter, oppFighter].some((fighter) =>
         fighter.state === 'ultimate' && fighter.activeSkillId === 'ultimate_combo' &&
         fighter.skillElapsed >= fighter.skillStartup);
-      const melee = confirmedUltimateCombo || (myFighter.state === 'attack' && myFighter.comboStep > 1) ||
-        (oppFighter.state === 'attack' && oppFighter.comboStep > 1);
+      const activeExchange = confirmedUltimateCombo ||
+        (myFighter.state === 'attack' && myFighter.comboStep >= 1) ||
+        (oppFighter.state === 'attack' && oppFighter.comboStep >= 1) ||
+        myFighter.switchDashIn || oppFighter.switchDashIn ||
+        myFighter.state === 'hitstun' || oppFighter.state === 'hitstun';
+      const closeNeutralFlank = this.lockedOn
+        ? 0.42 * (1 - THREE.MathUtils.smoothstep(flatDist, CAMERA_FLANK_TUNING.closeRangeThreshold * 0.7, CAMERA_FLANK_TUNING.closeRangeThreshold * 1.45))
+        : 0;
       const targetBlend = confirmedGrab || (this.lockedOn && this.comboCameraHold > 0) ? 1 :
-        this.lockedOn && melee ? 1 - THREE.MathUtils.smoothstep(flatDist, 6, 10) : 0;
+        this.lockedOn && activeExchange
+          ? Math.max(closeNeutralFlank, 1 - THREE.MathUtils.smoothstep(flatDist, 6.5, 11))
+          : closeNeutralFlank;
       const heading = targetHeading(myPosition, oppPosition, this.lockCameraHeading ?? myFighter.rig.root.rotation.y);
       this.lockCameraHeading = this.lockCameraHeading === null
         ? heading
@@ -4077,17 +4089,18 @@ export class BattleGame {
       const sideView = this.comboCameraBlend;
       // Pull back automatically when vertical gap is huge (e.g. sky-high launch) so airborne target stays in frame!
       const neutralDistance = 9.4 + Math.min(5.2, Math.max(3.5, flatDist) * 0.15);
-      const sideDistance = (confirmedGrab ? 8.8 : 10.2) + Math.min(9, flatDist * 0.42);
+      const sideDistance = (confirmedGrab ? 8.6 : 9.8 - (activeExchange ? CAMERA_FLANK_TUNING.closePullIn : 0)) +
+        Math.min(8.5, flatDist * 0.40);
       const heightPullback = THREE.MathUtils.lerp(
         Math.min(4.2, verticalGap * 0.36), Math.min(5.5, verticalGap * 0.48), sideView
       );
       const distance = THREE.MathUtils.lerp(neutralDistance, sideDistance, sideView) + heightPullback;
-      const orbit = sideView * Math.PI / 3;
+      const orbit = sideView * (Math.PI * 0.37);
       this._desiredPos
         .copy(myPosition).lerp(oppPosition, sideView * 0.5)
         .addScaledVector(dir, -distance * Math.cos(orbit))
-        .addScaledVector(right, this.comboCameraSide * distance * Math.sin(orbit) + 2.35 * (1 - sideView));
-      this._desiredPos.y = THREE.MathUtils.lerp(myPosition.y + 4.9, 3.65, sideView) +
+        .addScaledVector(right, this.comboCameraSide * distance * Math.sin(orbit) + CAMERA_FLANK_TUNING.closeFlankOffset * (1 - sideView));
+      this._desiredPos.y = THREE.MathUtils.lerp(myPosition.y + 4.7, 3.45, sideView) +
         this.camSmoothedAirY * THREE.MathUtils.lerp(0.65, 1, sideView);
 
       this._lookTarget.copy(myPosition).lerp(oppPosition, THREE.MathUtils.lerp(0.62, 0.5, sideView));

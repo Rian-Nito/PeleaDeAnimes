@@ -79,7 +79,8 @@ export class VfxManager {
   private domainDome: THREE.Mesh | null = null;
   private domainTimer = 0;
   private powerSelection?: PowerVisualSelection;
-  private readonly sparkGeometry = new THREE.ConeGeometry(0.08, 0.75, 4).rotateX(Math.PI / 2);
+  private readonly sparkGeometry = new THREE.ConeGeometry(0.075, 1.55, 4).rotateX(Math.PI / 2);
+  private readonly impactStarGeo = new THREE.OctahedronGeometry(0.16, 0);
   private readonly sparkPool: HitSparkBurst[] = [];
 
   // D. Reusable Pool of 2 Dynamic PointLights (illuminates floor & fighters on impact without spawning infinite lights!)
@@ -478,6 +479,61 @@ export class VfxManager {
       release: () => {
         if (this.sparkPool.length < 8) this.sparkPool.push(burst);
         else burst.dispose();
+      },
+    });
+  }
+
+  /** Estrela de impacto anime (4 pontas branco-ouro + raios diagonais) estilo Hinokami Chronicles 2. */
+  public spawnImpactStar(pos: THREE.Vector3, color = 0xfde047, scale = 1.0, duration = 0.09) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.set(
+      (Math.random() - 0.5) * 0.5,
+      Math.random() * Math.PI * 2,
+      (Math.random() - 0.5) * 0.8
+    );
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfffbeb,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const accentMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const spikeScales: Array<[number, number, number, THREE.MeshBasicMaterial, number]> = [
+      [0.45, 7.2, 0.45, coreMat, 0],
+      [7.2, 0.45, 0.45, coreMat, 0],
+      [0.45, 0.45, 7.2, coreMat, 0],
+      [0.38, 5.4, 0.38, accentMat, Math.PI * 0.25],
+      [5.4, 0.38, 0.38, accentMat, Math.PI * 0.25],
+    ];
+    for (const [sx, sy, sz, mat, rotZ] of spikeScales) {
+      const m = new THREE.Mesh(this.impactStarGeo, mat);
+      m.scale.set(sx, sy, sz);
+      if (rotZ) m.rotation.z = rotZ;
+      group.add(m);
+    }
+    group.scale.setScalar(scale * 0.85);
+    this.scene.add(group);
+    this.items.push({
+      mesh: group,
+      age: 0,
+      maxAge: duration,
+      update: (_dt, t) => {
+        const pop = t < 0.25 ? 0.85 + t * 2.0 : 1.35 - (t - 0.25) * 0.85;
+        group.scale.setScalar(Math.max(0.1, scale * pop));
+        coreMat.opacity = Math.max(0, (1 - t) * 0.98);
+        accentMat.opacity = Math.max(0, (1 - t) * 0.9);
+      },
+      release: () => {
+        coreMat.dispose();
+        accentMat.dispose();
       },
     });
   }

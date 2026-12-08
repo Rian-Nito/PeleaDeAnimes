@@ -31,6 +31,7 @@ import { HebiAwakening } from '../fighters/sasuke/awakening';
 import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
+import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
@@ -66,16 +67,16 @@ export interface ExternalCombatModifiers {
 
 const GRAVITY = -34;
 const M1_EXTRA_CONTACT_SCALING_WEIGHT = 0.5;
-const ULTIMATE_SCALING_FLOOR = 0.65;
+const ULTIMATE_SCALING_FLOOR = COMBO_TUNING.ultimateScalingFloor;
 const M1_GUARD_DAMAGE_SCALE = 0.55;
-const COMBO_RECOVERY_HIT_LIMIT = 20;
+const COMBO_RECOVERY_HIT_LIMIT = COMBO_TUNING.antiInfiniteHits;
 const BOSS_CONTROL_KNOCKBACK_MULT = 0.25;
 const BOSS_CONTROL_MAX_HITSTUN = 0.45;
-const COMBO_RECOVERY_TIME_LIMIT = 9;
+const COMBO_RECOVERY_TIME_LIMIT = COMBO_TUNING.antiInfiniteSeconds;
 const RAW_ULTIMATE_REACTION_TIME = 0.12;
-const DASH_DURATION = 0.22;
-const AIR_CHASE_RANGE = 24;
-const ROLL_DURATION = 0.32;
+const DASH_DURATION = MOVEMENT_TUNING.dashDuration;
+const AIR_CHASE_RANGE = MOVEMENT_TUNING.airChaseRange;
+const ROLL_DURATION = MOVEMENT_TUNING.rollDuration;
 const ROLL_SPEED = 25;
 
 type CancelIntent =
@@ -1344,7 +1345,7 @@ export class Fighter {
     this.isBlocking = false;
     this.wantBlock = false;
     this.state = 'dash';
-    this.stateTimer = 0.34;
+    this.stateTimer = SWITCH_DASH_TUNING.duration;
     this.dashCooldown = 0;
     this.dashHitConfirmed = false;
     this.dashPaidCancel = true;
@@ -1355,7 +1356,7 @@ export class Fighter {
     this.dashChasesAir = !opponent.onGround || opponent.position.y > 1.8;
     this.dashContactPending = true;
     this.switchDashIn = true;
-    this.invulnTimer = 0.14;
+    this.invulnTimer = SWITCH_DASH_TUNING.invulnSeconds;
     this.comboStep = 0;
     this.m1ChainTarget = null;
     this.comboResetTimer = 1.45;
@@ -1388,7 +1389,7 @@ export class Fighter {
     const heightGap = opponent.position.y - this.position.y;
     const scale = (this.combatScale + opponent.combatScale) * 0.5;
     const stopDistance = 1.42 * scale;
-    const baseSpeed = this.switchDashIn ? 40 : this.dashPaidCancel ? 38 : 34;
+    const baseSpeed = this.switchDashIn ? SWITCH_DASH_TUNING.speed : this.dashPaidCancel ? 38 : 34;
     const speed = Math.min(baseSpeed * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
     if (distance >= 0.01) {
       this.velocity.x = x / distance * speed;
@@ -1841,7 +1842,7 @@ export class Fighter {
     const deferredCooldown = skill.charge || (this.gyro && (slot === 0 || slot === 2));
     if (!deferredCooldown) this.skillCooldowns[slot] = skill.cooldown * this.cooldownMult;
     this.m1ChainTarget = null;
-    this.globalSkillLock = 0.9;
+    this.globalSkillLock = COMBO_TUNING.globalSkillLockBase;
     this.faceTarget(opponent);
     this.wantBlock = false;
 
@@ -3140,22 +3141,42 @@ export class Fighter {
     }
 
     const isHeavyBrawlerHit = !hitProperties?.environmental && !!attacker.config.frameData.heavyBrawler;
+    const feelScale = hitProperties?.feelScale ?? 1;
+    const m1StepIdx = attacker.state === 'attack' && attacker.comboStep >= 1 && attacker.comboStep <= 4
+      ? attacker.comboStep - 1
+      : -1;
     vfx.spawnHitSparks(
       contactPoint,
       attacker.config.accentHex,
-      hitProperties?.impactSparks ?? (isHeavy || isHeavyBrawlerHit ? 16 : 10)
+      hitProperties?.impactSparks ?? (isHeavy || isHeavyBrawlerHit ? 16 : 11)
     );
-    if (isHeavy) {
+    if (!hitProperties?.environmental) {
+      const starScale = m1StepIdx >= 0
+        ? [0.85, 0.95, 1.15, 1.48][m1StepIdx] * Math.max(0.75, feelScale)
+        : (isHeavy || isHeavyBrawlerHit ? 1.35 : 0.95);
+      vfx.spawnImpactStar(contactPoint, attacker.config.accentHex, starScale, M1_FEEL_TUNING.impactStarDuration);
+    }
+    if (m1StepIdx >= 0) {
+      const tunedHitstop = Math.max(hitProperties?.hitstop ?? 0, M1_FEEL_TUNING.hitstopByStep[m1StepIdx] * feelScale);
+      const tunedShake = Math.max(M1_FEEL_TUNING.shakeByStep[m1StepIdx] * feelScale, isHeavyBrawlerHit ? 0.32 * feelScale : 0);
+      cb.onHitstop(tunedHitstop);
+      cb.onShake(tunedShake);
+      cb.onFovKick(M1_FEEL_TUNING.fovKickByStep[m1StepIdx] * feelScale);
+      if (isHeavy || isHeavyBrawlerHit) {
+        vfx.spawnShockwave(contactPoint, attacker.config.secondaryHex, isHeavyBrawlerHit ? 6.4 : 5.0, 0.36);
+      }
+    } else if (isHeavy) {
       vfx.spawnShockwave(contactPoint, attacker.config.secondaryHex, isHeavyBrawlerHit ? 7.5 : 5.2, 0.42);
       cb.onShake(isHeavyBrawlerHit ? 0.62 : 0.42);
       cb.onHitstop(hitProperties?.hitstop ?? (isHeavyBrawlerHit ? 0.11 : 0.095));
+      cb.onFovKick(4.5);
     } else if (isHeavyBrawlerHit) {
       vfx.spawnShockwave(contactPoint, 0xbae6fd, 4.4, 0.3);
-      cb.onShake(0.32 * (hitProperties?.feelScale ?? 1));
-      cb.onHitstop(hitProperties?.hitstop ?? 0.075 * (hitProperties?.feelScale ?? 1));
+      cb.onShake(0.32 * feelScale);
+      cb.onHitstop(hitProperties?.hitstop ?? 0.075 * feelScale);
     } else {
-      cb.onShake(0.16 * (hitProperties?.feelScale ?? 1));
-      cb.onHitstop(hitProperties?.hitstop ?? 0.055 * (hitProperties?.feelScale ?? 1));
+      cb.onShake(0.16 * feelScale);
+      cb.onHitstop(hitProperties?.hitstop ?? 0.055 * feelScale);
     }
     const impactMaterial: ImpactMaterial = attacker.config.id === 'simon'
       ? 'drill'
@@ -4071,21 +4092,21 @@ export class Fighter {
     const start = this.position.clone().addScaledVector(forward, 0.38 * this.combatScale);
     start.y += 1.2 * this.combatScale;
     const end = start.clone().addScaledVector(this.velocity, dt);
-    if (!sweptHitboxIntersectsFighter(start, end, (this.switchDashIn ? 1.15 : 0.84) * this.combatScale, opponent.position, opponent.hurtboxScale)) return;
+    if (!sweptHitboxIntersectsFighter(start, end, (this.switchDashIn ? SWITCH_DASH_TUNING.hitboxRadius : 0.84) * this.combatScale, opponent.position, opponent.hurtboxScale)) return;
 
     const isTagStrike = this.switchDashIn;
     this.dashContactPending = false;
     this.switchDashIn = false;
     const hitstun = isTagStrike
-      ? 0.58
+      ? SWITCH_DASH_TUNING.hitstun
       : THREE.MathUtils.clamp(this.config.frameData.lightStartup * 1.18 + 0.06, 0.32, 0.46);
-    const strikeDamage = Math.round((isTagStrike ? 36 : 22) * this.damageMult);
+    const strikeDamage = Math.round((isTagStrike ? SWITCH_DASH_TUNING.damage : 22) * this.damageMult);
     const impulse = isTagStrike
-      ? approach.clone().multiplyScalar(2.2).setY(opponent.onGround ? 0.4 : 4.5)
+      ? approach.clone().multiplyScalar(SWITCH_DASH_TUNING.knockback).setY(opponent.onGround ? 0.4 : 4.5)
       : approach.clone().multiplyScalar(2);
     const result = opponent.receiveHit(this, strikeDamage, impulse,
       false, vfx, cb, false, {
-        guardDamage: isTagStrike ? 14 : 10,
+        guardDamage: isTagStrike ? SWITCH_DASH_TUNING.guardDamage : 10,
         hitstun,
         feelScale: isTagStrike ? 0.92 : 0.72,
         impactSparks: isTagStrike ? 12 : 5,
@@ -4097,13 +4118,13 @@ export class Fighter {
       vfx.spawnSlashArc(hitCenter, this.yaw, this.config.accentHex, 1.65, 0.24);
       vfx.spawnShockwave(hitCenter, this.config.accentHex, 3.6, 0.26);
       sound.punch(true);
-      cb.onHitstop(0.055);
-      cb.onFovKick(7);
-      cb.onShake(0.28);
+      cb.onHitstop(SWITCH_DASH_TUNING.hitstop);
+      cb.onFovKick(SWITCH_DASH_TUNING.fovKick);
+      cb.onShake(SWITCH_DASH_TUNING.shake);
       this.comboStep = 0;
       this.m1ChainTarget = null;
       this.velocity.multiplyScalar(0.18);
-      this.stateTimer = Math.min(this.stateTimer, 0.04);
+      this.stateTimer = Math.min(this.stateTimer, SWITCH_DASH_TUNING.postHitRecovery);
       if (!opponent.onGround) {
         this.airSuspendTimer = Math.max(this.airSuspendTimer, 0.35);
         opponent.airSuspendTimer = Math.max(opponent.airSuspendTimer, 0.42);
