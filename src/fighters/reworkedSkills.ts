@@ -88,8 +88,8 @@ export function executeReworkedSkill(context: SkillContext): boolean {
   }
 
   if (skill.id === 'core_throw') {
-    fighter.velocity.copy(forward).multiplyScalar(2.6).setY(15.8);
-    vfx.spawnShockwave(fighter.position, 0x4af3ae, 5.1, 0.33);
+    fighter.velocity.copy(forward).multiplyScalar(1.8).setY(13.5);
+    vfx.spawnShockwave(fighter.position, 0x4af3ae, 3.8, 0.3);
     vfx.spawnHitSparks(forwardPosition(0.48, 1.18), 0xa4ffda, 12);
     fighter.onGround = false;
     sound.drill();
@@ -99,13 +99,12 @@ export function executeReworkedSkill(context: SkillContext): boolean {
       risingContact, risingContact + activeFor);
     context.schedule(timeline, () => {
       if (!swingShown) {
-        vfx.spawnSlashArc(forwardPosition(0.8, 2.2), fighter.yaw, skill.color, 2.4);
+        vfx.spawnSlashArc(forwardPosition(0.8, 2.2), fighter.yaw, skill.color, 2.0);
         swingShown = true;
       }
-      // The remaining landing lock defines the defender's minimum knockdown.
       const remaining = Math.max(0, skill.recovery - (fighter.skillElapsed - fighter.skillStartup));
-      const result = strike(damage, 14, 8.5, true, remaining + 0.17);
-      if (result === 'hit') vfx.spawnHitSparks(forwardPosition(1.6, 2.25), 0xb2fff0, 13);
+      const result = strike(damage, 4.2, 16.5, false, Math.max(0.68, remaining + 0.2));
+      if (result === 'hit') vfx.spawnHitSparks(forwardPosition(1.3, 2.0), 0xb2fff0, 13);
       return result !== 'miss';
     });
     return true;

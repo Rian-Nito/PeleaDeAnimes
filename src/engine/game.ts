@@ -288,6 +288,7 @@ export class BattleGame {
   private lastCountdownStage = '';
   private roundHudEl: HTMLElement | null = null;
   private hitstopTimer = 0;
+  private koTimeoutId: number | null = null;
   private shakeIntensity = 0;
   private shakeTime = 0;
   private readonly cameraShakeOffset = new THREE.Vector3();
@@ -624,6 +625,8 @@ export class BattleGame {
     if (shadowChanged || profile.shadows) {
       this.renderer.shadowMap.needsUpdate = true;
     }
+    if (this.p1) this.p1.reduceFlashes = this.reduceFlashes;
+    if (this.p2) this.p2.reduceFlashes = this.reduceFlashes;
     if (this.reduceFlashes) {
       this.impactFrameTimer = 0;
       this.hud.impactFrame?.classList.add('hidden');
@@ -956,9 +959,29 @@ export class BattleGame {
       this.labSwapPositions = (event.currentTarget as HTMLInputElement).checked;
       this.resetTrainingPositions();
     }, { signal });
+    const syncHitboxToggle = () => {
+      const btn = document.getElementById('tp-hitboxes-toggle');
+      const anyOn = this.labVolumes.hitboxes || this.labVolumes.hurtboxes || this.labVolumes.sweeps;
+      if (btn) {
+        btn.textContent = anyOn ? 'HITBOXES: ON' : 'HITBOXES: OFF';
+        btn.classList.toggle('active', anyOn);
+        btn.setAttribute('aria-pressed', String(anyOn));
+      }
+    };
+    document.getElementById('tp-hitboxes-toggle')?.addEventListener('click', () => {
+      const next = !(this.labVolumes.hitboxes && this.labVolumes.hurtboxes);
+      for (const kind of ['hitboxes', 'hurtboxes', 'sweeps'] as const) {
+        this.labVolumes[kind] = next;
+        const cb = document.getElementById('lab-view-' + kind) as HTMLInputElement | null;
+        if (cb) cb.checked = next;
+      }
+      syncHitboxToggle();
+      sound.select();
+    }, { signal });
     for (const kind of ['hitboxes', 'hurtboxes', 'sweeps'] as const) {
       document.getElementById('lab-view-' + kind)?.addEventListener('change', (event) => {
         this.labVolumes[kind] = (event.currentTarget as HTMLInputElement).checked;
+        syncHitboxToggle();
       }, { signal });
     }
     const dummyBtns = document.querySelectorAll<HTMLButtonElement>('#training-panel .tp-btn');
@@ -1936,6 +1959,7 @@ export class BattleGame {
         this.matchEnded = true;
         (msg.winnerSlot === 1 ? this.p1 : this.p2).rig.setAwakened(false);
         this.clearMatchCombatEffects();
+        sound.stopMatchAudio('off');
         sound.ko();
         this.onMatchEndCallback(msg.winner, msg.subtitle, msg.winnerSlot ?? 0);
       }
@@ -2133,6 +2157,8 @@ export class BattleGame {
       this.guestP2TargetYaw = s.yaw;
     }
     const prevState = f.state;
+    const prevHp = f.hp;
+    const prevGuard = f.guard;
     const prevComboStep = f.comboStep;
     const prevComboAerial = f.comboAerial;
     const prevSkillId = f.activeSkillId;
@@ -2143,6 +2169,12 @@ export class BattleGame {
     f.velocity.set(s.vx, s.vy, s.vz);
     f.hp = s.hp;
     f.guard = s.guard;
+    if (s.hp < prevHp && !s.isBlocking) {
+      f.hitFlashTimer = 0.075;
+      f.hitRecoilTimer = 0.12;
+    } else if (s.guard < prevGuard && s.isBlocking) {
+      f.blockPulseTimer = 0.14;
+    }
     f.stormGauge = s.stormGauge;
     f.state = s.state;
     f.rollElapsed = s.rollElapsed ?? 0;
@@ -2816,6 +2848,11 @@ export class BattleGame {
   }
 
   public stopMatch() {
+    if (this.koTimeoutId !== null) {
+      clearTimeout(this.koTimeoutId);
+      this.koTimeoutId = null;
+    }
+    sound.stopMatchAudio('off');
     this.analogMove.x = 0;
     this.analogMove.y = 0;
     this.keys.clear();
@@ -3157,8 +3194,9 @@ export class BattleGame {
       this.lastCountdownStage = '';
       this.roundNumber++;
       this.matchTime = 99;
+      this.vfx.clear();
       this.applyRoundTowerHooks();
-    sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
+      sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
       this.updateRoundHud();
       const roundStartText = this.activeTowerRules
         ? `ROUND ${this.roundNumber} • ${this.activeTowerRules.modifierIcon ?? ''} ${this.activeTowerRules.modifierLabel}` +
@@ -3190,6 +3228,7 @@ export class BattleGame {
     this.clearMatchCombatEffects();
     this.matchEnded = true;
     _loser.rig.setAwakened(false);
+    sound.stopMatchAudio('off');
     sound.ko();
     this.hitstopTimer = 0.25;
     this.shakeIntensity = 1.0;
@@ -3205,7 +3244,9 @@ export class BattleGame {
     if (this.matchMode === 'online_host' && this.net) {
       this.net.send({ type: 'event_ko', winner: label, subtitle, winnerSlot });
     }
-    setTimeout(() => {
+    if (this.koTimeoutId !== null) clearTimeout(this.koTimeoutId);
+    this.koTimeoutId = window.setTimeout(() => {
+      this.koTimeoutId = null;
       this.onMatchEndCallback(label, subtitle, winnerSlot);
     }, 900);
   }

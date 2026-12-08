@@ -64,7 +64,7 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
     primaryColor: '#56d69a', secondaryColor: '#412b57', accentHex: green, secondaryHex: 0x412b57,
     maxHp: 1900, moveSpeed: 12.1, scale: 1, attackDamage: 48,
     frameData: { lightStartup: 0.14, lightTotal: 0.37, heavyStartup: 0.24, heavyTotal: 0.57,
-      hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.65 },
+      hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.2 },
     attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
     m1ComboMode: 'finisherInput', skills,
     awakenedSkills: [golden(skills[0], 'Rotação Guiada Áurea'), golden(skills[1], 'Retorno Ressonante Áureo'),

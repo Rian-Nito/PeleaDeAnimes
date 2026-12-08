@@ -2,10 +2,10 @@ import type { ComboPoseKey, ComboStepData } from '../../types';
 import { pose } from './comboAuthoring';
 
 export const SKILL_BEATS = {
-  divergent: [0.065, 0.26],
-  rush: [0.0588, 0.175, 0.32],
-  flash: 0.115,
-  cleave: 0.09,
+  divergent: [0.05, 0.21],
+  rush: [0.048, 0.145, 0.265],
+  flash: 0.085,
+  cleave: 0.08,
 } as const;
 
 type Motion = NonNullable<ComboStepData['motion']>;
@@ -47,9 +47,9 @@ export const itadoriSkillChoreography: Readonly<Partial<Record<string, Choreogra
   },
   cursed_rush: {
     windupTurnRate: 1.72,
-    motion: motion([-0.28, 0.62, 0.26], [SKILL_BEATS.rush[0], 1.85, 0.03],
-      [0.11, 2.05, -0.04], [SKILL_BEATS.rush[1], 2.58, -0.27], [0.25, 2.93, -0.73],
-      [SKILL_BEATS.rush[2], 3.52, -0.82], [0.42, 3.76, -0.63]),
+    motion: motion([-0.28, 0.62, 0.12], [SKILL_BEATS.rush[0], 1.75, 0.02],
+      [0.11, 1.95, -0.04], [SKILL_BEATS.rush[1], 2.45, -0.14], [0.25, 2.75, -0.18],
+      [SKILL_BEATS.rush[2], 3.25, -0.06], [0.42, 3.45, 0]),
     poses: [pose(-1), pose(-0.29, { lift: -0.25, pitch: 0.44, twist: -0.55, leftArm: 0.52,
       leftElbow: -1.44, leftLeg: -0.83, rightLeg: 0.84 }),
     pose(SKILL_BEATS.rush[0], { pitch: 0.34, twist: 0.72, leftArm: -1.6, leftElbow: -0.1,

@@ -291,6 +291,7 @@ function initFullGame() {
   }
 
   function showMenu() {
+    sound.stopMatchAudio('off');
     document.getElementById('title-overlay')?.classList.add('hidden');
     game.setTitleStageMode(false);
     if (armoryOpen) setArmoryOpen(false);
@@ -1927,7 +1928,6 @@ function initFullGame() {
 
   document.getElementById('btn-charselect')?.addEventListener('click', () => {
     sound.select();
-    sound.setBgmMode('menu');
     towerModeActive = false;
     towerPendingAction = null;
     towerManager.clearRun();
@@ -1937,7 +1937,6 @@ function initFullGame() {
 
   document.getElementById('btn-menu-small')?.addEventListener('click', () => {
     sound.select();
-    sound.setBgmMode('menu');
     towerModeActive = false;
     towerPendingAction = null;
     towerManager.clearRun();
@@ -1968,6 +1967,8 @@ function initFullGame() {
 
   const openTitleScreen = () => {
     if (!titleOverlay) return;
+    sound.stopMatchAudio('off');
+    badgeTooltips.hide();
     if (armoryOpen) setArmoryOpen(false);
     if (activeMenuPanel) setFocusPanel(null);
     audioPopover?.classList.add('hidden');
@@ -1983,7 +1984,7 @@ function initFullGame() {
   const dismissTitle = (targetMode?: 'ai' | 'training' | 'online', openTowers = false) => {
     if (!titleOverlay || titleOverlay.classList.contains('hidden')) return;
     sound.select();
-    sound.setBgmMode('menu');
+    sound.stopMatchAudio('off');
     titleOverlay.classList.add('hidden');
     menuOverlay.classList.remove('hidden');
     menuOverlay.classList.add('active');

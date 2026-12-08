@@ -39,6 +39,16 @@ class SoundEngine {
 
   constructor() {
     this.loadVolumes();
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden) {
+          if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+        } else if (!this.muted && this.bgmMode !== 'off' && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      });
+    }
   }
 
   private loadVolumes() {
@@ -107,6 +117,10 @@ class SoundEngine {
     gain.gain.value = volume;
     src.connect(gain);
     gain.connect(dest);
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+    };
     src.start();
     return true;
   }
@@ -230,8 +244,9 @@ class SoundEngine {
     gain.gain.linearRampToValueAtTime(vol, start + att);
     gain.gain.exponentialRampToValueAtTime(0.0008, start + dur);
 
+    let shaper: WaveShaperNode | null = null;
     if (opts.drive && this.driveCurve) {
-      const shaper = ctx.createWaveShaper();
+      shaper = ctx.createWaveShaper();
       shaper.curve = this.driveCurve;
       osc.connect(shaper);
       shaper.connect(gain);
@@ -240,6 +255,11 @@ class SoundEngine {
     }
 
     gain.connect(dest);
+    osc.onended = () => {
+      osc.disconnect();
+      shaper?.disconnect();
+      gain.disconnect();
+    };
     osc.start(start);
     osc.stop(start + dur + 0.01);
   }
@@ -289,6 +309,11 @@ class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
     src.start(start, offset, dur);
     src.stop(start + dur + 0.01);
   }
@@ -317,10 +342,11 @@ class SoundEngine {
   }
 
   /** Impacto diferenciado por arma/material (lâmina, broca, elemental, esfera metálica ou contundente) */
-  public impact(material: ImpactMaterial, heavy = false) {
-    if (this.playSample(`impact_${material}${heavy ? '_heavy' : ''}`, 'sfx', heavy ? 0.9 : 0.72, this.jitter(1, 0.05))) {
+  public impact(material: ImpactMaterial, heavy = false, comboStep = 0) {
+    const stepPitch = 1 + Math.min(4, Math.max(0, comboStep - 1)) * 0.045;
+    if (this.playSample(`impact_${material}${heavy ? '_heavy' : ''}`, 'sfx', heavy ? 0.9 : 0.72, this.jitter(stepPitch, 0.04))) {
       // Ainda adiciona sub-grave orgânico por baixo do sample .ogg
-      this.playTone({ freqStart: heavy ? 135 : 190, freqEnd: 34, duration: heavy ? 0.2 : 0.1, type: 'triangle', volume: heavy ? 0.24 : 0.14, drive: true });
+      this.playTone({ freqStart: (heavy ? 135 : 190) * stepPitch, freqEnd: 34, duration: heavy ? 0.2 : 0.1, type: 'triangle', volume: heavy ? 0.24 : 0.14, drive: true });
       return;
     }
     if (material === 'slash') {
@@ -329,12 +355,12 @@ class SoundEngine {
         duration: heavy ? 0.16 : 0.095,
         volume: heavy ? 0.24 : 0.16,
         filterType: 'bandpass',
-        freqStart: this.jitter(heavy ? 3800 : 4600),
+        freqStart: this.jitter((heavy ? 3800 : 4600) * stepPitch),
         freqEnd: 1100,
         q: 2.2,
       });
-      this.playTone({ freqStart: this.jitter(2950, 0.05), freqEnd: 1320, duration: heavy ? 0.15 : 0.09, type: 'sawtooth', volume: heavy ? 0.13 : 0.085 });
-      this.playTone({ freqStart: this.jitter(175), freqEnd: 38, duration: heavy ? 0.22 : 0.11, type: 'triangle', volume: heavy ? 0.28 : 0.17, drive: true });
+      this.playTone({ freqStart: this.jitter(2950 * stepPitch, 0.04), freqEnd: 1320, duration: heavy ? 0.15 : 0.09, type: 'sawtooth', volume: heavy ? 0.13 : 0.085 });
+      this.playTone({ freqStart: this.jitter(175 * stepPitch), freqEnd: 38, duration: heavy ? 0.22 : 0.11, type: 'triangle', volume: heavy ? 0.28 : 0.17, drive: true });
       return;
     }
     if (material === 'drill') {
@@ -619,8 +645,9 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.34, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
+      let shaper: WaveShaperNode | null = null;
       if (this.driveCurve) {
-        const shaper = ctx.createWaveShaper();
+        shaper = ctx.createWaveShaper();
         shaper.curve = this.driveCurve;
         sub.connect(shaper);
         shaper.connect(gain);
@@ -628,6 +655,13 @@ class SoundEngine {
         sub.connect(gain);
       }
       gain.connect(dest);
+      sub.onended = () => {
+        sub.disconnect();
+        lfo.disconnect();
+        lfoGain.disconnect();
+        shaper?.disconnect();
+        gain.disconnect();
+      };
       sub.start(now);
       lfo.start(now);
       sub.stop(now + dur);
@@ -871,6 +905,7 @@ class SoundEngine {
 
     this.bgmTimer = window.setInterval(() => {
       if (this.muted || this.musicVolume <= 0.01 || !this.ctx || this.ctx.state !== 'running') return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const i = this.bgmStep++ % 8;
       const bass = bassLine[i];
       if (bass > 0) {
@@ -901,43 +936,28 @@ class SoundEngine {
     }, stepMs);
   }
 
-  /** Locutor PT-BR (Web Speech API + sting arcade no canal de Voz, seguro em ambientes sem voz) */
+  /** Interrompe BGM/loops de partida imediatamente ao voltar ao lobby, KO ou troca de tela. */
+  public stopMatchAudio(nextMode: BgmMode = 'off') {
+    this.setBgmMode(nextMode);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /** Sting arcade curto de evento (sem locutor Web Speech) */
   public announce(cue: AnnouncerCue) {
     if (this.muted || this.voiceVolume <= 0.01 || typeof window === 'undefined') return;
     const now = performance.now();
     if (now - this.lastAnnounceAt < 260 && cue !== 'ko') return;
     this.lastAnnounceAt = now;
 
-    // Arcade vocal sting no canal de voz
+    // Arcade sting discreto no canal de voz/eventos
     const stingFreq = cue === 'ko' ? 520 : cue === 'parry' ? 880 : cue === 'guard_break' ? 320 : 660;
     this.playTone({ freqStart: stingFreq, freqEnd: stingFreq * 1.15, duration: 0.11, type: 'triangle', volume: 0.09, channel: 'voice' });
-
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
-    const lines: Record<AnnouncerCue, string> = {
-      round1: 'Round um!',
-      round2: 'Round dois!',
-      final_round: 'Round final!',
-      fight: 'Lutem!',
-      parry: 'Parry perfeito!',
-      guard_break: 'Quebrou a guarda!',
-      awakening: 'Despertar!',
-      ko: 'Nocaute!',
-    };
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(lines[cue]);
-      utter.lang = 'pt-BR';
-      utter.rate = cue === 'fight' || cue === 'ko' ? 1.22 : 1.14;
-      utter.pitch = cue === 'ko' || cue === 'guard_break' ? 0.85 : 1.02;
-      utter.volume = Math.min(1, this.voiceVolume);
-      const voices = window.speechSynthesis.getVoices();
-      const ptVoice = voices.find((v) => v.lang.toLowerCase().startsWith('pt-br'))
-        ?? voices.find((v) => v.lang.toLowerCase().startsWith('pt'));
-      if (ptVoice) utter.voice = ptVoice;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore synthesis errors in restricted contexts
-    }
   }
 }
 

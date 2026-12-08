@@ -53,7 +53,8 @@ function rush(context: ItadoriSkillContext, contacts: readonly ComboHitEvent[], 
       context.vfx.spawnSlashArc(origin, context.fighter.yaw, 0xffad72, event.dominant ? 1.05 : 0.46);
     }
     const damage = impactPortion(context.damage, event);
-    const result = strike(context, damage, event.dominant ? 9 : 1.8, 0.3, false, event);
+    const knockback = event.dominant ? (requiresOpener ? 9 : 3.2) : 1.5;
+    const result = strike(context, damage, knockback, 0.3, false, event);
     if (result === 'hit') {
       const center = context.target.position.clone().add(new Vector3(0, event.dominant ? 1.42 : 1.25, 0));
       if (requiresOpener) {

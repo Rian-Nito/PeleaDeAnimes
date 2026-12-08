@@ -1616,6 +1616,15 @@ export class VfxManager {
       }
     }
 
+    const MAX_VFX_ITEMS = 96;
+    while (this.items.length > MAX_VFX_ITEMS) {
+      const oldest = this.items.shift();
+      if (!oldest) break;
+      this.scene.remove(oldest.mesh);
+      if (oldest.release) oldest.release();
+      else disposeObject3D(oldest.mesh);
+    }
+
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i];
       item.age += dt;

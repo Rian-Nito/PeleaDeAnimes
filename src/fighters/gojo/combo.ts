@@ -68,7 +68,7 @@ export const gojoSkillChoreography: Readonly<Partial<Record<string, {
 
 const opener: readonly Partial<ComboStepData>[] = [
   {
-    hits: [{ ...strike('leadPalm', 3.55, 0.74, 1.48, 0.44, 4), hitstop: 0.04 }],
+    hits: [{ ...strike('leadPalm', 3.05, 0.72, 1.48, 0.44, 4), hitstop: 0.04 }],
     totalMultiplier: 1.48, bufferTime: 0.4,
     cancelWindow: { afterStartup: 0.14, duration: 0.16, requiresHit: true, toM1: true },
     knockbackX: 3.8,
@@ -89,8 +89,8 @@ const opener: readonly Partial<ComboStepData>[] = [
   {
     totalMultiplier: 2.15, hitstunMultiplier: 1.45, bufferTime: 0.58,
     cancelWindow: { afterEvent: 'backhand', afterStartup: 0.09, duration: 0.16, requiresHit: true, toM1: true, toSkill: true, toDash: true },
-    hits: [{ ...strike('checkingKick', 3.68, 0.77, 1.14, 0.55, 5), weight: 0.46, hitstop: 0.043 },
-      { ...strike('backhand', 3.48, 0.81, 1.62, 0.48, 5), at: 0.43, weight: 0.54, requiresPriorHit: true, hitstop: 0.055 }],
+    hits: [{ ...strike('checkingKick', 3.15, 0.74, 1.14, 0.55, 5), weight: 0.46, hitstop: 0.043 },
+      { ...strike('backhand', 3.05, 0.76, 1.62, 0.48, 5), at: 0.43, weight: 0.54, requiresPriorHit: true, hitstop: 0.055 }],
     knockbackX: 4.2,
     motion: [
       { at: 0.14, forward: 0.08, side: 0.27, ease: 'smooth' },
@@ -113,10 +113,10 @@ const opener: readonly Partial<ComboStepData>[] = [
     startupMultiplier: 1.1,
     totalMultiplier: 2.92, hitstunMultiplier: 2.12, bufferTime: 0.78,
     cancelWindow: { afterEvent: 'spatialPalm', afterStartup: 0.07, duration: 0.17, requiresHit: true, toM1: true },
-    hits: [{ ...strike('pivotElbow', 3.42, 0.84, 1.41, 0.51, 5), weight: 0.36, hitstop: 0.045 },
-      { ...strike('blueDraw', 3.72, 0.83, 1.38, 0, 4), at: 0.26, weight: 0.22, knockbackScale: -0.55,
+    hits: [{ ...strike('pivotElbow', 3.00, 0.78, 1.41, 0.51, 5), weight: 0.36, hitstop: 0.045 },
+      { ...strike('blueDraw', 3.25, 0.80, 1.38, 0, 4), at: 0.26, weight: 0.22, knockbackScale: -0.55,
         impactEffect: 'blueDraw', hitstop: 0.032, requiresPriorHit: true },
-      { ...strike('spatialPalm', 3.58, 0.83, 1.52, 0.64, 7), at: 0.59, weight: 0.42, hitstop: 0.068, requiresPriorHit: true }],
+      { ...strike('spatialPalm', 3.15, 0.80, 1.52, 0.64, 7), at: 0.59, weight: 0.42, hitstop: 0.068, requiresPriorHit: true }],
     knockbackX: 3.7,
     motion: [
       { at: 0.12, forward: 0.08, side: -0.43, ease: 'smooth' },
@@ -140,7 +140,7 @@ const opener: readonly Partial<ComboStepData>[] = [
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
     hitstunMultiplier: 1.1,
-    hits: [{ ...strike('repellingPalm', 3.85, 0.92, 1.42, 0.73, 9), hitstop: 0.112, impactEffect: 'repulsion' }],
+    hits: [{ ...strike('repellingPalm', 3.45, 0.86, 1.42, 0.73, 9), hitstop: 0.112, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.19, forward: -0.13, side: 0.13, ease: 'smooth' },
       { at: 0.38, forward: 1.28, side: 0.61, ease: 'smooth' },
@@ -158,7 +158,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   },
   up: {
     hitstunMultiplier: 1.12,
-    hits: [{ ...strike('risingKick', 3.62, 0.9, 1.75, 0.79, 9), hitstop: 0.104, impactEffect: 'repulsion' }],
+    hits: [{ ...strike('risingKick', 3.35, 0.86, 1.75, 0.79, 9), hitstop: 0.104, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.19, forward: 0.11, side: -0.25, ease: 'smooth' },
       { at: 0.41, forward: 1.1, side: -0.58, ease: 'smooth' },
@@ -175,7 +175,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   },
   down: {
     hitstunMultiplier: 1.12,
-    hits: [{ ...strike('sweepingHeel', 3.69, 0.98, 0.78, 0.82, 8), hitstop: 0.109, impactEffect: 'repulsion' }],
+    hits: [{ ...strike('sweepingHeel', 3.40, 0.90, 0.78, 0.82, 8), hitstop: 0.109, impactEffect: 'repulsion' }],
     motion: [
       { at: 0.16, forward: 0.03, side: 0.27, ease: 'smooth' },
       { at: 0.38, forward: 0.97, side: 0.78, ease: 'smooth' },

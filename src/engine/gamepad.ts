@@ -32,12 +32,40 @@ export class GamepadCombatController {
   private hadStickInput = false;
   private rafId = 0;
   private disposed = false;
+  private readonly onConnected = () => {
+    if (!this.disposed && !this.rafId && typeof requestAnimationFrame === 'function') {
+      this.rafId = requestAnimationFrame(this.poll);
+    }
+  };
+  private readonly onDisconnected = () => {
+    if (!this.hasConnectedPad()) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.reset();
+    }
+  };
 
   constructor(sink: GamepadCombatSink) {
     this.sink = sink;
-    if (typeof requestAnimationFrame === 'function') {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('gamepadconnected', this.onConnected);
+      window.addEventListener('gamepaddisconnected', this.onDisconnected);
+    }
+    if (this.hasConnectedPad() && typeof requestAnimationFrame === 'function') {
       this.rafId = requestAnimationFrame(this.poll);
     }
+  }
+
+  private hasConnectedPad(): boolean {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return false;
+    const pads = navigator.getGamepads();
+    if (!pads) return false;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i]?.connected) return true;
+    }
+    return false;
   }
 
   public reset(): void {
@@ -97,7 +125,14 @@ export class GamepadCombatController {
 
   public dispose(): void {
     this.disposed = true;
-    if (this.rafId) cancelAnimationFrame(this.rafId);
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('gamepadconnected', this.onConnected);
+      window.removeEventListener('gamepaddisconnected', this.onDisconnected);
+    }
     this.reset();
   }
 }

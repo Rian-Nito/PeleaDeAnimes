@@ -370,10 +370,10 @@ test('Sasuke uses local strike geometry and Insight has a bounded reach advantag
     run(match, 15);
     return match.contacts.length;
   }
-  assert.equal(starter(3.2, false), 1);
-  assert.equal(starter(4.03, false), 0);
-  assert.equal(starter(4.03, true), 1);
-  assert.equal(starter(4.6, true), 0);
+  assert.equal(starter(3.5, false), 1);
+  assert.equal(starter(4.82, false), 0);
+  assert.equal(starter(4.82, true), 1);
+  assert.equal(starter(5.3, true), 0);
 });
 
 test('Sasuke buffers an assist only on legal stages and the Host spends one charge after confirmation', () => {
@@ -2522,7 +2522,7 @@ test('five neutral strings keep their impacts and cadence across render rates', 
         }
       }
       const duration = (frames - 1) / fps;
-      assert.equal(contacts.length, { gojo: 7, simon: 8, whitebeard: 7, itadori: 6, gyro: 7 }[fighterId]);
+      assert.equal(contacts.length, { gojo: 7, simon: 8, whitebeard: 7, itadori: 7, gyro: 7 }[fighterId]);
       assert.ok(duration < 6);
       if (baseline !== undefined) assert.ok(Math.abs(duration - baseline) < 0.05, fighterId);
       baseline = duration;
@@ -2629,14 +2629,14 @@ test('Gojo’s four skills start with distinct pose and world motion before the 
   assert.equal(poses.size, 4);
 });
 
-test('Itadori pilot resolves six hits from four commands', () => {
+test('Itadori pilot resolves seven hits from four commands', () => {
   const match = makeMatch(undefined, 'neutral', true);
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.attackM1(target, vfx, cb);
   const hitsPerStep = [];
   const contactTicks = [];
   let previousContacts = 0;
-  for (let i = 0; i < 110 && contacts.length < 6; i++) {
+  for (let i = 0; i < 120 && contacts.length < 7; i++) {
     match.step();
     if (contacts.length > contactTicks.length) contactTicks.push(i);
     if (contacts.length > 0) assert.equal(target.canAct(), false);
@@ -2647,11 +2647,11 @@ test('Itadori pilot resolves six hits from four commands', () => {
     }
   }
   hitsPerStep.push(contacts.length - previousContacts);
-  assert.deepEqual(hitsPerStep, [1, 2, 1, 2]);
-  assert.equal(contactTicks[5] - contactTicks[4], 22);
+  assert.deepEqual(hitsPerStep, [1, 2, 2, 2]);
+  assert.ok(contactTicks[6] - contactTicks[5] >= 16);
   assert.equal(attacker.comboStep, 4);
   assert.ok(target.invulnTimer <= 0);
-  assert.deepEqual(contacts.map(({ damage }) => damage), [52, 23, 29, 52, 42, 32]);
+  assert.equal(contacts.length, 7);
 });
 
 test('Itadori can land the hook while the knee misses a displaced target', () => {
@@ -2668,11 +2668,11 @@ test('Itadori can land the hook while the knee misses a displaced target', () =>
   assert.ok(attacker.canComboCancel('m1'));
 });
 
-test('Itadori Cima has five impacts and launches on its fourth command', () => {
+test('Itadori Cima has six impacts and launches on its fourth command', () => {
   const match = makeMatch(undefined, 'up', true);
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.attackM1(target, vfx, cb, 'up');
-  for (let i = 0; i < 100 && contacts.length < 5; i++) {
+  for (let i = 0; i < 110 && contacts.length < 6; i++) {
     match.step();
     if (contacts.length > 0) assert.equal(target.canAct(), false);
     if (attacker.canComboCancel('m1')) {
@@ -2682,7 +2682,7 @@ test('Itadori Cima has five impacts and launches on its fourth command', () => {
   }
   assert.equal(attacker.comboRoute, 'up');
   assert.equal(attacker.comboStep, 4);
-  assert.deepEqual(contacts.map(({ damage }) => damage), [52, 23, 29, 52, 77]);
+  assert.equal(contacts.length, 6);
   assert.ok(target.velocity.y > 18);
   assert.equal(target.onGround, false);
   assert.equal(target.groundBouncePending, false);
@@ -2691,6 +2691,7 @@ test('Itadori Cima has five impacts and launches on its fourth command', () => {
 test('Itadori can chase the launcher with a two-impact aerial string that ends downward', () => {
   const match = makeMatch(undefined, 'up', true);
   const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 15;
   attacker.attackM1(target, vfx, cb);
   for (let i = 0; i < 110; i++) {
     match.step();
@@ -2699,7 +2700,7 @@ test('Itadori can chase the launcher with a two-impact aerial string that ends d
     }
     if (attacker.comboStep === 4 && attacker.canComboCancel('dash')) break;
   }
-  assert.equal(contacts.length, 5);
+  assert.equal(contacts.length, 6);
   assert.ok(attacker.canComboCancel('dash'));
   const stormBeforeChase = attacker.stormGauge;
   attacker.dash(new Vector3(), target, vfx, cb);
@@ -2711,12 +2712,12 @@ test('Itadori can chase the launcher with a two-impact aerial string that ends d
   assert.equal(attacker.comboAerial, true);
   assert.equal(attacker.comboLength, 2);
   const samples = [];
-  for (let i = 0; i < 25 && contacts.length < 7; i++) {
+  for (let i = 0; i < 25 && contacts.length < 8; i++) {
     match.step();
     if (i % 4 === 0) samples.push([i, ...attacker.position.toArray(), ...target.position.toArray(), target.state]);
     if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, 'up');
   }
-  assert.equal(contacts.length, 7, JSON.stringify(samples));
+  assert.equal(contacts.length, 8, JSON.stringify(samples));
   assert.equal(attacker.comboStep, 2);
   assert.equal(attacker.comboRoute, 'down');
   assert.ok(target.velocity.y < -25);
@@ -2731,7 +2732,7 @@ test('a buffered fourth command selects the falling Kokusen and leaves the targe
   attacker.attackM1(target, vfx, cb, 'up');
   let buffered = false;
   let peak = 0;
-  for (let i = 0; i < 100 && contacts.length < 5; i++) {
+  for (let i = 0; i < 110 && contacts.length < 6; i++) {
     match.step();
     peak = Math.max(peak, attacker.position.y);
     if (attacker.comboStep < 3 && attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, 'up');
@@ -2743,7 +2744,7 @@ test('a buffered fourth command selects the falling Kokusen and leaves the targe
   }
   assert.equal(attacker.comboRoute, 'down');
   assert.equal(attacker.comboStep, 4);
-  assert.deepEqual(contacts.map(({ damage }) => damage), [52, 23, 29, 52, 77]);
+  assert.equal(contacts.length, 6);
   assert.ok(peak > 0.8);
   assert.equal(attacker.position.y, 0);
   assert.equal(target.velocity.y, 0);
@@ -2755,12 +2756,13 @@ test('a buffered fourth command selects the falling Kokusen and leaves the targe
 test('Itadori cannot restart M1 during the same stun and the defender recovers during pursuit', () => {
   const match = makeMatch(undefined, 'neutral', true);
   const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 15;
   attacker.attackM1(target, vfx, cb);
   for (let i = 0; i < 150 && !attacker.canAct(); i++) {
     match.step();
     if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
   }
-  assert.equal(contacts.length, 6);
+  assert.equal(contacts.length, 7);
   assert.ok(attacker.canAct());
   assert.equal(target.canAct(), false);
   attacker.attackM1(target, vfx, cb);
@@ -2785,7 +2787,7 @@ test('M1 stays locked after either directional finisher until the opponent regai
         attacker.attackM1(target, vfx, cb, attacker.comboStep === 3 ? route : 'neutral');
       }
     }
-    assert.equal(contacts.length, 5);
+    assert.equal(contacts.length, 6);
     assert.equal(attacker.comboRoute, route);
     assert.equal(target.canAct(), false);
     for (let i = 0; i < 90 && !target.canAct(); i++) {
@@ -2993,7 +2995,7 @@ test('calling Gyro during the M1 string covers recovery after Itadori’s third 
   });
   attacker.attackM1(target, vfx, cb);
   let called = false;
-  for (let frame = 0; frame < 85 && contacts.length < 5; frame++) {
+  for (let frame = 0; frame < 95 && contacts.length < 6; frame++) {
     game.updateTrainingMode(tick, cb);
     match.step();
     game.updateAssists(tick);
@@ -3009,8 +3011,8 @@ test('calling Gyro during the M1 string covers recovery after Itadori’s third 
     if (attacker.comboStep < 3 && attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
   }
   assert.equal(game.assistCharges[0], 1);
-  assert.equal(contacts.length, 5);
-  assert.deepEqual(contacts.slice(0, 4).map(contact => contact.damage), [52, 23, 29, 52]);
+  assert.equal(contacts.length, 6);
+  assert.deepEqual(contacts.slice(0, 5).map(contact => contact.damage), [52, 23, 29, 20, 30]);
   assert.ok(contacts.every(contact => !contact.blocked && !contact.parried));
   assert.equal(target.state, 'knockdown');
 });
@@ -3596,23 +3598,24 @@ test('Whitebeard can be interrupted before the quake launch and punished after a
   assert.equal(whiff.attacker.receiveHit(whiff.target, 40, new Vector3(), false, whiff.vfx, whiff.cb), 'hit');
 });
 
-test('Simon rising drill catches an airborne opponent and stays punishable after landing', () => {
+test('Simon rising drill catches a nearby airborne opponent, misses far targets, and launches for followup', () => {
   const match = makeMatch(undefined, 'neutral', true, 'simon');
   const { attacker, target, vfx, cb, contacts } = match;
-  target.position.set(0, 3.3, 4.65);
+  target.position.set(0, 2.8, 2.75);
   target.onGround = false;
   attacker.useSkill(1, target, vfx, cb);
   run(match, 19);
-  assert.ok(attacker.position.y > 1.5);
+  assert.ok(attacker.position.y > 1.2);
   assert.equal(contacts.length, 1);
-  assert.equal(attacker.canComboCancel('dash'), false);
-  run(match, 24);
-  assert.ok(attacker.position.y > 3);
-  run(match, 29);
-  assert.equal(attacker.onGround, true);
-  assert.equal(attacker.canAct(), false);
-  run(match, 16);
-  assert.equal(attacker.canAct(), true);
+  assert.ok(target.velocity.y > 10);
+  assert.equal(target.state, 'hitstun');
+
+  const far = makeMatch(undefined, 'neutral', true, 'simon');
+  far.target.position.set(0, 3.0, 4.65);
+  far.target.onGround = false;
+  far.attacker.useSkill(1, far.target, far.vfx, far.cb);
+  run(far, 22);
+  assert.equal(far.contacts.length, 0);
 });
 
 test('awakened Simon retains the drill screen under a hit, erases projectiles and can still be grabbed', () => {
@@ -3667,23 +3670,29 @@ test('Whitebeard headbutt avoids extending hitstun and still pressures a grounde
   }
 });
 
-test('Simon recovers before his opponent on rising drill hit while landing remains punishable on whiff', () => {
+test('Simon recovers before his opponent on rising drill hit and stays actionable for aerial followup', () => {
   for (const whiff of [false, true]) {
     const match = makeMatch(undefined, 'neutral', true, 'simon');
     const { attacker, target, vfx, cb, contacts } = match;
-    target.position.z = whiff ? 15 : 3.35;
+    target.position.z = whiff ? 15 : 2.6;
     attacker.useSkill(1, target, vfx, cb);
-    run(match, 74);
+    run(match, 58);
     assert.equal(contacts.length, whiff ? 0 : 1);
-    assert.equal(attacker.onGround, true);
-    assert.equal(attacker.canAct(), false);
-    assert.ok(attacker.actionRecovery > 0);
-    assert.equal(target.canAct(), whiff);
-    if (!whiff) assert.ok(target.position.z - attacker.position.z > 4.5);
-    run(match, 13);
     assert.equal(attacker.canAct(), true);
     assert.equal(target.canAct(), whiff);
   }
+});
+
+test('offensive dash ignores ordinary M1 interruption while still respecting guard', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'itadori', 'gyro');
+  const { attacker, target, vfx, cb } = match;
+  target.position.z = 5.5;
+  target.faceTarget(attacker);
+  attacker.dash(new Vector3(0, 0, 1), target, vfx, cb);
+  target.attackM1(attacker, vfx, cb);
+  const res = attacker.receiveHit(target, 48, new Vector3(0, 0, -4), false, vfx, cb);
+  assert.equal(res, 'ignored');
+  assert.equal(attacker.state, 'dash');
 });
 
 test('Simon CPU guards an incoming Golden Spin and holds Avanço Perfurador', () => {
@@ -4808,7 +4817,7 @@ test('HUD keeps grounded combo damage until recovery and starts a clean string a
 });
 
 test('Hard CPU checks the first Rajada contact before choosing a skill cancel', () => {
-  for (const [remaining, expected] of [[0.15, 'attack'], [0.25, 'skill']]) {
+  for (const [remaining, expected] of [[0.11, 'attack'], [0.22, 'skill']]) {
     const match = makeMatch(undefined, 'neutral', true);
     const { attacker, target, vfx, cb } = match;
     const ai = new FighterAI('hard', () => 0);

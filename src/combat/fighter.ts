@@ -290,6 +290,11 @@ export class Fighter {
   public vanishCooldown = 0;
   public wallSplatCooldown = 0;
   public invulnTimer = 0;
+  public hitFlashTimer = 0;
+  public hitRecoilTimer = 0;
+  public blockPulseTimer = 0;
+  private hitFlashApplied = false;
+  private stunHalo: THREE.Mesh | null = null;
   public globalSkillLock = 0;
 
   // Sparking Zero Anti-Infinite & Combo Scaling
@@ -591,11 +596,26 @@ export class Fighter {
     this.guardShield.visible = false;
     this.rig.root.add(this.guardShield);
 
+    // Halo leve de atordoamento / Guarda Quebrada / Ultimate errada (1 draw call)
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.stunHalo = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.055, 6, 18), haloMat);
+    this.stunHalo.rotation.x = Math.PI / 2;
+    this.stunHalo.position.y = 2.7;
+    this.stunHalo.visible = false;
+    this.rig.root.add(this.stunHalo);
+
     scene.add(this.rig.root);
     if (config.id === 'gyro') this.gyro = new SteelBalls(this, scene, assistOwner);
   }
 
   public externalDamageMult = 1.0;
+  public reduceFlashes = false;
 
   public get damageMult(): number {
     const form = this.awakened ? this.config.awakening.damageMult :
@@ -1387,7 +1407,13 @@ export class Fighter {
 
     // Do NOT freeze/float in mid-air on whiff — air suspension only triggers when an air hit CONNECTS!
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    const step = this.currentAttackStep.motion ? 0 : fd.heavyBrawler ? 1.5 : 4;
+    const flatDist = Math.hypot(opponent.position.x - this.position.x, opponent.position.z - this.position.z);
+    const engageMax = fd.meleeRange * 1.65;
+    const desiredGap = 1.85 * this.combatScale;
+    let step = this.currentAttackStep.motion ? 0 : fd.heavyBrawler ? 1.5 : 4;
+    if (!this.currentAttackStep.motion && flatDist > desiredGap && flatDist <= engageMax) {
+      step = Math.min(fd.heavyBrawler ? 9.5 : 13.5, Math.max(step, (flatDist - desiredGap) / Math.max(0.11, this.attackStartup)));
+    }
     this.velocity.x = forward.x * step;
     this.velocity.z = forward.z * step;
   }
@@ -1412,32 +1438,6 @@ export class Fighter {
       if (!this.onGround && Math.abs(toOpp.y) < 4.5) this.velocity.y = toOpp.y * 4.2;
     }
 
-    const swingColor =
-      isFinisher && this.comboRoute === 'up'
-        ? 0x38bdf8
-        : isFinisher && this.comboRoute === 'down'
-          ? 0xf59e0b
-          : isFinisher
-            ? this.config.secondaryHex
-            : this.config.accentHex;
-
-    const swingPos = this.position.clone().add(new THREE.Vector3(0, 1.6 * this.combatScale, 0)).addScaledVector(forward, 1.5);
-    const isWbQuakePunch = this.config.id === 'whitebeard' && this.comboStep === 3 && event.dominant;
-    if (firstSample && isWbQuakePunch) {
-      // Hit 3 of Whitebeard's M1: Iconic Left-Handed Gura-Gura Air-Shatter Punch!
-      vfx.withPower(getRigPower(this.rig), () => vfx.spawnQuakeCrack(swingPos, 3.1));
-      sound.quake();
-    } else if (firstSample && event.definition.swingScale !== 0) {
-      const arcScale = event.definition.swingScale ??
-        (this.config.id === 'whitebeard' ? 1.35 : 1.0) * (isFinisher ? 3.5 : 2.1);
-      if (this.gyro) {
-        const direction = this.comboStep === 2 ? -0.64 : this.comboStep === 3 ? 0.46 : 0;
-        vfx.withPower(getRigPower(this.rig), () => vfx.spawnGyroSpinStrike(swingPos, this.yaw + direction, this.awakened ? this.config.awakening.colorHex : this.config.accentHex, arcScale));
-      } else vfx.spawnSlashArc(swingPos, this.yaw + (event.definition.swingYaw ?? 0), swingColor, arcScale, event.definition.swingTilt);
-      // Tactile air whoosh (+ metallic Murakumogiri steel ring on Whitebeard Bisento swings!)
-      sound.swing(isFinisher || this.config.id === 'whitebeard', this.config.id === 'whitebeard');
-    }
-
     const baseRange = fd.meleeRange * (this.gyro?.mounted ? gyroTuning.mountedReach : 1) * (finisherStep ? 1.18 : 1.0);
     const range = (baseRange + (event.definition.reachBonus ?? 0)) * this.externalCombatModifiers.meleeRange;
     const authoredHitbox = event.definition.hitbox;
@@ -1448,6 +1448,37 @@ export class Fighter {
       radius: stepData.hitboxRadius,
       range,
     };
+
+    const swingColor =
+      this.comboRoute === 'up'
+        ? 0x38bdf8
+        : this.comboRoute === 'down'
+          ? 0xf59e0b
+          : isFinisher
+            ? this.config.secondaryHex
+            : this.config.accentHex;
+
+    const hitboxReach = attackHitbox.shape === 'capsule' ? attackHitbox.range : attackHitbox.radius;
+    const hitboxHeight = attackHitbox.offsetY ?? 1.45 * this.combatScale;
+    const swingPos = this.position.clone().add(new THREE.Vector3(0, hitboxHeight, 0)).addScaledVector(forward, Math.max(0.85, hitboxReach * 0.56));
+    const routeTilt = event.definition.swingTilt ?? (
+      this.comboRoute === 'up' ? Math.PI * 0.18 : this.comboRoute === 'down' ? Math.PI * 0.82 : Math.PI * 0.5
+    );
+    const isWbQuakePunch = this.config.id === 'whitebeard' && this.comboStep === 3 && event.dominant;
+    if (firstSample && isWbQuakePunch) {
+      // Hit 3 of Whitebeard's M1: Iconic Left-Handed Gura-Gura Air-Shatter Punch!
+      vfx.withPower(getRigPower(this.rig), () => vfx.spawnQuakeCrack(swingPos, 3.1));
+      sound.quake();
+    } else if (firstSample && event.definition.swingScale !== 0) {
+      const arcScale = event.definition.swingScale ??
+        Math.max(1.1, hitboxReach * (isFinisher ? 0.92 : 0.72));
+      if (this.gyro) {
+        const direction = this.comboStep === 2 ? -0.64 : this.comboStep === 3 ? 0.46 : 0;
+        vfx.withPower(getRigPower(this.rig), () => vfx.spawnGyroSpinStrike(swingPos, this.yaw + direction, this.awakened ? this.config.awakening.colorHex : this.config.accentHex, arcScale));
+      } else vfx.spawnSlashArc(swingPos, this.yaw + (event.definition.swingYaw ?? 0), swingColor, arcScale, routeTilt);
+      // Tactile air whoosh (+ metallic Murakumogiri steel ring on Whitebeard Bisento swings!)
+      sound.swing(isFinisher || this.config.id === 'whitebeard', this.config.id === 'whitebeard');
+    }
     if (
       hitboxIntersectsFighter(
         attackHitbox,
@@ -2755,6 +2786,17 @@ export class Fighter {
       return 'ignored';
     }
     if (this.hp <= 0) return 'ignored';
+    // Dash ofensivo não pode ser interrompido por M1 comum; contramedidas são Bloqueio, Parry, Agarrão ou Skill/Ultimate.
+    if (
+      this.state === 'dash' &&
+      this.dashContactPending &&
+      !unblockable &&
+      !hitProperties?.environmental &&
+      !hitProperties?.detached &&
+      attacker.state === 'attack'
+    ) {
+      return 'ignored';
+    }
     if (this.finisherWakeupGrace > 0 && !this.isBlocking && hitProperties?.approachContact) return 'ignored';
     this.releaseGrabPair();
     this.cancelAcademyWeightLift();
@@ -2835,6 +2877,7 @@ export class Fighter {
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
         cb.onShake(0.58);
       } else {
+        this.blockPulseTimer = 0.14;
         sound.block();
         cb.onHitstop(isHeavy ? 0.075 : 0.045);
         cb.onShake(isHeavy ? 0.24 : 0.12);
@@ -2854,7 +2897,7 @@ export class Fighter {
           attacker.attackHitDone = true;
         }
       }
-      vfx.spawnHitSparks(contactPoint, 0x38bdf8, isHeavy ? 14 : 9);
+      vfx.spawnHitSparks(contactPoint, 0x7dd3fc, isHeavy ? 14 : 9);
       if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
         result: 'block', damage: chip, guardDamage: guardBefore - Math.max(0, this.guard), ...hitProperties?.labTiming,
       });
@@ -2903,6 +2946,8 @@ export class Fighter {
     }
 
     this.hp = Math.max(0, this.hp - finalDamage);
+    this.hitFlashTimer = 0.075;
+    this.hitRecoilTimer = 0.12;
     if (this.hp === 0) this.insightRemaining = 0;
     this.groundSlamPending = false;
     this.isBlocking = false;
@@ -3005,7 +3050,7 @@ export class Fighter {
               : attacker.config.id === 'itadori' && attacker.awakened && (attacker.state === 'skill' || attacker.state === 'ultimate')
                 ? 'slash'
                 : 'blunt';
-    sound.impact(impactMaterial, isHeavy || isHeavyBrawlerHit);
+    sound.impact(impactMaterial, isHeavy || isHeavyBrawlerHit, attacker.state === 'attack' ? attacker.comboStep : 0);
     if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
       result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
     });
@@ -3367,6 +3412,9 @@ export class Fighter {
     }
     if (this.counterWindowTimer > 0) this.counterWindowTimer = Math.max(0, this.counterWindowTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    if (this.hitRecoilTimer > 0) this.hitRecoilTimer = Math.max(0, this.hitRecoilTimer - dt);
+    if (this.blockPulseTimer > 0) this.blockPulseTimer = Math.max(0, this.blockPulseTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.airSuspendTimer > 0) this.airSuspendTimer = Math.max(0, this.airSuspendTimer - dt);
@@ -3627,6 +3675,14 @@ export class Fighter {
       this.attackElapsed += dt;
       const timeline = this.attackTimeline;
       const step = this.currentAttackStep;
+      // Soft-lock de rotação durante o startup para golpes sem curva autorada (trava nos active frames para manter sidestep justo)
+      if (this.attackElapsed < this.attackStartup && opponent && opponent.hp > 0 && !step?.motion) {
+        const desiredYaw = targetHeading(this.position, opponent.position, this.yaw);
+        const delta = Math.atan2(Math.sin(desiredYaw - this.yaw), Math.cos(desiredYaw - this.yaw));
+        const maxTurn = 2.4 * dt;
+        this.yaw += THREE.MathUtils.clamp(delta, -maxTurn, maxTurn);
+        this.attackMotionHeading = this.yaw;
+      }
       if (this.attackGroundHop && step?.groundHop && previousElapsed < this.attackStartup) {
         const progress = Math.min(1, this.attackElapsed / this.attackStartup);
         const { height, peakAt } = step.groundHop;
@@ -3667,7 +3723,7 @@ export class Fighter {
     }
     const canCollideWithBody = !!this.committedSkill || !!this.chargeStatus ||
       (this.state === 'skill' && this.onGround && !!this.activeSkillCast?.definition.groundLungeSpeed) ||
-      this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
+      this.state === 'attack' || this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
       this.state === 'jump' || (this.state === 'ultimate' && this.gyro?.mounted) || this.appliedGroundBrake;
     if (this.stateTimer > 0) {
       this.stateTimer -= dt;
@@ -3738,6 +3794,25 @@ export class Fighter {
       limitBodyApproach(this.position, this.velocity, opponent.position, 1.35 * scale, 1.65 * scale, dt);
     }
     this.position.addScaledVector(this.velocity, dt);
+    // Pushbox: impede sobreposição corporal no mesmo (x, z) em trocas de perto
+    if (opponent && opponent.hp > 0 && this.hp > 0 &&
+      this.state !== 'grab' && this.state !== 'captured' && opponent.state !== 'grab' && opponent.state !== 'captured') {
+      const scale = (this.combatScale + opponent.combatScale) * 0.5;
+      if (Math.abs(this.position.y - opponent.position.y) < 1.55 * scale) {
+        const dx = this.position.x - opponent.position.x;
+        const dz = this.position.z - opponent.position.z;
+        const minSep = 1.12 * scale;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minSep * minSep) {
+          const dist = Math.sqrt(distSq);
+          const nx = dist > 1e-4 ? dx / dist : Math.sin(this.yaw + Math.PI);
+          const nz = dist > 1e-4 ? dz / dist : Math.cos(this.yaw + Math.PI);
+          const push = (minSep - dist) * 0.5;
+          this.position.x += nx * push;
+          this.position.z += nz * push;
+        }
+      }
+    }
     if (this.launchCeilingTimer > 0 && this.position.y > this.launchCeilingY) {
       this.position.y = this.launchCeilingY;
       this.velocity.y = Math.min(0, this.velocity.y);
@@ -3892,6 +3967,9 @@ export class Fighter {
   /** Smooth 60fps dead-reckoning interpolation, animation & guard shield sync for Online Guest rendering. */
   public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
     this.elapsed += dt;
+    if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+    if (this.hitRecoilTimer > 0) this.hitRecoilTimer = Math.max(0, this.hitRecoilTimer - dt);
+    if (this.blockPulseTimer > 0) this.blockPulseTimer = Math.max(0, this.blockPulseTimer - dt);
     if (this.state === 'roll') this.rollElapsed = Math.min(ROLL_DURATION, this.rollElapsed + dt);
     if (this.grabPhase) this.grabElapsed += dt;
     if (this.state === 'attack') {
@@ -4030,7 +4108,105 @@ export class Fighter {
     root.visible = true;
   }
 
+  private updateCombatReadabilityVisuals(dt: number) {
+    // 1. Hit Flash branco curto no defensor (respeita reduceFlashes)
+    const shouldFlash = this.hitFlashTimer > 0 && !this.reduceFlashes;
+    if (shouldFlash !== this.hitFlashApplied) {
+      this.hitFlashApplied = shouldFlash;
+      this.rig.body.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const lit = mat as THREE.MeshStandardMaterial & { emissive?: THREE.Color; emissiveIntensity?: number };
+          if (!lit.emissive) continue;
+          if (shouldFlash) {
+            if (lit.userData.__origEmissiveHex === undefined) {
+              lit.userData.__origEmissiveHex = lit.emissive.getHex();
+              lit.userData.__origEmissiveIntensity = lit.emissiveIntensity ?? 1;
+            }
+            lit.emissive.setHex(0xffffff);
+            if ('emissiveIntensity' in lit) lit.emissiveIntensity = 0.65;
+          } else if (lit.userData.__origEmissiveHex !== undefined) {
+            lit.emissive.setHex(lit.userData.__origEmissiveHex as number);
+            if ('emissiveIntensity' in lit) lit.emissiveIntensity = lit.userData.__origEmissiveIntensity as number;
+          }
+        }
+      });
+    }
+
+    // 2. Recoil corporal nítido no impacto
+    if (this.hitRecoilTimer > 0 && (this.state === 'hitstun' || this.state === 'knockdown')) {
+      const recoil = Math.min(1, this.hitRecoilTimer / 0.12);
+      this.rig.body.rotation.x = THREE.MathUtils.lerp(this.rig.body.rotation.x, -0.34 * recoil, Math.min(1, dt * 28));
+    }
+
+    // 3. Escudo 3D (Bloqueio crítico <= 25%, pulso de bloqueio, Invulnerabilidade, Super Armor e Contra-Ataque)
+    if (this.guardShield) {
+      const shieldMat = this.guardShield.material as THREE.MeshBasicMaterial;
+      if (this.isBlocking) {
+        this.guardShield.visible = true;
+        const criticalGuard = this.guard <= this.maxGuard * 0.25;
+        if (this.isParryWindowActive()) {
+          shieldMat.color.setHex(0xfacc15);
+          shieldMat.opacity = 0.44;
+          this.guardShield.scale.setScalar(1.06);
+        } else if (criticalGuard) {
+          const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 26);
+          shieldMat.color.setHex(0xef4444);
+          shieldMat.opacity = 0.26 + pulse * 0.24;
+          this.guardShield.scale.setScalar(1.0 + pulse * 0.08);
+        } else if (this.blockPulseTimer > 0) {
+          const t = this.blockPulseTimer / 0.14;
+          shieldMat.color.setHex(0x7dd3fc);
+          shieldMat.opacity = 0.32 + t * 0.28;
+          this.guardShield.scale.setScalar(1.0 + t * 0.14);
+        } else {
+          shieldMat.color.setHex(0x38bdf8);
+          shieldMat.opacity = 0.26;
+          this.guardShield.scale.setScalar(1.0);
+        }
+      } else if (this.invulnTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xe2e8f0);
+        shieldMat.opacity = 0.2 + Math.sin(this.elapsed * 24) * 0.08;
+        this.guardShield.scale.setScalar(1.03);
+      } else if (this.projectileGuardActive || this.rebirthChannel) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xf59e0b);
+        shieldMat.opacity = 0.26 + Math.sin(this.elapsed * 18) * 0.08;
+        this.guardShield.scale.setScalar(1.05);
+      } else if (this.counterWindowTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0x38bdf8);
+        shieldMat.opacity = 0.22 + Math.sin(this.elapsed * 24) * 0.08;
+        this.guardShield.scale.setScalar(1.02);
+      } else {
+        this.guardShield.visible = false;
+        this.guardShield.scale.setScalar(1.0);
+      }
+    }
+
+    // 4. Halo de Atordoamento / Guarda Quebrada / Recovery de Ultimate errada
+    if (this.stunHalo) {
+      const guardBroken = this.state === 'hitstun' && this.guard <= 0;
+      const heavyStun = this.state === 'hitstun' && this.stateTimer > 0.52;
+      const whiffedUlt = this.state === 'ultimate' && !this.pendingUltConfirmed &&
+        this.skillElapsed >= this.skillStartup && this.stateTimer > 0.2;
+      const showHalo = guardBroken || heavyStun || whiffedUlt;
+      this.stunHalo.visible = showHalo;
+      if (showHalo) {
+        const mat = this.stunHalo.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(guardBroken ? 0xef4444 : 0xfacc15);
+        this.stunHalo.position.y = 2.65 * this.combatScale;
+        this.stunHalo.rotation.z += dt * 7.5;
+        this.stunHalo.scale.setScalar(0.92 + Math.sin(this.elapsed * 18) * 0.12);
+      }
+    }
+  }
+
   private animateRig(dt: number) {
+    this.updateCombatReadabilityVisuals(dt);
     if (this.rig.insightEyes) this.rig.insightEyes.visible = this.hp > 0 &&
       (this.insightRemaining > 0 || (this.state === 'attack' && this.comboStep === 1 && this.predictiveM1));
     const foldedWings = this.state === 'skill' && this.activeSkillId === 'hebi_rebirth';
@@ -4091,19 +4267,6 @@ export class Fighter {
         ? 'attack'
         : 'neutral';
     this.rig.setFaceExpression?.(faceExpr);
-
-    if (!this.isBlocking && this.guardShield) {
-      const shieldMat = this.guardShield.material as THREE.MeshBasicMaterial;
-      if (this.invulnTimer > 0) {
-        this.guardShield.visible = true;
-        shieldMat.color.setHex(0xe2e8f0);
-        shieldMat.opacity = 0.14 + Math.sin(this.elapsed * 24) * 0.06;
-      } else if (this.counterWindowTimer > 0) {
-        this.guardShield.visible = true;
-        shieldMat.color.setHex(0xfacc15);
-        shieldMat.opacity = 0.18 + Math.sin(this.elapsed * 22) * 0.06;
-      }
-    }
 
     if (this.state === 'roll') {
       const { body, leftLeg, rightLeg, leftShin, rightShin, leftArm, rightArm } = this.rig;

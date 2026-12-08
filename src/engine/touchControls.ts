@@ -53,6 +53,14 @@ export class TouchControls {
   private rafId = 0;
   private disposed = false;
   private readonly abortController = new AbortController();
+  private lastHudSyncAt = 0;
+  private skillDom: Array<{ cd: HTMLElement | null; name: HTMLElement | null; btn: HTMLElement | null }> = [];
+  private assistMetaEl: HTMLElement | null = null;
+  private assistBtnEl: HTMLElement | null = null;
+  private awakenMetaEl: HTMLElement | null = null;
+  private awakenBtnEl: HTMLElement | null = null;
+  private ultMetaEl: HTMLElement | null = null;
+  private ultBtnEl: HTMLElement | null = null;
 
   constructor(host: TouchControlsHost, initialSettings: GameSettings) {
     this.host = host;
@@ -63,11 +71,30 @@ export class TouchControls {
     this.portraitNotice = document.getElementById('portrait-notice');
     this.fullscreenBtn = document.getElementById('btn-landscape-fullscreen') as HTMLButtonElement | null;
     this.dismissPortraitBtn = document.getElementById('btn-portrait-dismiss') as HTMLButtonElement | null;
+    this.skillDom = [0, 1, 2, 3].map((i) => ({
+      cd: document.getElementById(`touch-cd-${i}`),
+      name: document.getElementById(`touch-name-${i}`),
+      btn: document.getElementById(`touch-btn-skill${i + 1}`),
+    }));
+    this.assistMetaEl = document.getElementById('touch-meta-assist');
+    this.assistBtnEl = document.getElementById('touch-btn-assist');
+    this.awakenMetaEl = document.getElementById('touch-meta-awaken');
+    this.awakenBtnEl = document.getElementById('touch-btn-awaken');
+    this.ultMetaEl = document.getElementById('touch-meta-ultimate');
+    this.ultBtnEl = document.getElementById('touch-btn-ultimate');
 
     this.applySettings(initialSettings);
     this.bindEvents();
-    if (typeof requestAnimationFrame === 'function') {
+    this.ensureSyncLoop();
+  }
+
+  private ensureSyncLoop(): void {
+    const needed = !this.disposed && (this.enabled || this.editorActive);
+    if (needed && !this.rafId && typeof requestAnimationFrame === 'function') {
       this.rafId = requestAnimationFrame(this.syncLoop);
+    } else if (!needed && this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
     }
   }
 
@@ -78,6 +105,7 @@ export class TouchControls {
     this.applyCustomLayout();
     this.updateVisibility();
     this.updatePortraitNotice();
+    this.ensureSyncLoop();
   }
 
   public openHudEditor(): void {
@@ -88,6 +116,7 @@ export class TouchControls {
     document.getElementById('touch-hud-editor-bar')?.classList.remove('hidden');
     this.selectEditorControl('attack');
     this.applyCustomLayout();
+    this.ensureSyncLoop();
   }
 
   public closeHudEditor(): void {
@@ -99,6 +128,7 @@ export class TouchControls {
     document.getElementById('touch-hud-editor-bar')?.classList.add('hidden');
     saveSettings({ touchLayout: this.touchLayout });
     this.updateVisibility();
+    this.ensureSyncLoop();
   }
 
   private getControlElementByKey(key: string): HTMLElement | null {
@@ -416,41 +446,45 @@ export class TouchControls {
     this.host.setAnalogMove(nx * scaled, ny * scaled);
   }
 
-  private readonly syncLoop = (): void => {
-    if (this.disposed) return;
+  private readonly syncLoop = (now = 0): void => {
+    if (this.disposed || (!this.enabled && !this.editorActive)) {
+      this.rafId = 0;
+      return;
+    }
     this.updateVisibility();
-    if (this.enabled && this.host.isMatchRunning()) {
+    if (this.enabled && this.host.isMatchRunning() && now - this.lastHudSyncAt >= 66) {
+      this.lastHudSyncAt = now;
       const snap = this.host.getLocalTouchHudState();
       if (snap) {
         for (let i = 0; i < 4; i++) {
           const skill = snap.skills[i];
           const cd = skill?.cooldown ?? 0;
-          const cdEl = document.getElementById(`touch-cd-${i}`);
-          const nameEl = document.getElementById(`touch-name-${i}`);
-          const btnEl = document.getElementById(`touch-btn-skill${i + 1}`);
+          const { cd: cdEl, name: nameEl, btn: btnEl } = this.skillDom[i];
           if (nameEl && skill?.name && nameEl.textContent !== skill.name) {
             nameEl.textContent = skill.name;
             btnEl?.setAttribute('aria-label', skill.name);
           }
-          if (cdEl) cdEl.textContent = cd > 0.05 ? `${cd.toFixed(1)}s` : '';
+          const cdText = cd > 0.05 ? `${cd.toFixed(1)}s` : '';
+          if (cdEl && cdEl.textContent !== cdText) cdEl.textContent = cdText;
           btnEl?.classList.toggle('on-cooldown', cd > 0.05);
         }
-        const assistMeta = document.getElementById('touch-meta-assist');
-        const assistBtn = document.getElementById('touch-btn-assist');
-        if (assistMeta) {
-          assistMeta.textContent = snap.assistCharges > 0 ? String(snap.assistCharges) : `${snap.assistNextSec}s`;
+        const assistText = snap.assistCharges > 0 ? String(snap.assistCharges) : `${snap.assistNextSec}s`;
+        if (this.assistMetaEl && this.assistMetaEl.textContent !== assistText) {
+          this.assistMetaEl.textContent = assistText;
         }
-        assistBtn?.classList.toggle('on-cooldown', snap.assistCharges <= 0);
+        this.assistBtnEl?.classList.toggle('on-cooldown', snap.assistCharges <= 0);
 
-        const awakenBtn = document.getElementById('touch-btn-awaken');
-        const awakenMeta = document.getElementById('touch-meta-awaken');
-        awakenBtn?.classList.toggle('is-ready', snap.canAwaken);
-        if (awakenMeta) awakenMeta.textContent = snap.awakened ? 'ATIVO' : `${Math.floor(snap.storm)}%`;
+        this.awakenBtnEl?.classList.toggle('is-ready', snap.canAwaken);
+        const awakenText = snap.awakened ? 'ATIVO' : `${Math.floor(snap.storm)}%`;
+        if (this.awakenMetaEl && this.awakenMetaEl.textContent !== awakenText) {
+          this.awakenMetaEl.textContent = awakenText;
+        }
 
-        const ultBtn = document.getElementById('touch-btn-ultimate');
-        const ultMeta = document.getElementById('touch-meta-ultimate');
-        ultBtn?.classList.toggle('is-ready', snap.canUltimate);
-        if (ultMeta) ultMeta.textContent = snap.canUltimate ? 'PRONTO' : `${Math.floor(snap.storm)}%`;
+        this.ultBtnEl?.classList.toggle('is-ready', snap.canUltimate);
+        const ultText = snap.canUltimate ? 'PRONTO' : `${Math.floor(snap.storm)}%`;
+        if (this.ultMetaEl && this.ultMetaEl.textContent !== ultText) {
+          this.ultMetaEl.textContent = ultText;
+        }
       }
     }
     this.rafId = requestAnimationFrame(this.syncLoop);

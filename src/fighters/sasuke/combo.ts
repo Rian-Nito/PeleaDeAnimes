@@ -22,7 +22,7 @@ const thrust = { pitch: 0.47, twist: -0.34, rightArm: -1.55, rightElbow: -0.08,
 const pose = (at: number, channels?: Partial<ComboPose>) => ({ at, pose: { ...ready, ...channels } });
 const move = (at: number, forward: number, side = 0) => ({ at, forward, side, ease: 'smooth' as const });
 const capsule = (range: number, radius: number, offsetY: number) => ({ shape: 'capsule' as const, range, radius, offsetY });
-const drawVolume = capsule(2.15, 0.53, 1.38);
+const drawVolume = capsule(2.75, 0.68, 1.38);
 const hit = (id: string, at: number, weight: number, rest: Partial<ComboHitEvent> = {}): ComboHitEvent =>
   ({ id, at, weight, hitstop: 0.025, knockbackScale: 0.38, swingScale: 1.38, swingTilt: 1.02, activeFor: 0.025, ...rest });
 const electric = { impactEffect: 'hebiLightning', impactSparks: 12 } as const;
@@ -65,9 +65,9 @@ export const sasukeInsight = {
 const uchihaFlow = step({
   startupMultiplier: 1.14, totalMultiplier: 1.05 / 0.55, hitstunMultiplier: 2.50, bufferTime: 0.64,
   hits: [
-    hit('sweep', 0, 0.36, { hitbox: capsule(2.3, 0.62, 1.48), swingTilt: 1.58, swingYaw: -0.26 }),
-    hit('sideKick', 0.34, 0.25, { hitbox: capsule(1.75, 0.56, 1.18), swingScale: 0, impactEffect: 'hebiKick', requiresPriorHit: true }),
-    hit('pivotCut', 0.65, 0.39, { hitbox: capsule(2.4, 0.66, 1.34),
+    hit('sweep', 0, 0.36, { hitbox: capsule(2.85, 0.72, 1.48), swingTilt: 1.58, swingYaw: -0.26 }),
+    hit('sideKick', 0.34, 0.25, { hitbox: capsule(2.45, 0.68, 1.18), swingScale: 0, impactEffect: 'hebiKick', requiresPriorHit: true }),
+    hit('pivotCut', 0.65, 0.39, { hitbox: capsule(2.95, 0.74, 1.34),
       requiresPriorHit: true, swingScale: 1.81, swingTilt: 2.11, swingYaw: 0.26, hitstop: 0.034 }),
   ],
   motion: [move(0.15, 0.48, -0.31), move(0.44, 0.62, -0.52), move(0.71, 1.07, 0.09)],
@@ -79,10 +79,10 @@ const uchihaFlow = step({
 const lightningDance = step({
   startupMultiplier: 1.28, totalMultiplier: 1.45 / 0.55, hitstunMultiplier: 3.35, bufferTime: 0.79,
   hits: [
-    hit('firstCut', 0, 0.24, { ...electric, hitbox: capsule(2.27, 0.58, 1.42) }),
-    hit('crossCut', 0.30, 0.23, { ...electric, hitbox: capsule(2.32, 0.64, 1.48), swingTilt: 2.24, swingYaw: -0.31, requiresPriorHit: true }),
-    hit('returnCut', 0.56, 0.23, { ...electric, hitbox: capsule(2.32, 0.64, 1.32), swingTilt: 0.73, swingYaw: 0.36, requiresPriorHit: true }),
-    hit('thrust', 0.76, 0.30, { ...electric, hitbox: capsule(2.62, 0.44, 1.43), swingTilt: 0.15, requiresPriorHit: true, hitstop: 0.038 }),
+    hit('firstCut', 0, 0.24, { ...electric, hitbox: capsule(2.85, 0.70, 1.42) }),
+    hit('crossCut', 0.30, 0.23, { ...electric, hitbox: capsule(2.90, 0.72, 1.48), swingTilt: 2.24, swingYaw: -0.31, requiresPriorHit: true }),
+    hit('returnCut', 0.56, 0.23, { ...electric, hitbox: capsule(2.90, 0.72, 1.32), swingTilt: 0.73, swingYaw: 0.36, requiresPriorHit: true }),
+    hit('thrust', 0.76, 0.30, { ...electric, hitbox: capsule(3.10, 0.66, 1.43), swingTilt: 0.15, requiresPriorHit: true, hitstop: 0.038 }),
   ],
   motion: [move(0.12, 0.40), move(0.39, 0.68, 0.27), move(0.61, 0.97, -0.30), move(0.80, 1.52)],
   poseKeys: [pose(-1, cut), pose(-0.37, coil), pose(0, cut), pose(0.15, coil), pose(0.30, reverse),
@@ -98,7 +98,7 @@ const slam = { ...thrust, lift: -0.35, pitch: 0.60, leftArm: -0.68, leftKnee: 1.
 const finishers: Record<ComboRoute, ComboStepData> = {
   neutral: step({
     hitstunMultiplier: 1.05, knockbackX: 31, knockbackY: 5,
-    hits: [hit('thunderExecution', 0, 1, { ...electric, hitbox: capsule(2.85, 0.78, 1.4),
+    hits: [hit('thunderExecution', 0, 1, { ...electric, hitbox: capsule(3.30, 0.82, 1.4),
       knockbackScale: 1, hitstop: 0.1, swingScale: 2.9, swingTilt: 0.72 })],
     motion: [move(0.27, 0.78), move(0.49, 1.03)],
     poseKeys: [pose(-1, thrust), pose(-0.33, coil), pose(0, reverse), pose(0.42, reverse), pose(1)],
