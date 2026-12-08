@@ -24,6 +24,7 @@ import { sound } from './engine/audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
+import { bindBadgeTooltips, renderFighterBadge } from './ui/fighterBadge';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
 import { getAwakeningRule } from './cosmetics/awakeningAppearance';
 import { applyOutfitPieces, EXPANSION_OUTFITS, getExpansionCollection, getExpansionItem, type OutfitTheme } from './cosmetics/expansionCatalog';
@@ -183,8 +184,6 @@ function initFullGame() {
   const p2SideName = document.getElementById('p2-side-name');
   const p1SideMeta = document.getElementById('p1-side-meta');
   const p2SideMeta = document.getElementById('p2-side-meta');
-  const p1SideLoadout = document.getElementById('p1-side-loadout');
-  const p2SideLoadout = document.getElementById('p2-side-loadout');
   const p1SkinToggle = document.getElementById('p1-skin-toggle') as HTMLButtonElement | null;
   const p2SkinToggle = document.getElementById('p2-skin-toggle') as HTMLButtonElement | null;
   const rematchBtn = document.getElementById('btn-rematch') as HTMLButtonElement;
@@ -255,41 +254,40 @@ function initFullGame() {
     }
   }
 
-  bindMoveGuide(inspectedFighter, () => keybinds);
+  const openMoveGuide = bindMoveGuide(inspectedFighter, () => keybinds);
 
-  function renderKitInspector() {
-    const box = document.getElementById('kit-inspector');
-    if (!box) return;
-    const f = FIGHTER_CONFIGS[inspectedFighter()];
-    const previewAwakened = awakenPreview && !f.formsPending;
-    const skills = previewAwakened && f.awakenedSkills ? f.awakenedSkills : f.skills;
-    const ultimate = previewAwakened ? f.awakenedUltimate ?? f.ultimate : f.ultimate;
-    const modeTag = previewAwakened ? 'KIT DESPERTAR' : 'KIT BASE';
-    box.innerHTML = `
-      <div class="kit-who" style="color:${f.primaryColor}">
-        ${f.name}
-        <span>${modeTag} • Vel ${f.moveSpeed.toFixed(1)} • Alcance ${f.frameData.meleeRange.toFixed(1)}m</span>
-      </div>
-      ${skills
-        .map(
-          (s, idx) => `
-        <div class="kit-pill" title="${s.description}">
-          <div class="kit-pill-top"><span>[${escapeHtml(formatBindLabel(keybinds[`skill${idx + 1}` as 'skill1' | 'skill2' | 'skill3' | 'skill4']))}]</span><span>${s.damage > 0 ? s.damage + ' DMG' : 'UTIL'} • ${s.cooldown}s</span></div>
-          <div class="kit-pill-name">${s.name}</div>
-        </div>
-      `
-        )
-        .join('')}
-      ${f.formsPending || f.ultimatesPending ? '' : `<div class="kit-pill" title="${ultimate.description}">
-        <div class="kit-pill-top"><span style="color:#facc15">[${escapeHtml(formatBindLabel(keybinds.ultimate))}] ULT</span><span>${ultimate.damage} DMG</span></div>
-        <div class="kit-pill-name" style="color:#fde047">${ultimate.shortName}</div>
-      </div>`}
-    `;
+  const fighterBadges = {
+    p1: document.getElementById('p1-badge'),
+    p2: document.getElementById('p2-badge'),
+  } as const;
+  const badgeTooltips = bindBadgeTooltips(
+    [fighterBadges.p1, fighterBadges.p2].filter((el): el is HTMLElement => el !== null)
+  );
+
+  /** Resumo lateral compacto (arquétipo, barras e chips de técnicas) de P1 e P2. */
+  function renderFighterBadges() {
+    for (const side of ['p1', 'p2'] as const) {
+      const badge = fighterBadges[side];
+      if (!badge) continue;
+      renderFighterBadge(badge, {
+        config: FIGHTER_CONFIGS[side === 'p1' ? selectedP1 : selectedP2],
+        awakened: awakenPreview,
+        keybinds,
+      });
+    }
+  }
+
+  for (const side of ['p1', 'p2'] as const) {
+    fighterBadges[side]?.querySelector<HTMLButtonElement>('[data-fb="kit"]')?.addEventListener('click', () => {
+      badgeTooltips.hide();
+      const fighterId = side === 'p1' ? selectedP1 : selectedP2;
+      inspectedSide = side;
+      openMoveGuide(fighterId, awakenPreview);
+    });
   }
 
   function inspectFighter(side: 'p1' | 'p2') {
     inspectedSide = side;
-    document.getElementById('kit-inspector')?.classList.remove('hidden');
   }
 
   function showMenu() {
@@ -309,6 +307,7 @@ function initFullGame() {
   }
 
   function showHud() {
+    badgeTooltips.hide();
     if (armoryOpen) setArmoryOpen(false);
     menuOverlay.classList.add('hidden');
     menuOverlay.classList.remove('active');
@@ -439,7 +438,7 @@ function initFullGame() {
       const el = document.getElementById(id);
       if (el) el.textContent = formatBindLabel(keybinds[action]);
     }
-    renderKitInspector();
+    renderFighterBadges();
   }
 
   function renderKeybindsPanel() {
@@ -612,6 +611,7 @@ function initFullGame() {
   }
 
   function setFocusPanel(panel: 'armory' | 'towers' | 'keybinds' | null) {
+    if (panel !== null) badgeTooltips.hide();
     activeMenuPanel = panel;
     menuOverlay.classList.toggle('panel-focus', panel !== null);
     armoryPanel?.classList.toggle('hidden', panel !== 'armory');
@@ -646,12 +646,6 @@ function initFullGame() {
           ? 'DUMMY'
           : 'BOT';
     const skinName = (skin: FighterSkin) => (SKIN_NAMES[skin] ?? SKIN_NAMES.default).toUpperCase();
-    const summarizeLoadout = (loadout: FighterLoadout) => {
-      const equipped = Object.values(loadout)
-        .map((id) => (typeof id === 'string' ? getGearById(id)?.name : undefined))
-        .filter((name): name is string => Boolean(name));
-      return equipped.length > 0 ? equipped.slice(0, 2).join(' • ') : 'SEM ITENS';
-    };
 
     if (p1SideSlot) p1SideSlot.textContent = uiMode === 'online' && net.role === 'guest' ? 'HOST' : 'P1';
     if (p2SideSlot) p2SideSlot.textContent = uiMode === 'online' ? 'P2' : uiMode === 'training' ? 'TREINO' : 'BOT';
@@ -659,8 +653,6 @@ function initFullGame() {
     if (p2SideName) p2SideName.textContent = p2Config.name;
     if (p1SideMeta) p1SideMeta.textContent = `${p1Label} • ${skinName(selectedP1Skin)}`;
     if (p2SideMeta) p2SideMeta.textContent = `${p2Label} • ${skinName(selectedP2Skin)}`;
-    if (p1SideLoadout) p1SideLoadout.textContent = summarizeLoadout(getSideLoadout('p1'));
-    if (p2SideLoadout) p2SideLoadout.textContent = summarizeLoadout(getSideLoadout('p2'));
     for (const [button, fighterId, skin, locked] of [
       [p1SkinToggle, selectedP1, selectedP1Skin, uiMode === 'online' && net.role === 'guest'],
       [p2SkinToggle, selectedP2, selectedP2Skin, uiMode === 'online' && net.role === 'host'],
@@ -750,7 +742,7 @@ function initFullGame() {
       inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
       game.setArmoryFocus(armoryFighter, armorySide());
       syncShowcase();
-      renderKitInspector();
+      renderFighterBadges();
       renderArmory();
       sendLocalLobbySelection();
     } else {
@@ -798,7 +790,7 @@ function initFullGame() {
   function updateArmoryAppearance(broadcast = false) {
     window.clearTimeout(armoryTransitionTimer);
     syncShowcase();
-    renderKitInspector();
+    renderFighterBadges();
     renderArmory();
     if (broadcast) sendLocalLobbySelection();
   }
@@ -1518,7 +1510,7 @@ function initFullGame() {
   function renderAllCards() {
     renderDualPortraitGrids();
     updateAssistSelectors();
-    renderKitInspector();
+    renderFighterBadges();
     renderStageStatus();
   }
 
@@ -1587,7 +1579,7 @@ function initFullGame() {
     if (awakenPreview) sound.awaken();
     else sound.select();
     syncShowcase();
-    renderKitInspector();
+    renderFighterBadges();
   });
 
   document.getElementById('btn-reset-score')?.addEventListener('click', () => {
@@ -1956,7 +1948,7 @@ function initFullGame() {
   // Initial boot: render live 3D Showcase, Kit Inspector & Progression!
   syncShowcase();
   renderProgressionAndScore();
-  renderKitInspector();
+  renderFighterBadges();
   renderAllCards();
   updateLobbyUiState();
 

@@ -419,8 +419,13 @@ body {
   #menu-overlay .scoreboard-card,
   #menu-overlay .subtitle-tag,
   #menu-overlay .controls-strip,
-  #menu-overlay .side-stripe {
+  #menu-overlay .side-stripe,
+  #menu-overlay .fighter-badge {
     display: none !important;
+  }
+
+  #menu-overlay .select-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 
   #menu-overlay .title-block {
@@ -2015,4 +2020,278 @@ body.touch-left-handed .touch-grab {
   font: 700 0.74rem/1.2 var(--font-ui);
   letter-spacing: 0.06em;
   cursor: pointer;
+}
+
+/* --------------------------------------------------------------------------
+   7. BADGES LATERAIS COMPACTOS DE LUTADOR (P1 / P2) & TOOLTIP DE SKILLS
+   -------------------------------------------------------------------------- */
+#menu-overlay .select-grid {
+  display: grid;
+  grid-template-columns: clamp(208px, 18vw, 238px) minmax(0, 1fr) clamp(208px, 18vw, 238px);
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+  pointer-events: none;
+}
+
+#menu-overlay .select-grid .vs-center {
+  pointer-events: auto;
+}
+
+#menu-overlay.panel-focus .fighter-badge {
+  display: none;
+}
+
+#menu-overlay .fighter-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 10px;
+  background: rgba(13, 17, 26, 0.9);
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  color: var(--paper);
+  pointer-events: auto;
+  user-select: none;
+}
+
+#menu-overlay .fighter-badge.p1-badge {
+  border-left: 4px solid var(--gold);
+}
+
+#menu-overlay .fighter-badge.p2-badge {
+  border-right: 4px solid var(--crimson);
+}
+
+#menu-overlay .fb-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 3px;
+}
+
+#menu-overlay .fb-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  font: 700 0.62rem/1.2 var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#menu-overlay .p2-badge .fb-slot {
+  background: var(--crimson);
+  color: var(--paper);
+}
+
+#menu-overlay .fb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 0.96rem/1.05 var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--paper);
+}
+
+#menu-overlay .fb-archetype {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  font: 700 0.6rem/1.2 var(--font-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+#menu-overlay .p2-badge .fb-archetype {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+#menu-overlay .fb-meta {
+  font: 600 0.62rem/1.15 var(--font-ui);
+  letter-spacing: 0.05em;
+  color: rgba(241, 245, 249, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#menu-overlay .fb-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+#menu-overlay .fb-stat {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+#menu-overlay .fb-stat-label {
+  font: 700 0.62rem/1 var(--font-ui);
+  letter-spacing: 0.08em;
+  color: rgba(241, 245, 249, 0.78);
+}
+
+#menu-overlay .fb-stat-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+#menu-overlay .fb-stat-bar i {
+  display: block;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(0, 0, 0, 0.55);
+}
+
+#menu-overlay .p1-badge .fb-stat-bar i.is-filled {
+  background: var(--gold);
+}
+
+#menu-overlay .p2-badge .fb-stat-bar i.is-filled {
+  background: var(--crimson);
+}
+
+#menu-overlay .fb-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 3px;
+}
+
+#menu-overlay .fb-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 3px;
+  background: rgba(24, 30, 44, 0.96);
+  color: var(--paper);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 0;
+  font: 700 0.6rem/1 var(--font-ui);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+#menu-overlay .fb-chip.is-ultimate {
+  flex: 1.45 1 0;
+  border-color: rgba(250, 204, 21, 0.55);
+  color: var(--gold);
+}
+
+#menu-overlay .fb-chip:hover,
+#menu-overlay .fb-chip:focus-visible {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: var(--ink);
+  outline: none;
+}
+
+#menu-overlay .p2-badge .fb-chip:hover,
+#menu-overlay .p2-badge .fb-chip:focus-visible {
+  background: var(--crimson);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+#menu-overlay .fb-kit-btn {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(248, 250, 252, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
+  font: 700 0.62rem/1 var(--font-ui);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+#menu-overlay .fb-kit-btn:hover,
+#menu-overlay .fb-kit-btn:focus-visible {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--ink);
+  outline: none;
+}
+
+.fb-tooltip {
+  position: fixed;
+  z-index: 160;
+  pointer-events: none;
+  padding: 5px 9px;
+  background: #0b0f18;
+  color: var(--paper);
+  border: 2px solid var(--gold);
+  box-shadow: 3px 3px 0 var(--ink);
+  font: 700 0.7rem/1.2 var(--font-ui);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fb-tooltip[hidden] {
+  display: none;
+}
+
+@media (max-width: 959px) {
+  #menu-overlay .select-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #menu-overlay .fighter-badge {
+    display: none;
+  }
+}
+
+@media (max-height: 760px) and (min-width: 960px) {
+  #menu-overlay .fighter-badge {
+    padding: 7px 9px;
+    gap: 5px;
+  }
+
+  #menu-overlay .fb-name {
+    font-size: 0.88rem;
+  }
+
+  #menu-overlay .fb-stat-bar i {
+    height: 6px;
+  }
+
+  #menu-overlay .fb-chip {
+    height: 20px;
+    font-size: 0.58rem;
+  }
+
+  #menu-overlay .fb-kit-btn {
+    height: 22px;
+    font-size: 0.58rem;
+  }
 }

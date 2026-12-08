@@ -161,12 +161,17 @@
 
         <!-- OPEN SHOWCASE STAGE -->
         <div class="select-grid">
-          <aside class="side-stripe p1-side-stripe" aria-label="Status do jogador 1">
-            <span class="side-stripe-slot" id="p1-side-slot">P1</span>
-            <span class="side-stripe-title" id="p1-side-name">GOJO SATORU</span>
-            <span class="side-stripe-meta" id="p1-side-meta">VOCÊ • PADRÃO</span>
+          <aside class="fighter-badge p1-badge" id="p1-badge" aria-label="Resumo do lutador do jogador 1">
+            <header class="fb-head">
+              <span class="fb-slot" id="p1-side-slot">P1</span>
+              <span class="fb-name" id="p1-side-name">GOJO SATORU</span>
+              <span class="fb-archetype" data-fb="archetype"></span>
+            </header>
+            <span class="fb-meta" id="p1-side-meta">VOCÊ • PADRÃO</span>
             <span id="p1-ready-pill" class="ready-pill ready hidden">ANFITRIÃO PRONTO ✓</span>
-            <span class="side-stripe-loadout" id="p1-side-loadout"></span>
+            <div class="fb-stats" data-fb="stats"></div>
+            <div class="fb-chips" data-fb="chips" role="group" aria-label="Técnicas do jogador 1"></div>
+            <button type="button" class="fb-kit-btn" data-fb="kit" data-side="p1" aria-haspopup="dialog" aria-controls="move-guide">VER KIT COMPLETO</button>
           </aside>
 
           <div class="vs-center">
@@ -190,12 +195,17 @@
             </div>
           </div>
 
-          <aside class="side-stripe p2-side-stripe" aria-label="Status do jogador 2">
-            <span class="side-stripe-slot" id="p2-side-slot">IA</span>
-            <span class="side-stripe-title" id="p2-side-name">BARBA BRANCA</span>
-            <span class="side-stripe-meta" id="p2-side-meta">OPONENTE • PADRÃO</span>
+          <aside class="fighter-badge p2-badge" id="p2-badge" aria-label="Resumo do lutador do jogador 2">
+            <header class="fb-head">
+              <span class="fb-slot" id="p2-side-slot">IA</span>
+              <span class="fb-name" id="p2-side-name">BARBA BRANCA</span>
+              <span class="fb-archetype" data-fb="archetype"></span>
+            </header>
+            <span class="fb-meta" id="p2-side-meta">OPONENTE • PADRÃO</span>
             <span id="p2-ready-pill" class="ready-pill hidden">ESCOLHENDO...</span>
-            <span class="side-stripe-loadout" id="p2-side-loadout"></span>
+            <div class="fb-stats" data-fb="stats"></div>
+            <div class="fb-chips" data-fb="chips" role="group" aria-label="Técnicas do jogador 2"></div>
+            <button type="button" class="fb-kit-btn" data-fb="kit" data-side="p2" aria-haspopup="dialog" aria-controls="move-guide">VER KIT COMPLETO</button>
           </aside>
         </div>
 
@@ -288,7 +298,6 @@
 
         <!-- COMPACT ROSTERS AND ACTION DOCK -->
         <div class="bottom-menu-dock">
-          <div class="kit-inspector hidden" id="kit-inspector"></div>
           <div class="dual-roster-bar">
             <section class="roster-side roster-p1">
               <div class="roster-side-header">

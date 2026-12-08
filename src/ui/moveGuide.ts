@@ -1,6 +1,7 @@
 ﻿import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { formatBindLabel, type GameAction, type KeybindMap } from '../engine/keybinds';
 import type { FighterId, SkillCategory } from '../types';
+import type { OpenMoveGuide } from './fighterBadge';
 
 const CATEGORY_LABELS: Record<SkillCategory, string> = {
   offense: 'Ofensiva',
@@ -12,13 +13,13 @@ const CATEGORY_LABELS: Record<SkillCategory, string> = {
 const SKILL_ACTIONS = ['skill1', 'skill2', 'skill3', 'skill4'] as const;
 const NUMBER = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 
-export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => KeybindMap) {
+export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => KeybindMap): OpenMoveGuide {
   const dialog = document.querySelector<HTMLDialogElement>('#move-guide');
   const picker = document.querySelector<HTMLSelectElement>('#move-guide-fighter');
   const form = document.querySelector<HTMLSelectElement>('#move-guide-form');
   const list = document.querySelector<HTMLElement>('#move-guide-list');
   const toggle = document.querySelector<HTMLButtonElement>('#btn-move-guide');
-  if (!dialog || !picker || !form || !list || !toggle) return;
+  if (!dialog || !picker || !form || !list || !toggle) return () => undefined;
 
   for (const fighter of FIGHTER_LIST) picker.add(new Option(fighter.name, fighter.id));
 
@@ -93,10 +94,12 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
   const refresh = () => render(picker.value as FighterId, form.value === 'awakened', getKeybinds());
   picker.addEventListener('change', refresh);
   form.addEventListener('change', refresh);
-  toggle.addEventListener('click', () => {
-    picker.value = getFighter();
-    form.value = 'base';
+  const open: OpenMoveGuide = (fighterId = getFighter(), awakened = false) => {
+    picker.value = fighterId;
+    form.value = awakened && !FIGHTER_CONFIGS[fighterId].formsPending ? 'awakened' : 'base';
     refresh();
-    dialog.showModal();
-  });
+    if (!dialog.open) dialog.showModal();
+  };
+  toggle.addEventListener('click', () => open());
+  return open;
 }
