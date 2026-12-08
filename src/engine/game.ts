@@ -2088,6 +2088,7 @@ export class BattleGame {
           else if (a.kind === 'skill_release') this.p2.releaseSkill(a.slot);
           else if (a.kind === 'assist') this.summonAssist(1);
           else if (a.kind === 'switch') this.switchLeader(1);
+          else if (a.kind === 'pushblock') this.p2.tryPushblock(this.p1, this.vfx, cb);
           else if (a.kind === 'awaken') this.p2.activateAwakening(this.vfx, cb);
           else if (a.kind === 'ultimate') this.p2.activateUltimate(this.p1, this.vfx, cb);
         }
@@ -2775,11 +2776,25 @@ export class BattleGame {
     } else if (this.roundTransitionTimer > 0) {
       return;
     } else if (code === kb.attack) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
-      else this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
+      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+      if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'pushblock' });
+        else return this.p1.tryPushblock(this.p2, this.vfx, this.combatCallbacks);
+      } else if (this.matchMode === 'online_guest') {
+        this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
+      } else {
+        this.p1.attackM1(this.p2, this.vfx, this.combatCallbacks, this.getComboRoute());
+      }
     } else if (code === kb.grab) {
-      if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'grab' });
-      else return this.p1.startGrab(this.p2);
+      const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
+      if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {
+        if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'pushblock' });
+        else return this.p1.tryPushblock(this.p2, this.vfx, this.combatCallbacks);
+      } else if (this.matchMode === 'online_guest') {
+        this.sendGuestAction({ kind: 'grab' });
+      } else {
+        return this.p1.startGrab(this.p2);
+      }
     } else if (code === kb.block) {
       const local = this.matchMode === 'online_guest' ? this.p2 : this.p1;
       if (this.assistHoldActive && (local.state === 'attack' || local.state === 'skill')) {

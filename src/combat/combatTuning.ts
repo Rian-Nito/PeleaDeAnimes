@@ -7,8 +7,17 @@ export const SIMULATION_STEP = 1 / 60;
 
 export const MOVEMENT_TUNING = {
   dashDuration: 0.22,
+  dashCancelMinElapsed: 0.06,
   rollDuration: 0.32,
   airChaseRange: 24,
+} as const;
+
+export const PUSHBLOCK_TUNING = {
+  guardCost: 20,
+  cooldown: 1.2,
+  pushSpeed: 22,
+  blockstop: 0.04,
+  maxRange: 5.5,
 } as const;
 
 export const COMBO_TUNING = {

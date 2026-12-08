@@ -74,6 +74,7 @@ export type GuestAction =
   | { kind: 'skill_release'; slot: number }
   | { kind: 'assist' }
   | { kind: 'switch' }
+  | { kind: 'pushblock' }
   | { kind: 'awaken' }
   | { kind: 'ultimate'; selection?: UltimateSelection };
 

@@ -31,7 +31,7 @@ import { HebiAwakening } from '../fighters/sasuke/awakening';
 import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
-import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, SWITCH_DASH_TUNING } from './combatTuning';
+import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
@@ -363,6 +363,7 @@ export class Fighter {
   public wantBlock = false;
   public blockStartTime = -10;
   public parryCooldown = 0;
+  public pushblockCooldown = 0;
   public isBlocking = false;
   public counterWindowTimer = 0;
   public insightRemaining = 0;
@@ -493,6 +494,7 @@ export class Fighter {
     this.wantBlock = false;
     this.counterWindowTimer = 0;
     this.parryCooldown = 0;
+    this.pushblockCooldown = 0;
     this.resetGyro();
     this.skillCooldowns = [0, 0, 0, 0];
     this.activeSkillId = '';
@@ -1178,6 +1180,47 @@ export class Fighter {
     return this.blockstunTimer > 0;
   }
 
+  private get canCancelDashMidFlight(): boolean {
+    return this.state === 'dash' &&
+      !this.switchDashIn &&
+      this.stateTimer <= DASH_DURATION - MOVEMENT_TUNING.dashCancelMinElapsed;
+  }
+
+  public tryPushblock(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
+    if (
+      this.hp <= 0 ||
+      opponent.hp <= 0 ||
+      this.state !== 'block' ||
+      !this.isBlocking ||
+      this.blockstunTimer <= 0 ||
+      this.guard < PUSHBLOCK_TUNING.guardCost ||
+      this.pushblockCooldown > 0 ||
+      opponent.state === 'ultimate'
+    ) {
+      return false;
+    }
+    const away = opponent.position.clone().sub(this.position).setY(0);
+    const dist = away.length();
+    if (dist > PUSHBLOCK_TUNING.maxRange) return false;
+    if (dist < 0.01) away.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    else away.divideScalar(dist);
+
+    this.guard = Math.max(0, this.guard - PUSHBLOCK_TUNING.guardCost);
+    this.pushblockCooldown = PUSHBLOCK_TUNING.cooldown;
+    this.blockstunTimer = 0;
+    this.blockPulseTimer = 0.18;
+    opponent.velocity.x = away.x * PUSHBLOCK_TUNING.pushSpeed;
+    opponent.velocity.z = away.z * PUSHBLOCK_TUNING.pushSpeed;
+    const center = this.position.clone().add(new THREE.Vector3(0, 1.35 * this.combatScale, 0));
+    vfx.spawnShockwave(center, 0x38bdf8, 5.2, 0.32);
+    vfx.spawnHitSparks(center, 0x7dd3fc, 14);
+    sound.block();
+    cb.onHitstop(PUSHBLOCK_TUNING.blockstop);
+    cb.onShake(0.22);
+    cb.onToast('EMPURRÃO DE GUARDA!', '#38bdf8');
+    return true;
+  }
+
   public setBlocking(active: boolean, allowParry = true) {
     if (active && this.gyro?.guiding) return;
     if (!active) {
@@ -1189,10 +1232,16 @@ export class Fighter {
       return;
     }
 
-    if (!this.canAct() || this.guard <= 6) {
+    const cancelingDash = this.canCancelDashMidFlight;
+    if ((!this.canAct() && !cancelingDash) || this.guard <= 6) {
       this.wantBlock = this.finisherWakeupGrace > 0 && this.guard > 6 &&
         (this.state === 'knockdown' || this.state === 'hitstun' || this.state === 'getup');
       return;
+    }
+    if (cancelingDash) {
+      this.dashTracksTarget = false;
+      this.dashContactPending = false;
+      this.velocity.multiplyScalar(0.35);
     }
 
     this.wantBlock = true;
@@ -1230,8 +1279,13 @@ export class Fighter {
 
   public jump() {
     if (this.gyro?.guiding) return;
-    if ((!this.canAct() && !this.canComboCancel('jump')) || this.isBlocking) return;
+    const cancelingDash = this.canCancelDashMidFlight;
+    if ((!this.canAct() && !this.canComboCancel('jump') && !cancelingDash) || this.isBlocking) return;
     if (this.onGround && this.jumpsRemaining > 0) {
+      if (cancelingDash) {
+        this.dashTracksTarget = false;
+        this.dashContactPending = false;
+      }
       this.velocity.y = 16.2;
       this.onGround = false;
       this.jumpsRemaining = 0;
@@ -1795,6 +1849,7 @@ export class Fighter {
     this.globalSkillLock = 0;
     this.dashCooldown = 0;
     this.parryCooldown = 0;
+    this.pushblockCooldown = 0;
     this.vanishCooldown = 0;
   }
 
@@ -1818,11 +1873,12 @@ export class Fighter {
     if (!Number.isInteger(slot) || this.hp <= 0 || opponent.hp <= 0 || this.chargeStatus) return false;
     if (!this.canUseSkill(slot)) {
       if (slot < 0 || slot >= this.activeSkills.length || this.skillCooldowns[slot] > 0 ||
-        this.globalSkillLock > 0 || this.activeSkills[slot].skillCommitment ||
+        this.globalSkillLock > 0.30 || this.activeSkills[slot].skillCommitment ||
         (this.activeSkills[slot].groundOnly && !this.onGround) ||
         (this.gyro && !this.gyro.canCast(slot))) return false;
       if ((this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toSkill) ||
-        (this.state === 'skill' && !this.committedSkill)) {
+        (this.state === 'skill' && !this.committedSkill) ||
+        (this.state === 'dash' && (this.switchDashIn || this.dashHitConfirmed))) {
         return this.bufferComboCancel({ kind: 'skill', slot, hold: hold && !!this.activeSkills[slot].charge, pressedAt: this.elapsed });
       }
       return false;
@@ -2938,7 +2994,8 @@ export class Fighter {
       if (this.isParryWindowActive()) {
         sound.parry();
         sound.announce('parry');
-        this.parryCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
+        this.parryCooldown = 0;
+    this.pushblockCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
         if (this.earnsStorm) {
           this.gainCombatStorm(18);
         }
@@ -3589,6 +3646,7 @@ export class Fighter {
     if (this.vanishCooldown > 0) this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
     if (this.wallSplatCooldown > 0) this.wallSplatCooldown = Math.max(0, this.wallSplatCooldown - dt);
     if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    if (this.pushblockCooldown > 0) this.pushblockCooldown = Math.max(0, this.pushblockCooldown - dt);
     if (this.hp <= 0) this.insightRemaining = 0;
     else if (this.insightRemaining > 0) {
       this.insightRemaining = this.insightRemaining > dt + 1e-8 ? this.insightRemaining - dt : 0;
