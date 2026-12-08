@@ -426,7 +426,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       hitstunLight: 0.78,
       guardDamageLight: 22,
       guardDamageHeavy: 40,
-      meleeRange: 4.4,
+      meleeRange: 3.65,
       heavyBrawler: true,
     },
     attackRoutes: createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05)),

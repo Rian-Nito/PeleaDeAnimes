@@ -3507,7 +3507,7 @@ test('a light hit interrupts Whitebeard in late M1 startup, a finisher, and the 
 
 test('Whitebeard’s first Bisento cut gains forward reach while still whiffing farther away', () => {
   const first = FIGHTER_CONFIGS.whitebeard.attackRoutes.neutral.steps[0];
-  for (const [distance, useBonus, expected] of [[7.2, false, 0], [7.2, true, 1], [7.85, true, 0]]) {
+  for (const [distance, useBonus, expected] of [[6.65, false, 0], [6.65, true, 1], [7.25, true, 0]]) {
     const override = useBonus ? undefined : { hits: first.hits.map(hit => ({ ...hit, reachBonus: 0 })) };
     const match = makeMatch(override, 'neutral', true, 'whitebeard', 'itadori');
     const { attacker, target, vfx, cb, contacts } = match;
@@ -3556,7 +3556,7 @@ test('Whitebeard CPU uses grounded spacing and avoids wasting the headbutt durin
   assert.equal(considersQuake(9), false);
   target.state = 'idle';
   target.stateTimer = 0;
-  target.position.z = 4.6;
+  target.position.z = 3.9;
   const ai = new FighterAI('hard', () => 0);
   ai.decisionTimer = 0;
   ai.update(tick, attacker, target, vfx, cb);

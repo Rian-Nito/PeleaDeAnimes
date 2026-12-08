@@ -350,6 +350,7 @@ export class Fighter {
   public manjiCounterTimer = 0;
   public spiralLevel = 0;
   public spiralTimer = 0;
+  public quakePressureTimer = 0;
   private hitFlashApplied = false;
   private stunHalo: THREE.Mesh | null = null;
   public globalSkillLock = 0;
@@ -486,6 +487,7 @@ export class Fighter {
     this.manjiCounterTimer = 0;
     this.spiralLevel = 0;
     this.spiralTimer = 0;
+    this.quakePressureTimer = 0;
     this.globalSkillLock = 0;
     this.hitsTakenInCombo = 0;
     this.comboRecoveryResetTimer = 0;
@@ -705,12 +707,20 @@ export class Fighter {
     return THREE.MathUtils.clamp(1 - Math.max(hitUsed, timeUsed), 0, 1);
   }
 
+  public activateQuakePressure(duration = 6.0, cb?: CombatCallbacks) {
+    if (this.config.id !== 'whitebeard') return;
+    const wasActive = this.quakePressureTimer > 0;
+    this.quakePressureTimer = Math.max(this.quakePressureTimer, duration);
+    if (!wasActive) cb?.onToast('PRESSÃO SÍSMICA! (+25% DANO NA GUARDA)', '#bae6fd');
+  }
+
   public get damageMult(): number {
     const form = this.awakened ? this.config.awakening.damageMult :
       1 + (this.hebi ? this.hebi.intensity(this.stormGauge) * this.hebi.config.damageBonus : 0);
     const zoneBonus = this.zoneTimer > 0 ? 1.1 : 1.0;
     const spiralBonus = this.spiralLevel > 0 ? 1 + this.spiralLevel * 0.05 : 1.0;
-    return form * zoneBonus * spiralBonus * this.externalDamageMult;
+    const quakeBonus = this.quakePressureTimer > 0 ? 1.08 : 1.0;
+    return form * zoneBonus * spiralBonus * quakeBonus * this.externalDamageMult;
   }
 
   public get hurtboxScale(): number {
@@ -1314,7 +1324,8 @@ export class Fighter {
         (!this.onGround || this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget);
       if ((wingCancel || this.stormGauge >= (this.state === 'attack' ? 10 : 0)) &&
         ((this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toDash) ||
-          (this.state === 'skill' && !this.committedSkill))) {
+          (this.state === 'skill' && !this.committedSkill) ||
+          ((this.state === 'getup' || this.state === 'roll') && this.stateTimer <= 0.18))) {
         this.bufferComboCancel({ kind: 'dash', direction: dir.clone(), lateral: lateralInput, lockedOn, forward: forwardHeld });
       }
       return;
@@ -2471,6 +2482,7 @@ export class Fighter {
     this.manjiCounterTimer = 0;
     this.spiralLevel = 0;
     this.spiralTimer = 0;
+    this.quakePressureTimer = 0;
     this.velocity.set(0, 0, 0);
 
     if (gyroBarraging) {
@@ -3027,9 +3039,9 @@ export class Fighter {
       const baseGuardDamage =
         hitProperties?.guardDamage ??
         (rawDamage >= 240 ? 55 : isHeavy ? attFd.guardDamageHeavy : attFd.guardDamageLight);
-      const guardDamage = attacker.spiralLevel > 0
-        ? Math.round(baseGuardDamage * (1 + attacker.spiralLevel * 0.05))
-        : baseGuardDamage;
+      const spiralGuardMult = attacker.spiralLevel > 0 ? 1 + attacker.spiralLevel * 0.05 : 1;
+      const quakeGuardMult = attacker.quakePressureTimer > 0 ? 1.25 : 1;
+      const guardDamage = Math.round(baseGuardDamage * spiralGuardMult * quakeGuardMult);
       const guardBefore = this.guard;
       this.guard -= guardDamage;
       const defenseMult = this.config.damageTakenMult ?? 1;
@@ -3057,6 +3069,7 @@ export class Fighter {
         cb.onToast('GUARDA QUEBRADA!', '#ef4444');
         cb.onShake(0.58);
         attacker.addSpiralPower(1, cb);
+        attacker.activateQuakePressure(6.0, cb);
       } else {
         this.blockPulseTimer = 0.14;
         sound.block();
@@ -3131,9 +3144,13 @@ export class Fighter {
 
     if (attacker.state === 'skill') {
       attacker.globalSkillLock = Math.min(attacker.globalSkillLock, COMBO_TUNING.globalSkillLockConfirmed);
+      attacker.activateQuakePressure(6.0, cb);
     }
     if (attacker.config.id === 'simon' && attacker.state === 'attack' && attacker.comboStep === 4) {
       attacker.addSpiralPower(1, cb);
+    }
+    if (attacker.config.id === 'whitebeard' && attacker.state === 'attack' && attacker.comboStep === 4) {
+      attacker.activateQuakePressure(6.0, cb);
     }
     this.hp = Math.max(0, this.hp - finalDamage);
     this.hitFlashTimer = 0.075;
@@ -3667,6 +3684,7 @@ export class Fighter {
       this.spiralTimer = Math.max(0, this.spiralTimer - dt);
       if (this.spiralTimer === 0) this.spiralLevel = 0;
     }
+    if (this.quakePressureTimer > 0) this.quakePressureTimer = Math.max(0, this.quakePressureTimer - dt);
     if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
     if (this.globalSkillLock > 0) this.globalSkillLock = Math.max(0, this.globalSkillLock - dt);
     if (this.comboResetTimer > 0) this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
@@ -4001,6 +4019,7 @@ export class Fighter {
     this.manjiCounterTimer = 0;
     this.spiralLevel = 0;
     this.spiralTimer = 0;
+    this.quakePressureTimer = 0;
             this.state = this.onGround ? 'idle' : 'jump';
             cb.onComboEnd?.(this);
           }
@@ -4264,6 +4283,7 @@ export class Fighter {
       this.spiralTimer = Math.max(0, this.spiralTimer - dt);
       if (this.spiralTimer === 0) this.spiralLevel = 0;
     }
+    if (this.quakePressureTimer > 0) this.quakePressureTimer = Math.max(0, this.quakePressureTimer - dt);
     if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
     if (this.state === 'roll') this.rollElapsed = Math.min(ROLL_DURATION, this.rollElapsed + dt);
     if (this.grabPhase) this.grabElapsed += dt;
@@ -4486,6 +4506,11 @@ export class Fighter {
         shieldMat.color.setHex(this.spiralLevel >= 3 ? 0x6ee7b7 : 0x10b981);
         shieldMat.opacity = 0.08 + this.spiralLevel * 0.04 + Math.sin(this.elapsed * (14 + this.spiralLevel * 4)) * 0.04;
         this.guardShield.scale.setScalar(0.96 + this.spiralLevel * 0.02);
+      } else if (this.quakePressureTimer > 0) {
+        this.guardShield.visible = true;
+        shieldMat.color.setHex(0xbae6fd);
+        shieldMat.opacity = 0.13 + Math.sin(this.elapsed * 16) * 0.05;
+        this.guardShield.scale.setScalar(1.0);
       } else {
         this.guardShield.visible = false;
         this.guardShield.scale.setScalar(1.0);

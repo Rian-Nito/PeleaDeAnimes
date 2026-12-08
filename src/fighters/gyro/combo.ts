@@ -28,7 +28,7 @@ const opening: Partial<ComboStepData>[] = [
       pose(0, brace), pose(0.36, { ...brace, twist: -0.96 }), pose(1)],
   },
   {
-    startupMultiplier: 1.33, totalMultiplier: 2.95, hitstunMultiplier: 2.16, bufferTime: 0.83,
+    startupMultiplier: 1.15, totalMultiplier: 2.45, hitstunMultiplier: 1.95, bufferTime: 0.72,
     hits: [{ id: 'lowSweep', at: 0, weight: 0.32, swingScale: 0.74, knockbackScale: 0.24, hitstop: 0.04 },
       { id: 'returnArc', at: spinReturnBeat, weight: 0.30, requiresPriorHit: true, swingScale: 1.18, hitstop: 0.045 },
       { id: 'spinDrive', at: 0.56, weight: 0.38, requiresPriorHit: true, swingScale: 1.58, hitstop: 0.068 }],

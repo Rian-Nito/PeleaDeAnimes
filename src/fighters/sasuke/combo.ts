@@ -77,7 +77,7 @@ const uchihaFlow = step({
 });
 
 const lightningDance = step({
-  startupMultiplier: 1.28, totalMultiplier: 1.45 / 0.55, hitstunMultiplier: 3.35, bufferTime: 0.79,
+  startupMultiplier: 1.14, totalMultiplier: 1.22 / 0.55, hitstunMultiplier: 3.1, bufferTime: 0.70,
   hits: [
     hit('firstCut', 0, 0.24, { ...electric, hitbox: capsule(2.85, 0.70, 1.42) }),
     hit('crossCut', 0.30, 0.23, { ...electric, hitbox: capsule(2.90, 0.72, 1.48), swingTilt: 2.24, swingYaw: -0.31, requiresPriorHit: true }),

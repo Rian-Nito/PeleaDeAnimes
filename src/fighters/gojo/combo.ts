@@ -110,8 +110,8 @@ const opener: readonly Partial<ComboStepData>[] = [
     ],
   },
   {
-    startupMultiplier: 1.1,
-    totalMultiplier: 2.92, hitstunMultiplier: 2.12, bufferTime: 0.78,
+    startupMultiplier: 1.05,
+    totalMultiplier: 2.45, hitstunMultiplier: 2.0, bufferTime: 0.68,
     cancelWindow: { afterEvent: 'spatialPalm', afterStartup: 0.07, duration: 0.17, requiresHit: true, toM1: true },
     hits: [{ ...strike('pivotElbow', 3.00, 0.78, 1.41, 0.51, 5), weight: 0.36, hitstop: 0.045 },
       { ...strike('blueDraw', 3.25, 0.80, 1.38, 0, 4), at: 0.26, weight: 0.22, knockbackScale: -0.55,
