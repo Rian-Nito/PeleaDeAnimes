@@ -53,6 +53,8 @@ export const MOVEMENT_TUNING = {
     airChaseMinVerticalSpeed: -36,
     airChaseMaxVerticalSpeed: 38,
     airM1Buffer: 0.15,
+    rawAirM1MinStartup: 10 / 60,
+    rawAirM1MinTimeFromDash: 17 / 60,
     followupMaxRange: 3.1,
     followupMaxHeightGap: 1.3,
   },

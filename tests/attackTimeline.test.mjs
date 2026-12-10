@@ -2345,6 +2345,51 @@ function makeAirApproach(distance = 5.6) {
   return match;
 }
 
+test('air dash M1 gives a neutral target time to defend and preserves confirmed startup', () => {
+  for (const confirmed of [false, true]) {
+    const match = makeAirApproach(3.6);
+    const { attacker, target, vfx, cb, contacts } = match;
+    if (confirmed) {
+      target.state = 'hitstun';
+      target.stateTimer = 0.6;
+    }
+    attacker.attackM1(target, vfx, cb);
+    let ticks = 0;
+    while (attacker.state === 'dash' && ticks < 9) {
+      match.step();
+      ticks++;
+    }
+    assert.equal(attacker.state, 'attack');
+    const authoredStartup = attacker.config.frameData.lightStartup * attacker.config.aerialCombo[0].startupMultiplier;
+    if (confirmed) assert.equal(attacker.attackStartup, authoredStartup);
+    else {
+      assert.ok(attacker.attackStartup >= 10 * tick);
+      run(match, 16 - ticks);
+      assert.equal(contacts.length, 0);
+      target.setBlocking(true, false);
+      run(match, 16);
+      assert.equal(contacts.length, 1);
+      assert.equal(contacts[0].blocked, true);
+    }
+  }
+});
+
+test('a directional dodge ends ordinary air tracking and clears the waiting M1', () => {
+  const match = makeAirApproach(6.8);
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.attackM1(target, vfx, cb);
+  run(match, 2);
+  assert.equal(attacker.pendingCancelKind, 'm1');
+  target.dash(new Vector3(1, 0, 0), attacker, vfx, cb, 1);
+  const heading = attacker.yaw;
+  match.step();
+  assert.equal(attacker.pendingCancelKind, undefined);
+  assert.equal(attacker.dashTracksTarget, false);
+  run(match, 18);
+  assert.equal(attacker.yaw, heading);
+  assert.equal(contacts.length, 0);
+});
+
 test('M1 antecipado no dash aéreo sai uma vez ao alcançar o alvo e usa seu próprio startup', () => {
   const match = makeAirApproach();
   const { attacker, target, vfx, cb, contacts } = match;
@@ -2462,7 +2507,10 @@ test('o defensor pode guardar, dar parry ou desviar após começar o M1 da chega
     assert.equal(contacts.length, 0);
 
     if (defense === 'sidestep') target.dash(new Vector3(1, 0, 0), attacker, vfx, cb, 1);
-    else target.setBlocking(true, defense === 'parry');
+    else {
+      if (defense === 'parry') run(match, Math.ceil(attacker.attackStartup / tick) - 4);
+      target.setBlocking(true, defense === 'parry');
+    }
     run(match, 35);
 
     if (defense === 'sidestep') assert.equal(contacts.length, 0);

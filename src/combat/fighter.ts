@@ -1554,7 +1554,10 @@ export class Fighter {
 
   private steerForwardDash(opponent: Fighter, dt: number, starting = false) {
     const confirmedApproach = this.dashPaidCancel || this.switchDashIn;
-    if (opponent.state === 'roll' || (this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent))) {
+    const dodgedAirChase = this.isOrdinaryAirDash && opponent.state === 'dash' &&
+      !opponent.dashTracksTarget && opponent.invulnTimer > 0;
+    if (opponent.state === 'roll' || dodgedAirChase ||
+      (this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent))) {
       this.dropAirDashM1();
       this.dashTracksTarget = false;
       this.dashEntryReady = false;
@@ -1667,6 +1670,8 @@ export class Fighter {
       return;
     }
     if (!this.canCommitM1(opponent, isM1Cancel || canExtendFromSkill || canExtendFromDash)) return;
+    const ordinaryAirApproach = canExtendFromDash && this.isOrdinaryAirDash;
+    const dashElapsed = ordinaryAirApproach ? dashTuning.duration - this.stateTimer : 0;
     if (canExtendFromDash) {
       this.presentAirDashArrival(vfx);
       cb.onLabDash?.(this, opponent, { type: 'm1' });
@@ -1714,13 +1719,15 @@ export class Fighter {
     const isFinisher = this.comboStep === this.comboLength;
     const speedDiv = this.awakened && !this.m1Awakened ? 1.08 : 1.0;
 
-    this.attackStartup =
-      (isFinisher ? fd.heavyStartup : fd.lightStartup) *
-      this.currentAttackStep.startupMultiplier / speedDiv *
-      (isGuardCounter ? 0.8 : 1);
-    this.attackDuration =
-      (isFinisher ? fd.heavyTotal : fd.lightTotal) *
-      this.currentAttackStep.totalMultiplier / speedDiv;
+    const baseStartup = (isFinisher ? fd.heavyStartup : fd.lightStartup) *
+      this.currentAttackStep.startupMultiplier / speedDiv * (isGuardCounter ? 0.8 : 1);
+    const heldThroughContact = (opponent.state === 'hitstun' || opponent.state === 'knockdown') &&
+      opponent.stateTimer >= baseStartup + SIMULATION_STEP;
+    this.attackStartup = ordinaryAirApproach && !heldThroughContact
+      ? Math.max(baseStartup, dashTuning.rawAirM1MinStartup, dashTuning.rawAirM1MinTimeFromDash - dashElapsed)
+      : baseStartup;
+    this.attackDuration = (isFinisher ? fd.heavyTotal : fd.lightTotal) *
+      this.currentAttackStep.totalMultiplier / speedDiv + (this.attackStartup - baseStartup);
     this.attackElapsed = 0;
     this.attackMotionHeading = this.yaw;
 
