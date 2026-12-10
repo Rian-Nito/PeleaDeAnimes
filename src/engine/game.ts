@@ -2300,6 +2300,7 @@ export class BattleGame {
         }
         this.applySnapshot(this.p1, msg.p1, true, false, msg.p2);
         this.applySnapshot(this.p2, msg.p2, false, false, msg.p1);
+        this.syncRoundMusic();
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist && msg.p1Assist) {
@@ -2373,7 +2374,6 @@ export class BattleGame {
         if (msg.mode === 'awakening') {
           sound.awaken();
           sound.announce('awakening');
-          sound.setBgmMode('awakening');
         } else {
           sound.ultimateStart(f.config.id);
         }
@@ -2383,10 +2383,10 @@ export class BattleGame {
       } else if (msg.type === 'event_round') {
         this.showToast(msg.text, msg.color);
         if (msg.soundKind === 'ko') {
+          sound.stopMatchAudio();
           sound.ko();
           sound.announce('ko');
         } else if (msg.soundKind === 'fight') {
-          sound.awaken();
           sound.announce('fight');
         } else if (msg.soundKind === 'tick') {
           sound.select();
@@ -3449,8 +3449,6 @@ export class BattleGame {
       this.p2.stormGauge = 30;
     }
     this.applyRoundTowerHooks();
-    sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
-
     if (this.activeTowerRules) {
       if (this.activeTowerRules.opponentHpMult && this.activeTowerRules.opponentHpMult !== 1) {
         this.p2.maxHp = Math.round(c2.maxHp * this.activeTowerRules.opponentHpMult);
@@ -3474,6 +3472,7 @@ export class BattleGame {
       );
       this.toastTimer = 2.5;
     }
+    this.syncRoundMusic();
     // Populate HUD labels & toggle Training / Ping overlays
     this.setupHudStatic(
       c1,
@@ -3799,13 +3798,20 @@ export class BattleGame {
     this.roundHudEl.textContent = `ROUND ${this.roundNumber} • ${p1Dots}  VS  ${p2Dots}`;
   }
 
+  private syncRoundMusic() {
+    if (!this.running || this.matchEnded || this.roundTransitionTimer > 0) {
+      sound.setBgmMode('off');
+      return;
+    }
+    sound.setBgmMode(this.p1?.awakened || this.p2?.awakened ? 'awakening' : 'battle');
+  }
+
   private broadcastRoundEvent(text: string, color: string, soundKind?: 'ko' | 'tick' | 'fight') {
     this.showToast(text, color);
     if (soundKind === 'ko') {
       sound.ko();
       sound.announce('ko');
     } else if (soundKind === 'fight') {
-      sound.awaken();
       sound.announce('fight');
     } else if (soundKind === 'tick') {
       sound.select();
@@ -3837,6 +3843,7 @@ export class BattleGame {
 
     // Inicia transição dinâmica: perdedor se levanta e abre contagem com movimentação livre
     this.roundTransitionTimer = 4.2;
+    sound.stopMatchAudio();
     this.lastCountdownStage = 'ko';
     this.hitstopTimer = 0.14;
     this.shakeIntensity = 0.75;
@@ -3881,7 +3888,7 @@ export class BattleGame {
       this.matchTime = 99;
       this.vfx.clear();
       this.applyRoundTowerHooks();
-      sound.setBgmMode(this.activeTowerRules?.opponentStartsAwakened ? 'awakening' : 'battle');
+      this.syncRoundMusic();
       this.updateRoundHud();
       const roundStartText = this.activeTowerRules
         ? `ROUND ${this.roundNumber} • ${this.activeTowerRules.modifierIcon ?? ''} ${this.activeTowerRules.modifierLabel}` +
@@ -5107,9 +5114,7 @@ export class BattleGame {
       this.p1.clearPracticeCooldowns();
       this.p2.clearPracticeCooldowns();
     }
-    if (!this.p1.awakened && !this.p2.awakened && this.roundTransitionTimer <= 0) {
-      sound.setBgmMode('battle');
-    }
+    this.syncRoundMusic();
     if (this.matchMode === 'online_host' && this.localFighterSlot === null) {
       // Host is spectating: both fighters are driven by remote inputs
       this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking, (this.lastRemoteInput?.[0] ?? -1) < 0);

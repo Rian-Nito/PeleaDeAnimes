@@ -3206,6 +3206,52 @@ test('Itadori Cima has six impacts and launches on its fourth command', () => {
   assert.equal(target.groundBouncePending, false);
 });
 
+test('Gojo links two aerial M1s against Gyro through the lock-on controls', () => {
+  for (const delay of [-1, 21, 25]) {
+    const match = makeMatch(undefined, 'up', true, 'gojo', 'gyro');
+    const { attacker, target, vfx, cb, contacts } = match;
+    const finishers = [];
+    let impactPauses = 0;
+    cb.onMeleeFinisher = fighter => finishers.push(fighter.comboRoute);
+    cb.onHitstop = () => { impactPauses++; };
+    const keybinds = loadKeybinds();
+    const game = Object.assign(Object.create(BattleGame.prototype), {
+      matchMode: 'training', running: true, lockedOn: true, p1: attacker, p2: target,
+      vfx, combatCallbacks: cb, keybinds, keys: new Set(), analogMove: { x: 0, y: 0 },
+      _camForward: new Vector3(), _camRight: new Vector3(), _moveDir: new Vector3(),
+    });
+    attacker.stormGauge = 60;
+    startGroundM1Stage(match, 4, 'up');
+    if (delay >= 0) {
+      for (let frame = 0; frame < 60 && finishers.length === 0; frame++) match.step();
+      assert.deepEqual(finishers, ['up'], String(delay));
+      run(match, delay);
+    }
+    game.keys.add(keybinds.moveUp);
+    game.dispatchActionDown(keybinds.dash);
+    game.keys.clear();
+    game.dispatchActionDown(keybinds.attack);
+    for (let frame = 0; frame < 55 && attacker.state !== 'dash'; frame++) match.step();
+    assert.equal(attacker.state, 'dash', String(delay));
+    assert.equal(attacker.dashRequiresAirborneTarget, true, String(delay));
+    const startHits = contacts.length;
+    const startPauses = impactPauses;
+    const toward = target.position.clone().sub(attacker.position).setY(0).normalize();
+    game.dispatchActionDown(keybinds.attack);
+    for (let frame = 0; frame < 80 && finishers.length < 2; frame++) {
+      match.step();
+      if (attacker.state === 'dash') {
+        assert.ok(target.position.clone().sub(attacker.position).dot(toward) >= 0);
+        assert.equal(contacts.length, startHits);
+        assert.equal(impactPauses, startPauses);
+      }
+    }
+    assert.deepEqual(finishers, ['up', 'down'], String(delay));
+    assert.equal(contacts.length, startHits + 2, String(delay));
+    assert.ok(impactPauses > startPauses);
+  }
+});
+
 test('Itadori can chase the launcher with a two-impact aerial string that ends downward', () => {
   const match = makeMatch(undefined, 'up', true);
   const { attacker, target, vfx, cb, contacts } = match;

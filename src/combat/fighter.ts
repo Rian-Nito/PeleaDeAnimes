@@ -2471,9 +2471,6 @@ export class Fighter {
 
       // === BARBA BRANCA AWAKENING SKILLS ===
       case 'conqueror_haki': {
-        sound.awaken();
-    sound.announce('awakening');
-    sound.setBgmMode('awakening');
         sound.quake();
         this.stateTimer = 0.42;
         vfx.spawnConquerorHaki(this.position, skill.range);
@@ -2599,7 +2596,6 @@ export class Fighter {
     vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 2, 0)), this.config.awakening.colorHex, 20);
     sound.awaken();
     sound.announce('awakening');
-    sound.setBgmMode('awakening');
     cb.onShake(0.7);
     cb.onCinematic(this, 'awakening');
     return true;

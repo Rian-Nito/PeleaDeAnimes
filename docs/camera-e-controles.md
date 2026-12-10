@@ -18,6 +18,7 @@
 | `R` (padrão, configurável) | Ultimate |
 | `F2` | Diagnóstico de frames no treino local |
 | `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
+| `Esc` | Abrir ou fechar o menu da partida. Pausa a luta local, inclusive nas Torres. No online abre o menu com a luta em andamento. |
 | `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
 | `Esc` / `MENU` / Start no controle | Abrir o menu da partida. Esc fecha o menu ou volta da página atual. |

@@ -100,7 +100,7 @@ export function bindMenuNavigation(getScope: () => HTMLElement | null, goBack: (
     const focus = document.activeElement;
     if (event.key === 'Escape') {
       event.preventDefault();
-      goBack();
+      if (!event.repeat) goBack();
       return;
     }
     if (event.key === 'Tab') {

@@ -27,6 +27,7 @@ class SoundEngine {
   private pinkNoiseBuf: AudioBuffer | null = null;
   private driveCurve: Float32Array<ArrayBuffer> | null = null;
   private sampleCache = new Map<string, AudioBuffer>();
+  private activeSources = new Set<AudioScheduledSourceNode>();
   private bgmMode: BgmMode = 'off';
   private bgmTimer: number | null = null;
   private bgmStep = 0;
@@ -106,6 +107,14 @@ class SoundEngine {
     }
   }
 
+  private trackSource(source: AudioScheduledSourceNode, disconnect: () => void) {
+    this.activeSources.add(source);
+    source.onended = () => {
+      this.activeSources.delete(source);
+      disconnect();
+    };
+  }
+
   public playSample(key: string, channel: 'music' | 'sfx' | 'voice' = 'sfx', volume = 0.85, rate = 1): boolean {
     const ctx = this.ensure();
     const buf = this.sampleCache.get(key);
@@ -118,10 +127,10 @@ class SoundEngine {
     gain.gain.value = volume;
     src.connect(gain);
     gain.connect(dest);
-    src.onended = () => {
+    this.trackSource(src, () => {
       src.disconnect();
       gain.disconnect();
-    };
+    });
     src.start();
     return true;
   }
@@ -256,11 +265,11 @@ class SoundEngine {
     }
 
     gain.connect(dest);
-    osc.onended = () => {
+    this.trackSource(osc, () => {
       osc.disconnect();
       shaper?.disconnect();
       gain.disconnect();
-    };
+    });
     osc.start(start);
     osc.stop(start + dur + 0.01);
   }
@@ -310,11 +319,11 @@ class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
-    src.onended = () => {
+    this.trackSource(src, () => {
       src.disconnect();
       filter.disconnect();
       gain.disconnect();
-    };
+    });
     src.start(start, offset, dur);
     src.stop(start + dur + 0.01);
   }
@@ -674,13 +683,13 @@ class SoundEngine {
         sub.connect(gain);
       }
       gain.connect(dest);
-      sub.onended = () => {
+      this.trackSource(sub, () => {
         sub.disconnect();
         lfo.disconnect();
         lfoGain.disconnect();
         shaper?.disconnect();
         gain.disconnect();
-      };
+      });
       sub.start(now);
       lfo.start(now);
       sub.stop(now + dur);
@@ -930,18 +939,18 @@ class SoundEngine {
       if (bass > 0) {
         this.playTone({
           freqStart: bass, freqEnd: bass * 0.98, duration: stepMs / 1000 * 0.85,
-          type: mode === 'menu' ? 'triangle' : 'sawtooth',
-          volume: mode === 'awakening' ? 0.11 : 0.085, channel: 'music',
+          type: mode === 'awakening' ? 'sawtooth' : 'triangle',
+          volume: mode === 'awakening' ? 0.11 : 0.055, channel: 'music',
         });
       }
       if (i % 2 === 0 && mode !== 'menu') {
         // Kick punch
-        this.playTone({ freqStart: 130, freqEnd: 40, duration: 0.09, type: 'sine', volume: 0.15, channel: 'music' });
+        this.playTone({ freqStart: 130, freqEnd: 40, duration: 0.09, type: 'sine', volume: mode === 'awakening' ? 0.15 : 0.09, channel: 'music' });
       }
       if (i === 2 || i === 6) {
         // Crisp snare/hat accent
         this.playFilteredNoise({
-          duration: 0.06, volume: mode === 'menu' ? 0.035 : 0.075,
+          duration: 0.06, volume: mode === 'awakening' ? 0.075 : 0.035,
           filterType: 'highpass', freqStart: 3200, channel: 'music',
         });
       }
@@ -949,7 +958,8 @@ class SoundEngine {
       if (lead > 0 && (mode !== 'menu' || this.bgmStep % 16 < 8)) {
         this.playTone({
           freqStart: lead, freqEnd: lead, duration: stepMs / 1000 * 0.72,
-          type: 'square', volume: mode === 'awakening' ? 0.06 : 0.04, channel: 'music',
+          type: mode === 'awakening' ? 'square' : 'sine',
+          volume: mode === 'awakening' ? 0.06 : 0.025, channel: 'music',
         });
       }
     }, stepMs);
@@ -966,6 +976,8 @@ class SoundEngine {
   /** Interrompe BGM/loops de partida imediatamente ao voltar ao lobby, KO ou troca de tela. */
   public stopMatchAudio(nextMode: BgmMode = 'off') {
     this.setBgmMode(nextMode);
+    for (const source of this.activeSources) source.stop();
+    this.activeSources.clear();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();

@@ -81,6 +81,14 @@ try {
   await tower.locator('#title-btn-towers').click();
   await tower.locator('.tower-card').filter({ hasText: /academia/i }).getByRole('button', { name: 'INICIAR ESCALADA' }).click();
   await tower.waitForFunction(() => window.matchGame.activeTowerRules?.towerId === 'tower_magal_iron');
+  await tower.keyboard.press('Escape');
+  await tower.locator('#in-match-menu').waitFor({ timeout: 3000 });
+  assert.equal(await tower.locator('#title-overlay').isVisible(), false);
+  assert.equal(await tower.locator('#menu-overlay').isVisible(), false);
+  assert.equal(await tower.evaluate(() => window.matchGame.matchMenuOpen), true);
+  await tower.keyboard.press('Escape');
+  await tower.locator('#in-match-menu').waitFor({ state: 'hidden' });
+  assert.equal(await tower.evaluate(() => window.matchGame.matchMenuOpen), false);
   const swap = await tower.evaluate(() => {
     const game = window.matchGame;
     game.roundTransitionTimer = 0;
@@ -96,6 +104,27 @@ try {
       game.academyDumbbells[0].parent === partner.rig.root && game.assistCharges[0] === 1;
   });
   assert.equal(swap, true);
+  const audio = await tower.evaluate(async () => {
+    const { sound } = await import('/src/engine/audio.ts');
+    const game = window.matchGame;
+    game.p1.awakened = true;
+    game.syncRoundMusic();
+    const awakened = sound.bgmMode;
+    game.p1.awakened = false;
+    game.syncRoundMusic();
+    const recovered = sound.bgmMode;
+    sound.quake();
+    const tails = Array.from(sound.activeSources);
+    game.handleRoundEnd(game.p1, game.p2, 'Teste de round');
+    const duringTransition = sound.bgmMode;
+    const oldTailsStopped = tails.length > 0 && tails.every(source => !sound.activeSources.has(source));
+    game.updateRoundTransition(game.roundTransitionTimer);
+    return { awakened, recovered, duringTransition, oldTailsStopped, nextRound: sound.bgmMode };
+  });
+  assert.deepEqual(audio, {
+    awakened: 'awakening', recovered: 'battle', duringTransition: 'off', oldTailsStopped: true, nextRound: 'battle',
+  });
+  console.log('Torres: um Esc abre a pausa, outro retoma. O KO encerra o áudio anterior e o round seguinte retoma a trilha normal.');
   await tower.close();
   console.log('Torre do Magalhães: troca de líder conserva a vida, o bônus e o haltere e consome uma carga.');
 

@@ -368,6 +368,8 @@ function initFullGame() {
     pickSlot = null;
     document.querySelector<HTMLDialogElement>('#match-options[open]')?.close();
     if (armoryOpen) setArmoryOpen(false);
+    if (activeMenuPanel) setFocusPanel(null);
+    titlePanel = null;
     menuOverlay.classList.add('hidden');
     menuOverlay.classList.remove('active');
     koOverlay.classList.add('hidden');
@@ -664,16 +666,7 @@ function initFullGame() {
   window.addEventListener(
     'keydown',
     (e) => {
-    if (!listeningAction) {
-        if (e.code === 'Escape' && document.querySelector('dialog[open]')) return;
-        if (e.code === 'Escape' && activeMenuPanel !== null) {
-          e.preventDefault();
-          e.stopPropagation();
-          closeActiveMenuPanel();
-          listeningAction = null;
-        }
-        return;
-      }
+      if (!listeningAction) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -2470,8 +2463,6 @@ function initFullGame() {
 
     towerModeActive = true;
     towerPendingAction = null;
-    document.getElementById('towers-panel')?.classList.add('hidden');
-    sound.awaken();
     showHud();
     game.startMatch({
       p1: stageCfg.p1,
@@ -3339,6 +3330,7 @@ function initFullGame() {
     const getMenuScope = () => {
       const dialog = topDialog();
       if (dialog) return dialog;
+      if (game.canOpenMatchMenu()) return null;
       if (!titleOverlay.classList.contains('hidden')) return titleOverlay;
       if (!koOverlay.classList.contains('hidden')) return koOverlay;
       if (menuOverlay.classList.contains('hidden')) return null;
