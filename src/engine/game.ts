@@ -4,17 +4,19 @@ import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { ARENA_RADIUS, buildArena } from '../rendering/arena';
-import { CAMERA_FLANK_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { CAMERA_FLANK_TUNING, DASH_FEEL_TUNING, GRAB_CAMERA_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { GRAB_RECOVERY, isGroundedGrabPair } from '../combat/grapple';
 import { Fighter, CombatCallbacks } from '../combat/fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
 import { createPowerMotif } from '../cosmetics/powerVisual';
 import { animateWhitebeardRig } from '../fighters/whitebeard/animation';
 import { FighterAI } from '../combat/ai';
 import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from '../combat/assistRescue';
-import { VfxManager, type Projectile } from '../rendering/vfx';
+import { isDashStartEffect, VfxManager, type Projectile } from '../rendering/vfx';
 import { LabRecording, type DummyInput } from '../lab/labRecording';
 import { LabInputHistory } from '../lab/labInputHistory';
 import { LabAnalysis, type LabMetric } from '../lab/labAnalysis';
+import { LabMovement } from '../lab/labMovement';
 import { LabCollisionViewer } from '../lab/labCollisionViewer';
 import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from '../lab/combatLab';
 import { disposeObject3D } from '../rendering/vfxShaders';
@@ -22,6 +24,7 @@ import { gyroTuning } from '../fighters/gyro/config';
 import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, KirinCinematicSnapshot, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
+import { DODGE_SNAPSHOT_WINDOW } from './fastCombat';
 import { createAnimeComposer } from '../rendering/techArt';
 import { GameSettings, loadSettings, resolveGraphicsProfile, triggerHaptic } from './settings';
 import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
@@ -36,7 +39,7 @@ import {
   getAcademyCombatModifiers,
 } from '../towers/academy';
 import { getTowerFighterModifier, TOWER_MODIFIERS } from '../towers/catalog';
-import { advanceCameraHeading, targetHeading } from '../combat/combatMovement';
+import { advanceCameraHeading, CharacterMoveHeading, targetHeading } from '../combat/combatMovement';
 
 const HP_PER_BAR = 600;
 const ASSIST_RECHARGE_SECONDS = SUPPORT_TUNING.rechargeSeconds;
@@ -165,6 +168,8 @@ export class BattleGame {
   private _camForward = new THREE.Vector3();
   private _camRight = new THREE.Vector3();
   private _moveDir = new THREE.Vector3();
+  private freeMoveHeading = new CharacterMoveHeading();
+  private labFreeMoveHeading = new CharacterMoveHeading();
   private _remoteMoveCopy = new THREE.Vector3();
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
@@ -176,6 +181,7 @@ export class BattleGame {
   // HUD dirty-check cache
   private lastTimerText = '';
   private lastSpeedlinesVisible = false;
+  private dashCameraFov = 0;
   private lastSkillNames = ['', '', '', ''];
   private lastSkillCdTexts = ['', '', '', ''];
   private lastUltSlotName = '';
@@ -227,6 +233,14 @@ export class BattleGame {
   private pingAccum = 0;
   private netSeq = 0;
   private lastSyncSeq = -1;
+  private guestInputSeq = 0;
+  private dashNoticeSeq = 0;
+  private readonly recentDashNotices = new Set<number>();
+  private guestGuardPress = 0;
+  private guestGuardHeld = false;
+  private readonly lastRemoteInput = [-1, -1];
+  private readonly lastRemoteDodge = [-1, -1];
+  private readonly lastRemoteGuardPress = [0, 0];
   private onlineDisconnectPaused = false;
   private reconnectOverlay: HTMLDivElement | null = null;
   private remoteMoveVec = new THREE.Vector3();
@@ -263,6 +277,7 @@ export class BattleGame {
   private labInputOverlay: HTMLElement | null = null;
   private labInputOptions: { enabled: boolean; side: 0 | 1; rejected: boolean } = { enabled: false, side: 0, rejected: false };
   private labAnalysis = new LabAnalysis();
+  private labMovement = new LabMovement();
   private labViewer?: LabCollisionViewer;
   private labVolumes = { hitboxes: false, hurtboxes: false, sweeps: false };
   private labDataElement: HTMLElement | null = null;
@@ -298,6 +313,7 @@ export class BattleGame {
   private lockedOn = true;
   private camYaw = 0;
   private lockCameraHeading: number | null = null;
+  private grabCamera?: { attacker: Fighter; id: number; heading: number; side: number; weight: number };
 
   private running = false;
   private matchEnded = false;
@@ -421,7 +437,8 @@ export class BattleGame {
     this.applySettings(loadSettings());
     this.vfx.onFxSpawn = (payload) => {
       if (this.matchMode === 'online_host' && this.net) {
-        const fxMsg: NetMessage = { type: 'event_fx', ...payload };
+        const notice = isDashStartEffect(payload) ? this.publishDashNotice(payload) : undefined;
+        const fxMsg: NetMessage = { type: 'event_fx', ...payload, ...notice };
         this.net.send(fxMsg);
         this.net.broadcastSpectators?.(fxMsg);
       }
@@ -622,6 +639,7 @@ export class BattleGame {
   public setReducedEffects(reduced: boolean) {
     this.reducedEffects = reduced;
     this.reduceMotion = reduced;
+    this.vfx?.setReduceMovement(reduced);
   }
 
   public applySettings(settings: GameSettings) {
@@ -633,6 +651,8 @@ export class BattleGame {
     this.reducedEffects = settings.reduceMotion;
     this.hapticsEnabled = settings.haptics;
     this.vfx?.setParticleScale(profile.particleScale);
+    this.vfx?.setReduceContactFlashes(this.reduceFlashes);
+    this.vfx?.setReduceMovement(this.reduceMotion);
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -1240,6 +1260,7 @@ export class BattleGame {
       this.p1?.setBlocking(false);
       this.p2?.setBlocking(false);
       this.labDummyLockedOn = true;
+      this.labFreeMoveHeading.reset();
       recorder.record(selectedSlot());
       this.trainingPanelVisible = false;
       this.syncTrainingPanel();
@@ -1277,7 +1298,8 @@ export class BattleGame {
     const held = this.labRecording.held;
     const forward = Number(held.has('moveUp')) - Number(held.has('moveDown'));
     const lateral = Number(held.has('moveRight')) - Number(held.has('moveLeft'));
-    const heading = this.labDummyLockedOn ? targetHeading(dummy.position, opponent.position, dummy.yaw) : dummy.yaw;
+    const heading = this.labDummyLockedOn ? targetHeading(dummy.position, opponent.position, dummy.yaw) :
+      this.labFreeMoveHeading.resolve(dummy.yaw, dummy.canAct() && (forward !== 0 || lateral !== 0));
     const x = Math.sin(heading);
     const z = Math.cos(heading);
     return this.labDummyDirection.set(x * forward - z * lateral, 0, z * forward + x * lateral);
@@ -1328,7 +1350,10 @@ export class BattleGame {
         break;
       case 'awaken': result = dummy.activateAwakening(this.vfx, cb); break;
       case 'ultimate': result = dummy.activateUltimate(opponent, this.vfx, cb); break;
-      case 'lockon': this.labDummyLockedOn = !this.labDummyLockedOn; break;
+      case 'lockon':
+        this.labDummyLockedOn = !this.labDummyLockedOn;
+        this.labFreeMoveHeading.reset();
+        break;
     }
     this.logLabDummy(label, result);
   }
@@ -1338,6 +1363,7 @@ export class BattleGame {
     const wasRecording = recorder.isRecording;
     recorder.tick(input => this.dispatchLabDummyInput(input, dummy, opponent, cb), reset => {
       this.labDummyLockedOn = true;
+      this.labFreeMoveHeading.reset();
       if (reset) this.resetTrainingPositions(undefined, true);
     });
     if (wasRecording && !recorder.isRecording) this.keys.clear();
@@ -1365,8 +1391,11 @@ export class BattleGame {
     this.assistHoldActive = false;
     this.assistHoldElapsed = 0;
     this.assistHoldConsumed = false;
+    this.freeMoveHeading.reset();
+    this.labFreeMoveHeading.reset();
     this.resetPracticePositions(this.trainingStartDistance);
     this.labAnalysis = new LabAnalysis();
+    this.labMovement = new LabMovement();
     this.labQueuedInputs.length = 0;
     this.labInputs.clear();
     this.applyLabPositions(saved);
@@ -1439,6 +1468,8 @@ export class BattleGame {
     this.clearTowerEntities();
     this.dismissAssists();
     this.debugFrames = new LabAnalysis();
+    this.grabCamera = undefined;
+    this.dashCameraFov = 0;
     this.p1.resetForTraining(new THREE.Vector3(-half, 0, half), this.p2);
     this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
@@ -1474,13 +1505,20 @@ export class BattleGame {
     }
   }
 
-  private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction) {
+  private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction, evasive = false) {
     if (this.matchMode !== 'online_guest' || !this.net || this.localFighterSlot === null) return;
     const controlled = this.localFighterSlot === 0 ? this.p1 : this.p2;
     const mv = this.getMoveVector(false);
     const blocking = blockingOverride ?? this.keys.has(this.keybinds.block);
-    this.net.send({
+    if (blocking && !this.guestGuardHeld) this.guestGuardPress++;
+    this.guestGuardHeld = blocking;
+    const dodgeUntil = evasive && this.lastSyncSeq >= 0 ? this.lastSyncSeq + DODGE_SNAPSHOT_WINDOW : undefined;
+    const packet: Extract<NetMessage, { type: 'guest_input' }> = {
       type: 'guest_input',
+      inputSeq: ++this.guestInputSeq,
+      inputRound: this.roundNumber,
+      guardPress: this.guestGuardPress,
+      dodgeUntil,
       slot: this.localFighterSlot,
       guidedHeld: controlled?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
       glideHeld: controlled?.hebi ? this.keys.has(this.keybinds.jump) : undefined,
@@ -1490,11 +1528,45 @@ export class BattleGame {
       blocking,
       lockedOn: this.lockedOn,
       action,
-    });
+    };
+    if ((!action || dodgeUntil !== undefined) && this.net.sendCombat) {
+      this.net.sendCombat(packet, blockingOverride !== undefined || dodgeUntil !== undefined);
+    } else {
+      this.net.send(packet);
+    }
   }
 
-  private sendGuestAction(action: GuestAction) {
-    this.sendGuestInputNow(undefined, action);
+  private sendGuestAction(action: GuestAction, evasive = false) {
+    this.sendGuestInputNow(undefined, action, evasive);
+  }
+
+  private publishDashNotice(effect: Extract<NetMessage, { type: 'dash_notice' }>['effect']) {
+    const seq = ++this.dashNoticeSeq;
+    const round = this.roundNumber;
+    const snapshot = this.netSeq;
+    this.net?.sendCombat?.({ type: 'dash_notice', seq, round, snapshot, effect }, true);
+    return { dashNoticeSeq: seq, dashNoticeRound: round, dashNoticeSnapshot: snapshot };
+  }
+
+  private acceptDashNotice(seq: number, round: number, snapshot: number): boolean {
+    if (round !== this.roundNumber || this.roundTransitionTimer > 0 || this.onlineDisconnectPaused ||
+      this.lastSyncSeq > snapshot + 6 || this.recentDashNotices.has(seq) || seq <= this.dashNoticeSeq - 32) return false;
+    this.dashNoticeSeq = Math.max(this.dashNoticeSeq, seq);
+    this.recentDashNotices.add(seq);
+    for (const seen of this.recentDashNotices) {
+      if (seen <= this.dashNoticeSeq - 32) this.recentDashNotices.delete(seen);
+    }
+    return true;
+  }
+
+  private publishCombatSnapshot() {
+    if (!this.net || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
+    this.netSyncAccum = 0;
+    const payload = this.createStateSyncPayload();
+    const packet = { type: 'state_sync', ...payload } as const;
+    if (this.net.sendCombat) this.net.sendCombat(packet);
+    else this.net.send(packet);
+    this.net.sendSpectatorStateSync?.(payload);
   }
 
   private createReconnectOverlay() {
@@ -1961,33 +2033,16 @@ export class BattleGame {
     this.refreshTeamHud(side);
 
     if (emitEffects) {
-      this.vfx.spawnAfterimage(partner.position, partner.yaw, partner.config.accentHex);
-      this.vfx.spawnShockwave(partner.position, partner.config.accentHex, 3.8, 0.32);
-      sound.dash();
+      if (!isComboTag) {
+        this.vfx.spawnAfterimage(partner.position, partner.yaw, partner.config.accentHex);
+        this.vfx.spawnShockwave(partner.position, partner.config.accentHex, 3.8, 0.32);
+        sound.dash();
+      }
       const toastText = isComboTag ? `TROCA EM COMBO: ${partner.config.name}` : `TROCA: ${partner.config.name}`;
       if (side === 0 || this.matchMode === 'online_host') {
         this.showToast(toastText, partner.config.primaryColor);
       }
       if (this.matchMode === 'online_host' && this.net) {
-        this.sendHostRelay({
-          type: 'event_fx',
-          fx: 'afterimage',
-          x: partner.position.x,
-          y: partner.position.y,
-          z: partner.position.z,
-          yaw: partner.yaw,
-          color: partner.config.accentHex,
-        });
-        this.sendHostRelay({
-          type: 'event_fx',
-          fx: 'shockwave',
-          x: partner.position.x,
-          y: partner.position.y,
-          z: partner.position.z,
-          color: partner.config.accentHex,
-          scale: 3.8,
-          duration: 0.32,
-        });
         this.sendHostRelay({ type: 'event_toast', text: toastText, color: partner.config.primaryColor });
       }
     }
@@ -2158,7 +2213,11 @@ export class BattleGame {
       const targetSlot: 0 | 1 = msg.slot === 0 ? 0 : 1;
       const controlled = targetSlot === 0 ? this.p1 : this.p2;
       const rival = targetSlot === 0 ? this.p2 : this.p1;
-      if (controlled.gyro) {
+      const sequenced = Number.isSafeInteger(msg.inputSeq);
+      if (sequenced && msg.inputRound !== this.roundNumber) return;
+      const freshInput = !sequenced || msg.inputSeq! > this.lastRemoteInput[targetSlot];
+      if (sequenced && freshInput) this.lastRemoteInput[targetSlot] = msg.inputSeq!;
+      if (freshInput && controlled.gyro) {
         controlled.gyro.held = msg.guidedHeld === true;
         const aim = msg.guidedAim;
         if (aim?.length === 3 && aim.every(Number.isFinite)) controlled.gyro.aim.fromArray(aim).normalize();
@@ -2166,19 +2225,23 @@ export class BattleGame {
       const blocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
       const lockedOn = msg.lockedOn ?? true;
       const glideHeld = this.roundTransitionTimer <= 0 && msg.glideHeld === true;
-      if (targetSlot === 0) {
-        this.remoteP1MoveVec.set(msg.moveX, 0, msg.moveZ);
-        this.remoteP1LockedOn = lockedOn;
-        this.remoteP1Blocking = blocking;
-        this.remoteP1GlideHeld = glideHeld;
-      } else {
-        this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
-        this.remoteLockedOn = lockedOn;
-        this.remoteBlocking = blocking;
-        this.remoteGlideHeld = glideHeld;
-      }
-      if (controlled.isBlocking !== blocking && !this.assistRescue) {
-        controlled.setBlocking(blocking);
+      if (freshInput) {
+        if (targetSlot === 0) {
+          this.remoteP1MoveVec.set(msg.moveX, 0, msg.moveZ);
+          this.remoteP1LockedOn = lockedOn;
+          this.remoteP1Blocking = blocking;
+          this.remoteP1GlideHeld = glideHeld;
+        } else {
+          this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
+          this.remoteLockedOn = lockedOn;
+          this.remoteBlocking = blocking;
+          this.remoteGlideHeld = glideHeld;
+        }
+        const guardPress = Number.isSafeInteger(msg.guardPress) && msg.guardPress! > this.lastRemoteGuardPress[targetSlot];
+        if (guardPress) this.lastRemoteGuardPress[targetSlot] = msg.guardPress!;
+        if (controlled.isBlocking !== blocking && !this.assistRescue) {
+          controlled.setBlocking(blocking, !sequenced || guardPress);
+        }
       }
       if (msg.action && !this.matchEnded && !this.assistRescue) {
         const cb = this.combatCallbacks;
@@ -2187,11 +2250,21 @@ export class BattleGame {
         else if (a.kind === 'dash') {
           const direction = this._v1.set(a.dirX, 0, a.dirZ);
           if (this.mirrorMovementInverted) direction.negate();
+          if (msg.dodgeUntil !== undefined) {
+            const validDirection = Number.isFinite(a.dirX) && Number.isFinite(a.dirZ) &&
+              direction.lengthSq() >= 0.01 &&
+              (Math.abs(a.lateral) > 0.5 || direction.x * (rival.position.x - controlled.position.x) +
+                direction.z * (rival.position.z - controlled.position.z) < 0);
+            if (this.roundTransitionTimer > 0 || !sequenced || msg.inputSeq! <= this.lastRemoteDodge[targetSlot] ||
+              !Number.isSafeInteger(msg.dodgeUntil) || msg.dodgeUntil < this.netSeq ||
+              msg.dodgeUntil > this.netSeq + DODGE_SNAPSHOT_WINDOW || !validDirection || a.forward) return;
+            this.lastRemoteDodge[targetSlot] = msg.inputSeq!;
+          }
           controlled.dash(direction, rival, this.vfx, cb, a.lateral, lockedOn,
             a.forward === true && !this.mirrorMovementInverted);
         }
         else if (this.roundTransitionTimer <= 0) {
-          if (a.kind === 'attack') controlled.attackM1(rival, this.vfx, cb, a.route);
+          if (a.kind === 'attack') controlled.attackM1(rival, this.vfx, cb, a.route, lockedOn);
           else if (a.kind === 'grab') controlled.startGrab(rival);
           else if (a.kind === 'skill') controlled.useSkill(a.slot, rival, this.vfx, cb, a.hold === true);
           else if (a.kind === 'skill_release') controlled.releaseSkill(a.slot);
@@ -2206,7 +2279,11 @@ export class BattleGame {
     }
 
     if (this.isRemoteMirror) {
-      if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
+      if (msg.type === 'dash_notice') {
+        if (isDashStartEffect(msg.effect) && this.acceptDashNotice(msg.seq, msg.round, msg.snapshot)) {
+          this.vfx.replayAfterimage(new THREE.Vector3(msg.effect.x, msg.effect.y, msg.effect.z), msg.effect);
+        }
+      } else if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
         if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
         this.lastSyncSeq = msg.seq;
         this.matchTime = msg.matchTime;
@@ -2221,8 +2298,8 @@ export class BattleGame {
         if (msg.p2Swapped !== undefined && msg.p2Swapped !== (this.teamSwapped?.[1] ?? false)) {
           this.applyGuestLeaderSwap(1);
         }
-        this.applySnapshot(this.p1, msg.p1, true);
-        this.applySnapshot(this.p2, msg.p2, false);
+        this.applySnapshot(this.p1, msg.p1, true, false, msg.p2);
+        this.applySnapshot(this.p2, msg.p2, false, false, msg.p1);
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist && msg.p1Assist) {
@@ -2280,7 +2357,9 @@ export class BattleGame {
         }
         if (msg.finisherSlot !== undefined) {
           triggerHaptic(25, this.hapticsEnabled);
-          sound.finisher((msg.finisherSlot === 0 ? this.p1 : this.p2).config.finisherTone);
+          const fighter = msg.finisherSlot === 0 ? this.p1 : this.p2;
+          sound.finisher(fighter.config.finisherTone);
+          if (msg.finisherName) this.showToast(msg.finisherName, fighter.config.primaryColor);
           this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
         }
       } else if (msg.type === 'event_cinematic') {
@@ -2313,6 +2392,8 @@ export class BattleGame {
           sound.select();
         }
       } else if (msg.type === 'event_fx') {
+        if (msg.dashNoticeSeq !== undefined &&
+          !this.acceptDashNotice(msg.dashNoticeSeq, msg.dashNoticeRound ?? this.roundNumber, msg.dashNoticeSnapshot ?? this.lastSyncSeq)) return;
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
         this.vfx.withPower(msg.power, () => {
           if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, msg.duration ?? 0.4);
@@ -2324,7 +2405,7 @@ export class BattleGame {
           else if (msg.fx === 'hebi_lightning') this.vfx.spawnHebiLightning(pos, msg.yaw ?? 0, msg.color ?? 0x60dafa, msg.scale ?? 1.25);
           else if (msg.fx === 'kirin_storm') this.vfx.spawnKirinStorm(pos,
             new THREE.Vector3(msg.tx ?? msg.x, msg.ty ?? 0, msg.tz ?? msg.z), msg.duration ?? 1.875, msg.pattern === 1);
-          else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
+          else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12, msg.pattern, msg.duration);
           else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
           else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4, msg.tilt);
           else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
@@ -2343,7 +2424,7 @@ export class BattleGame {
           } else if (msg.fx === 'quake') {
             this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
             sound.quake();
-          } else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
+          } else if (msg.fx === 'afterimage') this.vfx.replayAfterimage(pos, msg);
           else if (msg.fx === 'rocks') {
             this.vfx.spawnEarthquakeRocks(pos);
             sound.quake();
@@ -2564,7 +2645,26 @@ export class BattleGame {
     this.guestProjStates.length = 0;
   }
 
-  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false) {
+  private updateGuestFighterVisuals(dt: number, first: Fighter, second: Fighter) {
+    const firstLeads = isGroundedGrabPair(first, second);
+    if (!firstLeads && !isGroundedGrabPair(second, first)) {
+      first.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
+      second.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+      return;
+    }
+
+    const leader = firstLeads ? first : second;
+    const follower = firstLeads ? second : first;
+    const leaderTarget = firstLeads ? this.guestP1TargetPos : this.guestP2TargetPos;
+    const followerTarget = firstLeads ? this.guestP2TargetPos : this.guestP1TargetPos;
+    leader.updateGuestVisuals(dt, leaderTarget, firstLeads ? this.guestP1TargetYaw : this.guestP2TargetYaw);
+    const gap = Math.hypot(followerTarget.x - leaderTarget.x, followerTarget.z - leaderTarget.z);
+    const position = this._v1.set(leader.position.x + Math.sin(leader.yaw) * gap,
+      leader.position.y + followerTarget.y - leaderTarget.y, leader.position.z + Math.cos(leader.yaw) * gap);
+    follower.updateGuestVisuals(dt, position, leader.yaw + Math.PI, true);
+  }
+
+  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false, opponent?: FighterSnapshot) {
     if (isAssist && isP1) {
       this.guestAssist1TargetPos.set(s.x, s.y, s.z);
       this.guestAssist1TargetYaw = s.yaw;
@@ -2584,6 +2684,19 @@ export class BattleGame {
     const prevComboStep = f.comboStep;
     const prevComboAerial = f.comboAerial;
     const prevSkillId = f.activeSkillId;
+    const throwRecovery = opponent?.grab;
+    const releaseStyle = prevState === 'captured' && !f.grabIsSkillCapture && !s.grab &&
+      throwRecovery?.phase === 'recover' && throwRecovery.recovery === GRAB_RECOVERY &&
+      throwRecovery.id === f.grabId && f.grabStyle;
+    const releasesTarget = f.grabPhase === 'throw' && prevState === 'grab' &&
+      s.grab?.phase === 'recover' && s.grab.recovery === GRAB_RECOVERY && s.grab.id === f.grabId;
+    if (releaseStyle || releasesTarget) {
+      // The next render may be frozen by the release hitstop. Align the impact pose to its snapshot.
+      f.position.set(s.x, s.y, s.z);
+      f.yaw = s.yaw;
+      f.rig.root.position.copy(f.position);
+      f.rig.root.rotation.y = s.yaw;
+    }
     if (s.externalCombatModifiers) {
       f.setExternalCombatModifiers(s.externalCombatModifiers);
     }
@@ -2591,21 +2704,18 @@ export class BattleGame {
     f.velocity.set(s.vx, s.vy, s.vz);
     f.hp = s.hp;
     f.guard = s.guard;
-    if (s.hp < prevHp && !s.isBlocking) {
-      f.hitFlashTimer = 0.075;
-      f.hitRecoilTimer = 0.12;
-    } else if (s.guard < prevGuard && s.isBlocking) {
-      f.blockPulseTimer = 0.14;
-    }
     f.stormGauge = s.stormGauge;
     f.state = s.state;
     f.rollElapsed = s.rollElapsed ?? 0;
     f.onGround = s.onGround;
-    const wasSwitchDash = f.switchDashIn;
-    f.switchDashIn = s.switchDashIn === true;
-    if (f.switchDashIn && !wasSwitchDash) {
-      this.vfx.spawnAfterimage(f.position, f.yaw, f.config.accentHex);
+    const guardBroken = prevGuard > 0 && s.guard === 0 && !s.isBlocking && s.state === 'hitstun';
+    if (guardBroken) f.playImpactReaction('guardBreak', s.yaw);
+    else if (s.isBlocking && !s.parryWindow && s.guard < prevGuard) f.playImpactReaction('block', s.yaw);
+    else if (!s.isBlocking && s.hp < prevHp) {
+      const releasePose = releaseStyle ? FIGHTER_CONFIGS[releaseStyle].grab?.defender : undefined;
+      f.playImpactReaction('hit', s.yaw, releasePose);
     }
+    f.switchDashIn = s.switchDashIn === true;
     f.guestBisentoSpinning = s.bisentoSpinning;
     f.awakened = s.awakened;
     f.syncAwakeningAppearance();
@@ -2747,6 +2857,7 @@ export class BattleGame {
     const releaseInputs = () => {
       for (const code of this.keys) if (this.skillSlotForCode(code) !== -1) this.handleActionUp(code);
       this.keys.clear();
+      this.freeMoveHeading.reset();
       this.labInputs.releaseAll(0);
       this.labRecording.releaseInputs();
       if (this.running) this.handleActionUp(this.keybinds.block);
@@ -2862,6 +2973,7 @@ export class BattleGame {
     if (this.assistRescue) return;
     if (code === kb.lockon) {
       this.lockedOn = !this.lockedOn;
+      this.freeMoveHeading.reset();
       if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `TRAVAR MIRA: ${this.lockedOn ? 'LIGADO' : 'LIVRE'}`;
     } else if (code === kb.jump) {
       this.keys.add(kb.jump);
@@ -2873,15 +2985,18 @@ export class BattleGame {
       const lateral = keyLateral !== 0 ? keyLateral : analogLateral;
       const forwardHeld = (this.keys.has(kb.moveUp) && !this.keys.has(kb.moveDown)) || this.analogMove.y < -0.55;
       const applyMirror = this.matchMode !== 'online_guest';
-      const mv = this.getMoveVector(applyMirror, !this.lockedOn);
+      const mv = this.getMoveVector(applyMirror);
       const neutral = mv.lengthSq() < 0.01;
       if (!this.lockedOn && neutral) {
-        mv.copy(this._camForward);
+        const facing = this.getControlYaw(local);
+        mv.set(Math.sin(facing), 0, Math.cos(facing));
         if (applyMirror && this.mirrorMovementInverted) mv.negate();
       }
       const forwardDash = (forwardHeld && lateral === 0) || (!this.lockedOn && neutral);
       if (this.matchMode === 'online_guest') {
-        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash });
+        const evasive = !forwardDash && !neutral && (lateral !== 0 ||
+          mv.x * (rival.position.x - local.position.x) + mv.z * (rival.position.z - local.position.z) < 0);
+        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash }, evasive);
       } else {
         local.dash(mv, rival, this.vfx, this.combatCallbacks, forwardDash ? 0 : lateral, this.lockedOn,
           forwardDash && !this.mirrorMovementInverted);
@@ -2895,7 +3010,7 @@ export class BattleGame {
       } else if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
       } else {
-        local.attackM1(rival, this.vfx, this.combatCallbacks, this.getComboRoute());
+        local.attackM1(rival, this.vfx, this.combatCallbacks, this.getComboRoute(), this.lockedOn);
       }
     } else if (code === kb.grab) {
       if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {
@@ -2985,7 +3100,7 @@ export class BattleGame {
   }
 
   private createCombatCallbacks(): CombatCallbacks {
-    const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1 }) => {
+    const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1; finisherName?: string }) => {
       if (this.matchMode === 'online_host' && this.net) {
         this.sendHostRelay({ type: 'event_feel', ...feel });
       }
@@ -3065,12 +3180,13 @@ export class BattleGame {
           });
         }
       },
-      onMeleeFinisher: (attacker) => {
-        if (attacker.comboStep < 2) return;
+      onMeleeFinisher: (attacker, name) => {
+        if (attacker.comboStep < 2 && !name) return;
+        if (name) this.showToast(name, attacker.config.primaryColor);
         sound.finisher(attacker.config.finisherTone);
         triggerHaptic(25, this.hapticsEnabled);
-        this.comboCameraHold = 0.32;
-        emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1 });
+        this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
+        emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1, finisherName: name });
       },
       onImpactFrame: (duration = 0.07) => {
         if (!this.reduceFlashes) {
@@ -3240,6 +3356,7 @@ export class BattleGame {
             : 0;
     document.getElementById('spectator-live-badge')?.classList.toggle('hidden', !this.isSpectatorView);
     this.labAnalysis = new LabAnalysis();
+    this.labMovement = new LabMovement();
     this.labInputs.clear();
     this.combatCallbacks.onLabContact = this.matchMode === 'training' ? (attacker, defender, contact) => {
       if (attacker === this.p1 && defender === this.p2) this.labAnalysis.record(attacker, defender, contact);
@@ -3247,6 +3364,9 @@ export class BattleGame {
         this.debugFrameSide = attacker.slotIndex + 1;
         this.debugFrames.record(attacker, defender, contact);
       }
+    } : undefined;
+    this.combatCallbacks.onLabDash = this.matchMode === 'training' ? (fighter, opponent, event) => {
+      if (fighter.slotIndex === 0) this.labMovement.recordDash(fighter, opponent, event);
     } : undefined;
     if (this.matchMode === 'training') this.applyLabStartingResources();
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
@@ -3263,6 +3383,14 @@ export class BattleGame {
     this.pingAccum = 0;
     this.netSeq = 0;
     this.lastSyncSeq = -1;
+    this.guestInputSeq = 0;
+    this.dashNoticeSeq = 0;
+    this.recentDashNotices.clear();
+    this.guestGuardPress = 0;
+    this.guestGuardHeld = false;
+    this.lastRemoteInput.fill(-1);
+    this.lastRemoteDodge.fill(-1);
+    this.lastRemoteGuardPress.fill(0);
     this.matchTime = 99;
     this.roundNumber = 1;
     this.p1Rounds = 0;
@@ -3273,6 +3401,8 @@ export class BattleGame {
     this.matchEnded = false;
     this.running = true;
     this.lockedOn = true;
+    this.freeMoveHeading.reset();
+    this.labFreeMoveHeading.reset();
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
@@ -3289,6 +3419,7 @@ export class BattleGame {
     this.cinematicTimer = 0;
     this.camSmoothedAirY = 0;
     this.lockCameraHeading = null;
+    this.grabCamera = undefined;
     this.comboCameraHold = 0;
     this.comboCameraBlend = 0;
     this.camLookTarget.set(0, 2, 0);
@@ -3296,6 +3427,8 @@ export class BattleGame {
     // Reset HUD dirty-check cache
     this.lastTimerText = '';
     this.lastSpeedlinesVisible = false;
+    this.dashCameraFov = 0;
+    this.hud.speedlinesOverlay?.classList.add('hidden');
     this.lastSkillNames.fill('');
     this.lastSkillCdTexts.fill('__dirty__');
     this.lastHudSkillStates.fill('');
@@ -3608,28 +3741,40 @@ export class BattleGame {
     return 'neutral';
   }
 
+  private getControlYaw(fighter: Fighter): number {
+    if (this.matchMode === 'online_guest' && this.lastSyncSeq >= 0) {
+      return this.localFighterSlot === 1 ? this.guestP2TargetYaw : this.guestP1TargetYaw;
+    }
+    return fighter.yaw;
+  }
+
   private getMoveVector(applyMirror = true, projectileSteering = false): THREE.Vector3 {
     if (!this._camForward || !this.keys) return new THREE.Vector3();
+    const analogX = Math.abs(this.analogMove.x) > 0.01 ? this.analogMove.x : 0;
+    const analogY = Math.abs(this.analogMove.y) > 0.01 ? this.analogMove.y : 0;
+    const forward = Number(this.keys.has(this.keybinds.moveUp)) - Number(this.keys.has(this.keybinds.moveDown)) - analogY;
+    const lateral = Number(this.keys.has(this.keybinds.moveRight)) - Number(this.keys.has(this.keybinds.moveLeft)) + analogX;
+
     if (projectileSteering && this.camera) {
       this.camera.getWorldDirection(this._camForward).setY(0).normalize();
     } else {
-      const guest = this.matchMode === 'online_guest';
-      const local = guest ? this.p2 : this.p1;
-      const target = guest ? this.p1 : this.p2;
-      const heading = this.lockedOn && local && target
-        ? targetHeading(local.position, target.position, local.yaw)
-        : this.camYaw + Math.PI;
+      const local = this.localFighterSlot === 1 ? this.p2 : this.p1;
+      const target = this.localFighterSlot === 1 ? this.p1 : this.p2;
+      let heading = this.camYaw + Math.PI;
+      if (local && target) {
+        const facing = this.getControlYaw(local);
+        if (this.lockedOn) {
+          heading = targetHeading(local.position, target.position, facing);
+        } else {
+          const moving = Math.hypot(forward, lateral) > MOVEMENT_TUNING.locomotion.inputDeadzone;
+          heading = this.freeMoveHeading.resolve(facing, local.canAct() && moving);
+        }
+      }
       this._camForward.set(Math.sin(heading), 0, Math.cos(heading));
     }
-    this._camRight.crossVectors(this._camForward, WORLD_UP).normalize();
 
-    this._moveDir.set(0, 0, 0);
-    if (this.keys.has(this.keybinds.moveUp)) this._moveDir.add(this._camForward);
-    if (this.keys.has(this.keybinds.moveDown)) this._moveDir.sub(this._camForward);
-    if (this.keys.has(this.keybinds.moveRight)) this._moveDir.add(this._camRight);
-    if (this.keys.has(this.keybinds.moveLeft)) this._moveDir.sub(this._camRight);
-    if (Math.abs(this.analogMove.y) > 0.01) this._moveDir.addScaledVector(this._camForward, -this.analogMove.y);
-    if (Math.abs(this.analogMove.x) > 0.01) this._moveDir.addScaledVector(this._camRight, this.analogMove.x);
+    this._camRight.crossVectors(this._camForward, WORLD_UP).normalize();
+    this._moveDir.copy(this._camForward).multiplyScalar(forward).addScaledVector(this._camRight, lateral);
     if (this._moveDir.lengthSq() > 1) this._moveDir.normalize();
     if (applyMirror && this.mirrorMovementInverted) this._moveDir.negate();
     return this._moveDir;
@@ -4081,6 +4226,66 @@ export class BattleGame {
     return segmentEnd;
   }
 
+  private dashFovFor(fighter: Fighter): number {
+    if (fighter.state !== 'dash' || fighter.hp <= 0) return 0;
+    const tuning = DASH_FEEL_TUNING;
+    const speed = fighter.velocity.length();
+    const weight = THREE.MathUtils.smoothstep(speed, tuning.minTrailSpeed, tuning.fov.fullSpeed);
+    return weight * (fighter.onGround ? tuning.fov.ground : tuning.fov.air);
+  }
+
+  private updateDashFov(dt: number, local: Fighter, opponent: Fighter): number {
+    const tuning = DASH_FEEL_TUNING.fov;
+    if (this.reduceMotion) this.dashCameraFov = 0;
+    else {
+      const target = this.isSpectatorView ? Math.max(this.dashFovFor(local), this.dashFovFor(opponent)) * tuning.opponentWeight
+        : Math.max(this.dashFovFor(local), this.dashFovFor(opponent) * tuning.opponentWeight);
+      const rate = target > this.dashCameraFov ? tuning.rise : tuning.release;
+      this.dashCameraFov = THREE.MathUtils.lerp(this.dashCameraFov, target, 1 - Math.exp(-rate * dt));
+    }
+    return this.dashCameraFov;
+  }
+
+  private applyGrabCamera(dt: number, first: Fighter, second: Fighter) {
+    const attacker = isGroundedGrabPair(first, second) ? first : isGroundedGrabPair(second, first) ? second : undefined;
+    const tuning = GRAB_CAMERA_TUNING;
+    if (attacker && (this.grabCamera?.attacker !== attacker || this.grabCamera.id !== attacker.grabId)) {
+      const a = attacker.rig.root.position;
+      const b = (attacker === first ? second : first).rig.root.position;
+      const heading = targetHeading(a, b, attacker.yaw);
+      const outward = (-(a.x + b.x) * Math.cos(heading) + (a.z + b.z) * Math.sin(heading)) * 0.5;
+      this.grabCamera = { attacker, id: attacker.grabId, heading, side: outward > 0 ? -1 : 1, weight: 0 };
+    }
+    const shot = this.grabCamera;
+    const profile = shot?.attacker.config.grab?.presentation.camera;
+    if (!shot || !profile) return;
+
+    const released = shot.attacker.grabId === shot.id && shot.attacker.grabPhase === 'recover' &&
+      shot.attacker.grabRecovery === GRAB_RECOVERY;
+    const targetWeight = (attacker ? 1 : released ?
+      tuning.releaseMinWeight * (1 - shot.attacker.grabElapsed / GRAB_RECOVERY) : 0) *
+      (this.reduceMotion ? tuning.reducedMotionWeight : 1);
+    shot.weight = THREE.MathUtils.lerp(shot.weight, targetWeight,
+      1 - Math.exp(-(attacker ? tuning.enterRate : tuning.exitRate) * dt));
+    if (!attacker && !released && shot.weight < 0.01) {
+      this.grabCamera = undefined;
+      return;
+    }
+
+    const a = first.rig.root.position;
+    const b = second.rig.root.position;
+    const center = this._v1.copy(a).lerp(b, 0.5);
+    const gap = Math.hypot(b.x - a.x, b.z - a.z);
+    const lift = Math.max(0, first.rig.body.position.y, second.rig.body.position.y) * tuning.liftTracking;
+    const distance = profile.distance + gap * tuning.gapPullback;
+    const angle = shot.heading + shot.side * profile.orbit;
+    const position = this._v2.set(center.x - Math.sin(angle) * distance,
+      center.y + profile.height + lift, center.z - Math.cos(angle) * distance);
+    center.y += tuning.lookHeight + lift;
+    this._desiredPos.lerp(position, shot.weight);
+    this._lookTarget.lerp(center, shot.weight);
+  }
+
   /** Prevents camera from clipping behind outer temple pillars or underground (y >= 1.65, r <= ARENA_RADIUS - 1.4). */
   private clampCameraToArena(pos: THREE.Vector3): number {
     if (pos.y < 1.65) pos.y = 1.65;
@@ -4264,7 +4469,7 @@ export class BattleGame {
     let wallCompression = 0;
     this.comboCameraHold = Math.max(0, this.comboCameraHold - dt);
 
-    const confirmedGrab = myFighter.state === 'captured' || oppFighter.state === 'captured';
+    const confirmedGrab = myFighter.grabIsSkillCapture || oppFighter.grabIsSkillCapture;
     if (this.lockedOn || confirmedGrab || this.comboCameraBlend > 0.025) {
       const meToOpp = this._v1.subVectors(oppPosition, myPosition);
       const flatDist = Math.hypot(meToOpp.x, meToOpp.z);
@@ -4272,13 +4477,13 @@ export class BattleGame {
       const confirmedUltimateCombo = [myFighter, oppFighter].some((fighter) =>
         fighter.state === 'ultimate' && fighter.activeSkillId === 'ultimate_combo' &&
         fighter.skillElapsed >= fighter.skillStartup);
-      const activeExchange = confirmedUltimateCombo ||
-        (myFighter.state === 'attack' && myFighter.comboStep >= 1) ||
-        (oppFighter.state === 'attack' && oppFighter.comboStep >= 1) ||
-        myFighter.switchDashIn || oppFighter.switchDashIn ||
-        myFighter.state === 'hitstun' || oppFighter.state === 'hitstun';
+      const reacting = (fighter: Fighter) => fighter.state === 'hitstun' || fighter.state === 'knockdown' ||
+        (fighter.isBlocking && fighter.blockPulseTimer > 0);
+      const activeExchange = confirmedUltimateCombo || myFighter.switchDashIn || oppFighter.switchDashIn ||
+        reacting(myFighter) || reacting(oppFighter);
       const closeNeutralFlank = this.lockedOn
-        ? 0.42 * (1 - THREE.MathUtils.smoothstep(flatDist, CAMERA_FLANK_TUNING.closeRangeThreshold * 0.7, CAMERA_FLANK_TUNING.closeRangeThreshold * 1.45))
+        ? CAMERA_FLANK_TUNING.closeNeutralWeight *
+          (1 - THREE.MathUtils.smoothstep(flatDist, CAMERA_FLANK_TUNING.closeRangeThreshold * 0.7, CAMERA_FLANK_TUNING.closeRangeThreshold * 1.45))
         : 0;
       const targetBlend = confirmedGrab || (this.lockedOn && this.comboCameraHold > 0) ? 1 :
         this.lockedOn && activeExchange
@@ -4320,7 +4525,9 @@ export class BattleGame {
         this.camSmoothedAirY * THREE.MathUtils.lerp(0.65, 1, sideView);
 
       this._lookTarget.copy(myPosition).lerp(oppPosition, THREE.MathUtils.lerp(0.62, 0.5, sideView));
-      this._lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82;
+      const airBias = activeExchange ? Math.min(CAMERA_FLANK_TUNING.airborneLookBiasLimit,
+        verticalGap * CAMERA_FLANK_TUNING.airborneLookBias) : 0;
+      this._lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82 + airBias;
     } else {
       this.lockCameraHeading = null;
       this.comboCameraBlend = 0;
@@ -4330,6 +4537,7 @@ export class BattleGame {
       this._lookTarget.set(myPosition.x, myPosition.y + 2, myPosition.z);
     }
 
+    this.applyGrabCamera(dt, myFighter, oppFighter);
     wallCompression = this.clampCameraToArena(this._desiredPos);
     this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-9.5 * dt));
     this.clampCameraToArena(this.camera.position);
@@ -4346,7 +4554,8 @@ export class BattleGame {
     }
 
     // Dynamic Anime FOV Kick (58 -> 74 -> 58 smooth decay + subtle widen when pressed against arena wall!)
-    const targetFov = 58 + this.fovKick + wallCompression * 4.5;
+    const dashFov = this.updateDashFov(dt, myFighter, oppFighter);
+    const targetFov = 58 + Math.max(this.fovKick, dashFov) + wallCompression * 4.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-14 * dt));
       this.camera.updateProjectionMatrix();
@@ -4354,10 +4563,8 @@ export class BattleGame {
     this.fovKick = Math.max(0, this.fovKick - dt * 28);
 
     // Toggle radial speedlines during dash or cinematic actions.
-    const localF = this.matchMode === 'online_guest' ? this.p2 : this.p1;
-    const showSpeedlines =
-      this.cinematicTimer > 0 ||
-      Boolean(localF && (localF.state === 'dash' || localF.state === 'ultimate'));
+    const showSpeedlines = this.cinematicTimer > 0 || myFighter.state === 'ultimate' ||
+      (!this.reduceMotion && !this.isSpectatorView && this.dashFovFor(myFighter) > 1);
     if (showSpeedlines !== this.lastSpeedlinesVisible) {
       this.lastSpeedlinesVisible = showSpeedlines;
       this.hud.speedlinesOverlay?.classList.toggle('hidden', !showSpeedlines);
@@ -4783,9 +4990,17 @@ export class BattleGame {
       .filter(([metric]) => this.labSelectedMetrics.has(metric as LabMetric)).map(([, value]) => value);
     if (this.labSelectedMetrics.has('timing') && this.p1 && this.p2) {
       const fighter = this.p1;
-      const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action));
+      const target = this.p2;
+      const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action, target));
       lines.push(`P1 ${fighter.state} · M1 ${fighter.comboStep} · distância ${fighter.position.distanceTo(this.p2.position).toFixed(1)}`,
-        `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'} · hitstop ${Math.round(this.hitstopTimer * 1000)} ms`);
+        `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'}`);
+    }
+    if (this.labSelectedMetrics.has('movement') && this.p1 && this.p2) {
+      lines.push(...this.labMovement.movementLines(this.p1, this.p2));
+    }
+    if (this.labSelectedMetrics.has('dash')) lines.push(...this.labMovement.dashLines());
+    if (this.labSelectedMetrics.has('timing') || this.labSelectedMetrics.has('movement') || this.labSelectedMetrics.has('dash')) {
+      lines.push(`Hitstop restante ${Math.round(this.hitstopTimer * 1000)} ms`);
     }
     const summary = lines.join('\n') || 'Aguardando contato';
     if (element.textContent !== summary) element.textContent = summary;
@@ -4839,6 +5054,7 @@ export class BattleGame {
       else this.labInputs.release(1, 'forward');
     }
     this.labAnalysis.finishTick(p1.stormGauge, this.assistCharges[0]);
+    if (this.p1 && this.p2) this.labMovement.finishTick(this.p1, this.p2);
     if (trackFrames) this.debugFrames.finishTick(0, 0);
   }
 
@@ -4896,20 +5112,20 @@ export class BattleGame {
     }
     if (this.matchMode === 'online_host' && this.localFighterSlot === null) {
       // Host is spectating: both fighters are driven by remote inputs
-      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking, (this.lastRemoteInput?.[0] ?? -1) < 0);
       this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
       this._moveDir.copy(this.remoteP1MoveVec);
       if (this.mirrorMovementInverted) this._moveDir.negate();
       this.p1.move(this._moveDir, dt, this.p2, this.remoteP1LockedOn);
 
-      this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+      this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking, (this.lastRemoteInput?.[1] ?? -1) < 0);
       this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
       this._remoteMoveCopy.copy(this.remoteMoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
       this.p2.move(this._remoteMoveCopy, dt, this.p1, this.remoteLockedOn);
     } else if (this.matchMode === 'online_host' && this.localFighterSlot === 1) {
       // Host swapped into P2 slot: remote drives P1, local drives P2
-      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking, (this.lastRemoteInput?.[0] ?? -1) < 0);
       this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
       this._remoteMoveCopy.copy(this.remoteP1MoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
@@ -4959,7 +5175,7 @@ export class BattleGame {
           });
         }
       } else if (this.matchMode === 'online_host') {
-        this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+        this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking, (this.lastRemoteInput?.[1] ?? -1) < 0);
         this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
         this._remoteMoveCopy.copy(this.remoteMoveVec);
         if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
@@ -5029,10 +5245,7 @@ export class BattleGame {
     if (this.matchMode === 'online_host' && this.net) {
       this.netSyncAccum += dt;
       if (this.netSyncAccum >= 0.033) {
-        this.netSyncAccum = 0;
-        const payload = this.createStateSyncPayload();
-        this.net.send({ type: 'state_sync', ...payload });
-        this.net.sendSpectatorStateSync?.(payload);
+        this.publishCombatSnapshot();
       }
     }
   }
@@ -5155,8 +5368,7 @@ export class BattleGame {
             this.sendGuestInputNow();
           }
         }
-        this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
-        this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+        this.updateGuestFighterVisuals(dt, this.p1, this.p2);
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist?.rig.root.visible) {

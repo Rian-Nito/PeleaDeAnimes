@@ -5,6 +5,7 @@ import { ActionState, ChargeTier, CombatToastCue, ComboRoute, FighterId, Fighter
 import type { PowerVisualSelection } from '../cosmetics/powerCatalog';
 import type { VoidOrbSnapshot } from '../towers/arenaHazards';
 import type { TournamentSlot, TournamentState } from './tournament';
+import { FastCombatChannel, type FastCombatMessage } from './fastCombat';
 
 export type NetRole = 'none' | 'host' | 'guest';
 
@@ -197,6 +198,7 @@ export type NetMessage =
   | {
       type: 'start_match';
       matchId?: string;
+      combatEpoch?: string;
       p1: FighterId;
       p2: FighterId;
       p1Skin?: FighterSkin;
@@ -207,7 +209,9 @@ export type NetMessage =
       p2Loadout?: FighterLoadout;
       tournament?: TournamentState;
     }
-  | { type: 'guest_input'; slot?: 0 | 1; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
+  | { type: 'combat_fast_ready'; separateSnapshots?: boolean }
+  | { type: 'dash_notice'; seq: number; round: number; snapshot: number; effect: FxEventPayload }
+  | { type: 'guest_input'; combatEpoch?: string; inputSeq?: number; guardPress?: number; dodgeUntil?: number; inputRound?: number; slot?: 0 | 1; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
   | ({ type: 'reconnect_sync'; kirin?: KirinCinematicSnapshot } & StateSyncPayload)
   | { type: 'reconnect_ack' }
@@ -218,6 +222,7 @@ export type NetMessage =
     impactFrame?: number;
     fovKick?: number;
     finisherSlot?: 0 | 1;
+    finisherName?: string;
     breakerSlot?: 0 | 1;
     assistRescue?: AssistRescuePath;
   }
@@ -232,12 +237,13 @@ export type NetMessage =
       color: string;
       soundKind?: 'ko' | 'tick' | 'fight';
     }
-  | ({ type: 'event_fx' } & FxEventPayload);
+  | ({ type: 'event_fx'; dashNoticeSeq?: number; dashNoticeRound?: number; dashNoticeSnapshot?: number } & FxEventPayload);
 
 const ROOM_PREFIX = 'ab3d-storm-';
 const SPECTATOR_CHANNEL_LABEL = 'spectator-stream';
 const SPECTATOR_SYNC_MIN_INTERVAL_MS = 42; // ~24 Hz cap for spectator snapshots
 const SPECTATOR_MAX_BUFFERED_BYTES = 65536;
+const COMBAT_EDGE_REPEAT_DELAYS_MS = [12, 27, 43] as const;
 const MAX_TOURNAMENT_REMOTE_PEERS = 4; // Host + up to 4 remotes = 2 fighters + 3 spectators
 
 interface RemotePeerChannel {
@@ -274,6 +280,8 @@ export class NetManager {
   private spectatorInboundConn: DataConnection | null = null;
   private remotePeers = new Map<string, RemotePeerChannel>();
   private lastSpectatorSyncAt = 0;
+  private readonly fastCombat = new WeakMap<DataConnection, FastCombatChannel>();
+  private combatEpoch?: string;
   private lobbyPingTimer: number | null = null;
   private connectTimeout: number | null = null;
   private reconnectTimeout: number | null = null;
@@ -456,6 +464,7 @@ export class NetManager {
 
     conn.on('open', () => {
       if (this.remotePeers.get(conn.peer)?.reliableConn !== conn) return;
+      this.openFastCombat(conn);
       const restored = this.reconnecting;
       this.connected = this.remotePeers.size > 0;
       entry.lastPongAt = Date.now();
@@ -485,7 +494,7 @@ export class NetManager {
           this.onPingUpdate(this.rttMs);
           return;
         }
-        this.onMessage(msg, conn.peer);
+        this.receiveCombatControl(conn, msg, conn.peer);
       }
     });
 
@@ -604,6 +613,7 @@ export class NetManager {
 
     conn.on('open', () => {
       if (this.conn !== conn) return;
+      this.openFastCombat(conn);
       const restored = this.reconnecting;
       this.clearConnectTimeout();
       this.clearConnectionWatchdog();
@@ -648,7 +658,7 @@ export class NetManager {
           this.onPingUpdate(this.rttMs);
           return;
         }
-        this.onMessage(msg);
+        this.receiveCombatControl(conn, msg);
       }
     });
 
@@ -678,6 +688,45 @@ export class NetManager {
       }
       this.startReconnectWindow();
     });
+  }
+
+  private openFastCombat(connection: DataConnection) {
+    if (!connection.peerConnection || this.fastCombat.has(connection)) return;
+    try {
+      const lane = new FastCombatChannel(connection.peerConnection);
+      this.fastCombat.set(connection, lane);
+      lane.onMessage = (epoch, msg) => {
+        if (epoch !== this.combatEpoch || this.reconnectPending) return;
+        if (this.role === 'guest') {
+          if (connection === this.conn && (msg.type === 'state_sync' || msg.type === 'dash_notice')) this.onMessage(msg);
+        } else if (this.role === 'host' && msg.type === 'guest_input') {
+          const entry = this.tournamentMode ? this.remotePeers.get(connection.peer) : undefined;
+          if (this.tournamentMode) {
+            if (entry?.reliableConn !== connection || (entry.slot !== 'p1' && entry.slot !== 'p2')) return;
+            this.onMessage({ ...msg, slot: entry.slot === 'p1' ? 0 : 1 }, connection.peer);
+          } else if (connection === this.conn) {
+            this.onMessage({ ...msg, slot: 1 });
+          }
+        }
+      };
+      this.sendOnConnection(connection, { type: 'combat_fast_ready', separateSnapshots: true });
+    } catch {
+      // The reliable connection remains available if the browser cannot open the secondary channel.
+    }
+  }
+
+  private receiveCombatControl(connection: DataConnection, msg: NetMessage, peer?: string) {
+    if (msg.type === 'combat_fast_ready') {
+      const lane = this.fastCombat.get(connection);
+      if (lane) {
+        lane.remoteReady = true;
+        lane.remoteSnapshots = msg.separateSnapshots === true;
+      }
+      return;
+    }
+    if (msg.type === 'start_match' && this.role === 'guest') this.combatEpoch = msg.combatEpoch;
+    if (msg.type === 'guest_input' && msg.combatEpoch && msg.combatEpoch !== this.combatEpoch) return;
+    this.onMessage(msg, peer);
   }
 
   public sendPing() {
@@ -717,7 +766,49 @@ export class NetManager {
   }
 
   public send(msg: NetMessage) {
-    this.sendRaw(msg);
+    this.sendRaw(this.withCombatEpoch(msg));
+  }
+
+  private withCombatEpoch(msg: NetMessage): NetMessage {
+    if (msg.type === 'start_match' && this.role === 'host') {
+      this.combatEpoch = msg.matchId ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+      return { ...msg, combatEpoch: this.combatEpoch };
+    }
+    if (msg.type === 'guest_input' && this.combatEpoch) return { ...msg, combatEpoch: this.combatEpoch };
+    return msg;
+  }
+
+  public sendCombat(msg: FastCombatMessage, repeat = false) {
+    const epoch = this.combatEpoch;
+    const send = (connection: DataConnection) => {
+      const lane = this.fastCombat.get(connection);
+      if (!epoch || !lane?.ready || this.reconnectPending) {
+        if (msg.type !== 'dash_notice') this.sendOnConnection(connection, this.withCombatEpoch(msg));
+        return;
+      }
+      let fellBack = false;
+      const publish = () => {
+        if (epoch !== this.combatEpoch || !connection.open || this.reconnectPending || fellBack) return;
+        if (lane.ready) lane.send(epoch, msg);
+        else if (msg.type !== 'dash_notice') {
+          fellBack = true;
+          this.sendOnConnection(connection, this.withCombatEpoch(msg));
+        }
+      };
+      const delay = this.simulatedLatencyMs * 0.5;
+      if (delay > 0) setTimeout(publish, delay);
+      else publish();
+      if (repeat) {
+        for (const interval of COMBAT_EDGE_REPEAT_DELAYS_MS) setTimeout(publish, delay + interval);
+      }
+    };
+    if (this.role === 'host' && this.tournamentMode) {
+      for (const peer of this.remotePeers.values()) {
+        if (peer.slot === 'p1' || peer.slot === 'p2') send(peer.reliableConn);
+      }
+    } else if (this.conn && this.connected) {
+      send(this.conn);
+    }
   }
 
   public sendToPeer(peerId: string, msg: NetMessage) {
@@ -727,6 +818,7 @@ export class NetManager {
   }
 
   public broadcastControl(msg: NetMessage) {
+    msg = this.withCombatEpoch(msg);
     if (this.role === 'host' && this.tournamentMode) {
       for (const peer of this.remotePeers.values()) {
         this.sendOnConnection(peer.reliableConn, msg);
@@ -774,6 +866,7 @@ export class NetManager {
     this.roomCode = '';
     this.rttMs = 0;
     this.lastSpectatorSyncAt = 0;
+    this.combatEpoch = undefined;
     if (this.lobbyPingTimer !== null) {
       window.clearInterval(this.lobbyPingTimer);
       this.lobbyPingTimer = null;

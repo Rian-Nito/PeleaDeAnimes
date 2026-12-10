@@ -1,4 +1,5 @@
 import { createGyroCombo } from './combo';
+import { createAerialFollowup } from '../aerialFollowup';
 import type { FighterConfig, SkillDef } from '../../types';
 
 const green = 0x56d69a;
@@ -75,6 +76,7 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
     frameData: { lightStartup: 0.14, lightTotal: 0.37, heavyStartup: 0.24, heavyTotal: 0.57,
       hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.2 },
     attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
+    aerialCombo: createAerialFollowup(attackRoutes, 'Spin Descendente'),
     m1ComboMode: 'finisherInput', skills,
     awakenedSkills: [golden(skills[0], 'Rotação Guiada Áurea'), golden(skills[1], 'Retorno Ressonante Áureo'),
       skills[2], golden(skills[3], 'Ball Breaker')],

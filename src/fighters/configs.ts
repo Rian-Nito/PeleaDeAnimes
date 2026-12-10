@@ -5,11 +5,12 @@ import { ComboRoute, ComboRouteData, ComboStepData, FighterConfig, FighterId } f
 import { choreographItadoriNeutral } from './itadori/neutralCombo';
 import { choreographItadoriLauncher, choreographItadoriSlam } from './itadori/directionalCombos';
 import { itadoriAerialCombo } from './itadori/aerialCombo';
+import { createAerialFollowup } from './aerialFollowup';
 import { itadoriGrab } from './itadori/grab';
 import { rosterGrabs } from './grabChoreography';
 import { SKILL_BEATS } from './itadori/skillChoreography';
 import { createSukunaAttackRoutes } from './itadori/sukunaCombo';
-import { createGojoComboRoutes } from './gojo/combo';
+import { createGojoComboRoutes, gojoAerialCombo } from './gojo/combo';
 import { createWhitebeardComboRoutes } from './whitebeard/combo';
 import { seaquakeTiming } from './whitebeard/seaquake';
 import { createSimonComboRoutes, simonFullDrillizedPoses } from './simon/combo';
@@ -167,6 +168,9 @@ const createAttackRoutes = (
   };
 };
 
+const whitebeardRoutes = createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05));
+const simonRoutes = createSimonComboRoutes(createAttackRoutes(1.05, 0.85, 0.68));
+
 export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   sasuke: { ...sasukeConfig, grab: rosterGrabs.sasuke },
   gyro: { ...createGyroConfig(createAttackRoutes(1, 0.83, 0.78)), grab: rosterGrabs.gyro },
@@ -198,6 +202,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       meleeRange: 3.8,
     },
     attackRoutes: createGojoComboRoutes(createAttackRoutes(1, 0.88, 0.82)),
+    aerialCombo: gojoAerialCombo,
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'hollow_purple',
@@ -429,7 +434,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       meleeRange: 3.65,
       heavyBrawler: true,
     },
-    attackRoutes: createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05)),
+    attackRoutes: whitebeardRoutes,
+    aerialCombo: createAerialFollowup(whitebeardRoutes, 'Bisento Descendente'),
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'air_shatter',
@@ -660,7 +666,10 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       guardDamageHeavy: 22,
       meleeRange: 3.6,
     },
-    attackRoutes: createSimonComboRoutes(createAttackRoutes(1.05, 0.85, 0.68)),
+    attackRoutes: simonRoutes,
+    aerialCombo: createAerialFollowup(simonRoutes, 'Mergulho Espiral', {
+      totalMultiplier: 1.38, hitstunMultiplier: 1.45, cancelDuration: 0.27,
+    }),
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'drill_barrage',

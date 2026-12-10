@@ -77,7 +77,7 @@ const uchihaFlow = step({
 });
 
 const lightningDance = step({
-  startupMultiplier: 1.08, totalMultiplier: 0.94 / 0.55, hitstunMultiplier: 2.75, bufferTime: 0.62,
+  startupMultiplier: 1.08, totalMultiplier: 0.94 / 0.55, hitstunMultiplier: 2.75, bufferTime: 0.70,
   hits: [
     hit('firstCut', 0, 0.24, { ...electric, hitbox: capsule(2.85, 0.70, 1.42) }),
     hit('crossCut', 0.30, 0.23, { ...electric, hitbox: capsule(2.90, 0.72, 1.48), swingTilt: 2.24, swingYaw: -0.31, requiresPriorHit: true }),
@@ -97,6 +97,7 @@ const slam = { ...thrust, lift: -0.35, pitch: 0.60, leftArm: -0.68, leftKnee: 1.
 
 const finishers: Record<ComboRoute, ComboStepData> = {
   neutral: step({
+    finisherName: 'Corte Relampejante',
     hitstunMultiplier: 1.05, knockbackX: 31, knockbackY: 5,
     hits: [hit('thunderExecution', 0, 1, { ...electric, hitbox: capsule(3.30, 0.82, 1.4),
       knockbackScale: 1, hitstop: 0.1, swingScale: 2.9, swingTilt: 0.72 })],
@@ -104,6 +105,8 @@ const finishers: Record<ComboRoute, ComboStepData> = {
     poseKeys: [pose(-1, thrust), pose(-0.33, coil), pose(0, reverse), pose(0.42, reverse), pose(1)],
   }),
   up: step({
+    finisherName: 'Senbon Ascendente',
+    bufferTime: 0.66,
     totalMultiplier: 1.05 / 0.95, hitstunMultiplier: 1.44, damageMultiplier: 0.74, knockbackX: 4, knockbackY: 18,
     hits: [hit('risingKick', 0, 0.35, { hitbox: capsule(1.85, 0.68, 1.44), swingScale: 0, impactEffect: 'hebiKick', knockbackScale: 0.12 }),
       hit('senbon', 0.31, 0.65, { impactEffect: 'senbon', impactSparks: 14,
@@ -115,6 +118,7 @@ const finishers: Record<ComboRoute, ComboStepData> = {
       toSkill: true, toDash: true, toAssist: true },
   }),
   down: step({
+    finisherName: 'Queda da Serpente',
     totalMultiplier: 1.15 / 0.95, hitstunMultiplier: 1.60, damageMultiplier: 0.89, knockbackX: 4, knockbackY: -24,
     hits: [hit('serpentBind', 0, 0.30, { hitbox: capsule(2.48, 0.65, 1.18),
       swingScale: 0, knockbackScale: 0, impactEffect: 'serpentBind' }),
@@ -138,7 +142,7 @@ export const sasukeAerial: readonly [ComboStepData, ComboStepData] = [
     cancelWindow: { ...link('quickDraw', 0.035, 0.12), toSkill: false, toUltimate: false },
   }),
   step({
-    ...finishers.down, startupMultiplier: 0.6, totalMultiplier: 0.60 / 0.95,
+    ...finishers.down, finisherName: 'Corte Aéreo Descendente', startupMultiplier: 0.6, totalMultiplier: 0.60 / 0.95,
     hitstunMultiplier: 1, damageMultiplier: 0.66, hitboxRadius: 1.24,
     hits: [hit('aerialCut', 0, 1, { knockbackScale: 1, hitstop: 0.06 })],
     poseKeys: [pose(-1, cut), pose(-0.36, coil), pose(0, slam), pose(0.33, slam), pose(1)],
@@ -189,20 +193,20 @@ const darkDance = step({
 
 const cursedEnders: Record<ComboRoute, ComboStepData> = {
   neutral: step({
-    ...finishers.neutral, hitstunMultiplier: 1.23, knockbackX: 33,
+    ...finishers.neutral, finisherName: 'Corte Ônix', hitstunMultiplier: 1.23, knockbackX: 33,
     hits: [hit('onyxCut', 0, 0.42, { ...dark, hitbox: capsule(2.66, 0.68, 1.43) }),
       hit('closingWing', 0.35, 0.58, { hitbox: capsule(2.78, 0.76, 1.36), requiresPriorHit: true,
         swingScale: 2.39, hitstop: 0.105, knockbackScale: 1 })],
     poseKeys: [pose(-1, thrust), pose(-0.4, coil), pose(0, reverse), pose(0.35, wingRight), pose(1)],
   }),
   up: step({
-    ...finishers.up, totalMultiplier: 1, knockbackY: 18,
+    ...finishers.up, finisherName: 'Ascensão Amaldiçoada', totalMultiplier: 1, knockbackY: 18,
     hits: [hit('ascension', 0, 1, { ...dark, hitbox: capsule(2.55, 0.78, 1.52), knockbackScale: 1, hitstop: 0.07 })],
     poseKeys: [pose(-1, thrust), pose(-0.42, coil), pose(0, { ...wingLeft, pitch: -0.41 }), pose(0.52, wingLeft), pose(1)],
     cancelWindow: { ...finishers.up.cancelWindow!, afterEvent: 'ascension', afterStartup: 0.12 },
   }),
   down: step({
-    ...finishers.down, totalMultiplier: 1, hitstunMultiplier: 1.5,
+    ...finishers.down, finisherName: 'Queda Alada', totalMultiplier: 1, hitstunMultiplier: 1.5,
     hits: [hit('wingLift', 0, 0.32, { hitbox: capsule(2.42, 0.68, 1.34), knockbackScale: 0 }),
       hit('wingSlam', 0.36, 0.68, { ...dark, hitbox: capsule(2.55, 0.73, 1.0),
         requiresPriorHit: 'clean', knockbackScale: 1, hitstop: 0.12 })],
@@ -217,6 +221,6 @@ export const sasukeAwakenedAerial: readonly [ComboStepData, ComboStepData] = [
     hits: [hit('airWing', 0, 1, { ...dark, hitbox: capsule(3.15, 1.23, 1.25) })],
     cancelWindow: { ...link('airWing', 0.035, 0.18), toUltimate: false },
     poseKeys: [pose(-1, coil), pose(0, wingLeft), pose(0.27, wingLeft), pose(1)] }),
-  step({ ...sasukeAerial[1], hits: [hit('airFallenAngel', 0, 1, { ...dark, knockbackScale: 1, hitstop: 0.085 })],
+  step({ ...sasukeAerial[1], finisherName: 'Anjo Caído', hits: [hit('airFallenAngel', 0, 1, { ...dark, knockbackScale: 1, hitstop: 0.085 })],
     poseKeys: [pose(-1, thrust), pose(-0.36, wingLeft), pose(0, { ...wingRight, ...slam }), pose(1)] }),
 ];

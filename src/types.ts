@@ -107,6 +107,10 @@ export type GrabPhase = 'attempt' | 'throw' | 'recover';
 export interface GrabDefinition {
   name: string;
   impact?: 'repulsion' | 'quake' | 'drill' | 'spin' | 'lightning';
+  presentation: {
+    contact: { at: number; height: number; toward: number; material: 'blunt' | 'drill' | 'spin' | 'elemental' };
+    camera: { orbit: number; distance: number; height: number };
+  };
   reach: number;
   radius: number;
   stepSpeed: number;
@@ -121,6 +125,7 @@ export interface GrabDefinition {
 }
 
 export interface ComboStepData {
+  finisherName?: string;
   bufferTime?: number;
   hits?: readonly ComboHitEvent[];
   poseKeys?: readonly ComboPoseKey[];
@@ -426,6 +431,7 @@ export interface FighterConfig {
   awakenedAttackRoutes?: Record<ComboRoute, ComboRouteData>;
   awakenedAerialCombo?: readonly [ComboStepData, ComboStepData];
   aerialCombo?: readonly [ComboStepData, ComboStepData];
+  aerialSlamName?: string;
   grab?: GrabDefinition;
   m1ComboMode?: 'finisherInput';
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];

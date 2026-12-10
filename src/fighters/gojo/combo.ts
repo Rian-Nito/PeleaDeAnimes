@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboPose, ComboPoseKey, ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 
 const stance: ComboPose = {
@@ -94,8 +95,8 @@ const opener: readonly Partial<ComboStepData>[] = [
     knockbackX: 4.2,
     motion: [
       { at: 0.14, forward: 0.08, side: 0.27, ease: 'smooth' },
-      { at: 0.35, forward: 0.83, side: 0.92, ease: 'smooth' },
-      { at: 0.62, forward: 1.08, side: 0.97, ease: 'smooth' },
+      { at: 0.35, forward: 0.83, side: 1.14, ease: 'smooth' },
+      { at: 0.62, forward: 1.08, side: 1.19, ease: 'smooth' },
     ],
     poseKeys: [
       pose(-1, { leftArm: -1.32, twist: 0.34 }),
@@ -139,6 +140,7 @@ const opener: readonly Partial<ComboStepData>[] = [
 
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
+    finisherName: 'Palmas de Repulsão',
     hitstunMultiplier: 1.1,
     hits: [{ ...strike('repellingPalm', 3.45, 0.86, 1.42, 0.73, 9), hitstop: 0.112, impactEffect: 'repulsion' }],
     motion: [
@@ -157,6 +159,9 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
     ],
   },
   up: {
+    finisherName: 'Chute Ascendente',
+    bufferTime: 0.46,
+    cancelWindow: confirmedLauncherDash('risingKick', 0.13, 0.16),
     hitstunMultiplier: 1.12,
     hits: [{ ...strike('risingKick', 3.35, 0.86, 1.75, 0.79, 9), hitstop: 0.104, impactEffect: 'repulsion' }],
     motion: [
@@ -174,6 +179,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
     ],
   },
   down: {
+    finisherName: 'Varrida Espacial',
     hitstunMultiplier: 1.12,
     hits: [{ ...strike('sweepingHeel', 3.40, 0.90, 0.78, 0.82, 8), hitstop: 0.109, impactEffect: 'repulsion' }],
     motion: [
@@ -192,6 +198,33 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
     ],
   },
 };
+
+export const gojoAerialCombo: readonly [ComboStepData, ComboStepData] = [
+  {
+    startupMultiplier: 0.92, totalMultiplier: 1.05, hitstunMultiplier: 0.95,
+    hitboxRadius: 1.12, guardDamageMultiplier: 0.9, knockbackX: 2.2, knockbackY: 1,
+    whiffRecovery: 0.11, blockRecovery: 0.22, blockPushback: 8,
+    cancelWindow: { afterEvent: 'airPalm', afterStartup: 0.035, duration: 0.14, toM1: true,
+      requiresHit: true, m1RequiresHit: true },
+    hits: [{ ...strike('airPalm', 3.05, 1.12, 1.18, 0.55, 6), hitstop: 0.05 }],
+    motion: [{ at: 0.28, forward: 0.68, side: 0.03, ease: 'smooth' }, { at: 0.60, forward: 0.82, side: 0.05 }],
+    poseKeys: [pose(-1), pose(-0.42, { twist: -0.44, rightArm: -0.82, rightElbow: -1.43, leftKnee: 0.95 }),
+      pose(0, { pitch: 0.16, twist: 0.35, rightArm: -1.78, rightElbow: -0.13, leftKnee: 0.83 }),
+      pose(0.28, { rightArm: -1.25, rightElbow: -0.56, leftArm: -0.91, leftKnee: 0.72 }), pose(1)],
+  },
+  {
+    finisherName: 'Repulsão Descendente',
+    startupMultiplier: 0.88, totalMultiplier: 0.97, hitstunMultiplier: 1.0,
+    hitboxRadius: 1.24, guardDamageMultiplier: 1, knockbackX: 4, knockbackY: -29,
+    whiffRecovery: 0.19, blockRecovery: 0.29, blockPushback: 9,
+    hits: [{ ...strike('airRepulsion', 3.24, 1.24, 1.06, 0.80, 10), hitstop: 0.106, impactEffect: 'repulsion' }],
+    motion: [{ at: 0.34, forward: 0.68, side: 0, ease: 'smooth' }, { at: 0.62, forward: 0.88, side: 0 }],
+    poseKeys: [pose(-1), pose(-0.43, { lift: 0.07, pitch: -0.30, leftArm: -1.41, rightArm: -1.40,
+      leftElbow: -1.42, rightElbow: -1.44, rightKnee: 0.94 }),
+      pose(0, { lift: 0.03, pitch: 0.67, leftArm: -1.43, rightArm: -1.52, leftElbow: -0.09, rightElbow: -0.12,
+        rightKnee: 0.70 }), pose(0.31, { pitch: 0.34, leftArm: -1.25, rightArm: -1.40 }), pose(1)],
+  },
+];
 
 export function createGojoComboRoutes(routes: Record<ComboRoute, ComboRouteData>): Record<ComboRoute, ComboRouteData> {
   const [first, second, third, neutralFinisher] = routes.neutral.steps;

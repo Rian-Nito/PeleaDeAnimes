@@ -1,4 +1,7 @@
 import type { Vector3 } from 'three';
+import { MOVEMENT_TUNING } from './combatTuning';
+
+const { locomotion: tuning } = MOVEMENT_TUNING;
 
 export function locomotionBlend(rate: number, dt: number): number {
   return 1 - Math.exp(-rate * dt);
@@ -12,14 +15,17 @@ export function steerLocomotion(
   dt: number
 ): boolean {
   const length = Math.hypot(direction.x, direction.z);
-  const moving = length > 0.032;
+  const moving = length > tuning.inputDeadzone;
   if (!grounded && !moving) return false;
 
-  const targetSpeed = grounded ? speed : speed * 0.25;
+  const targetSpeed = grounded ? speed : speed * tuning.airSpeedMultiplier;
   const x = moving ? direction.x / length * targetSpeed : 0;
   const z = moving ? direction.z / length * targetSpeed : 0;
   const reversing = velocity.x * x + velocity.z * z < 0;
-  const rate = !grounded ? 2.2 : !moving ? 16 : reversing ? 28 : 20;
+  let rate: number = tuning.groundAccelerationRate;
+  if (!grounded) rate = tuning.airSteeringRate;
+  else if (!moving) rate = tuning.groundBrakeRate;
+  else if (reversing) rate = tuning.groundReversalRate;
   const blend = locomotionBlend(rate, dt);
   velocity.x += (x - velocity.x) * blend;
   velocity.z += (z - velocity.z) * blend;
@@ -28,7 +34,7 @@ export function steerLocomotion(
 
 export function turnLocomotion(yaw: number, target: number, dt: number): number {
   const difference = target - yaw;
-  return yaw + Math.atan2(Math.sin(difference), Math.cos(difference)) * locomotionBlend(24, dt);
+  return yaw + Math.atan2(Math.sin(difference), Math.cos(difference)) * locomotionBlend(tuning.groundTurnRate, dt);
 }
 
 export interface GroundGait {

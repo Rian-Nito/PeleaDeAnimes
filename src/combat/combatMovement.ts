@@ -2,15 +2,35 @@ import type { Vector3 } from 'three';
 
 const MIN_LOCK_DISTANCE = 0.65;
 
+export class CharacterMoveHeading {
+  private heading?: number;
+
+  resolve(facing: number, moving: boolean): number {
+    if (!moving) {
+      this.reset();
+      return facing;
+    }
+    return this.heading ??= facing;
+  }
+
+  reset() {
+    this.heading = undefined;
+  }
+}
+
 export function targetHeading(position: Vector3, target: Vector3, fallback: number): number {
   const x = target.x - position.x;
   const z = target.z - position.z;
   return Math.hypot(x, z) >= MIN_LOCK_DISTANCE ? Math.atan2(x, z) : fallback;
 }
 
-export function advanceCameraHeading(current: number, target: number, dt: number): number {
+export function headingDelta(current: number, target: number): number {
   const delta = target - current;
-  const angle = Math.atan2(Math.sin(delta), Math.cos(delta));
+  return Math.atan2(Math.sin(delta), Math.cos(delta));
+}
+
+export function advanceCameraHeading(current: number, target: number, dt: number): number {
+  const angle = headingDelta(current, target);
   const maxTurn = 5.5 * dt;
   const step = angle * (1 - Math.exp(-18 * dt));
   return current + Math.max(-maxTurn, Math.min(maxTurn, step));

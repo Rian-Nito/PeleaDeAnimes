@@ -95,6 +95,7 @@ const choreography: readonly Partial<ComboStepData>[] = [
     startupMultiplier: 1.0,
     totalMultiplier: 1.56,
     hitstunMultiplier: 1.15,
+    finisherName: 'Punho Divergente',
     hits: [
       { id: 'divergentPunch', at: 0, weight: 0.55, knockbackScale: 0.08, swingScale: 0.56, impactSparks: 5,
         hitbox: { shape: 'capsule', range: 3.45, radius: 0.85, lateralScale: 1.32, offsetY: 1.36 } },

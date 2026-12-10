@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import type { GrabDefinition } from '../types';
+import type { Fighter } from './fighter';
 
 export const GRAB_STARTUP = 15 / 60;
 export const GRAB_ACTIVE = 8 / 60;
@@ -7,6 +8,13 @@ export const GRAB_WHIFF_RECOVERY = 37 / 60;
 export const GRAB_THROW_DURATION = 45 / 60;
 export const GRAB_RECOVERY = 18 / 60;
 export const GRAB_DAMAGE = 108;
+export const GRAB_RELEASE_POSE_DURATION = 3 / 60;
+
+export function isGroundedGrabPair(attacker: Fighter, defender: Fighter): boolean {
+  return attacker.state === 'grab' && attacker.grabPhase === 'throw' &&
+    defender.state === 'captured' && defender.grabPhase === 'throw' &&
+    !defender.grabIsSkillCapture && attacker.grabId === defender.grabId;
+}
 
 export function sampleGrabPath(
   motion: GrabDefinition['motion'], progress: number, origin: Vector3, heading: number,

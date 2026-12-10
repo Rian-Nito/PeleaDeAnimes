@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 import { applyChoreography, groundedMotionTracking, pose } from './comboAuthoring';
 
@@ -74,6 +75,7 @@ const sukunaNeutralSteps: readonly Partial<ComboStepData>[] = [
     startupMultiplier: 0.98,
     totalMultiplier: 1.52,
     hitstunMultiplier: 1.15,
+    finisherName: 'Desmantelar Cruzado',
     hits: [
       { id: 'xDismantle', at: 0, weight: 0.45, knockbackScale: 0.1, swingScale: 2.2, swingTilt: 0.85, impactSparks: 8, hitstop: 0.045,
         hitbox: { shape: 'capsule', range: 3.7, radius: 0.92, lateralScale: 1.35, offsetY: 1.38 } },
@@ -93,10 +95,12 @@ const sukunaNeutralSteps: readonly Partial<ComboStepData>[] = [
 ];
 
 const sukunaLauncher: Partial<ComboStepData> = {
+  finisherName: 'Clivar Ascendente',
   motionTracking: groundedMotionTracking,
   totalMultiplier: 1.36,
   hitstunMultiplier: 1.08,
-  cancelWindow: { afterStartup: 0.12, duration: 0.17, toDash: true, requiresHit: true },
+  bufferTime: 0.46,
+  cancelWindow: confirmedLauncherDash('risingCleave', 0.12, 0.17),
   hits: [{
     id: 'risingCleave', at: 0, weight: 1, swingScale: 2.3, swingTilt: 0.25, impactSparks: 11, hitstop: 0.095,
     hitbox: { shape: 'capsule', range: 3.75, radius: 1.0, lateralScale: 1.25, offsetY: 1.58 },
@@ -112,6 +116,7 @@ const sukunaLauncher: Partial<ComboStepData> = {
 };
 
 const sukunaSlam: Partial<ComboStepData> = {
+  finisherName: 'Clivar Descendente',
   motionTracking: groundedMotionTracking,
   startupMultiplier: 1.25,
   totalMultiplier: 1.42,

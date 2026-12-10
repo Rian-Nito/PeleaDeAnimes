@@ -597,6 +597,24 @@ class SoundEngine {
     this.playTone({ freqStart: 420, freqEnd: 130, duration: 0.12, type: 'sine', volume: 0.11 });
   }
 
+  public dashAir(arrival = false) {
+    this.playFilteredNoise({
+      duration: arrival ? 0.10 : 0.20,
+      volume: arrival ? 0.12 : 0.17,
+      filterType: 'bandpass',
+      freqStart: arrival ? 3100 : 780,
+      freqEnd: arrival ? 660 : 3600,
+      q: arrival ? 2.2 : 1.4,
+    });
+    this.playTone({
+      freqStart: arrival ? 340 : 210,
+      freqEnd: arrival ? 105 : 610,
+      duration: arrival ? 0.085 : 0.16,
+      type: 'triangle',
+      volume: arrival ? 0.075 : 0.10,
+    });
+  }
+
   public energyBeam() {
     this.playTone({ freqStart: 210, freqEnd: 740, duration: 0.42, type: 'sawtooth', volume: 0.16 });
     this.playTone({ freqStart: 420, freqEnd: 1120, duration: 0.38, type: 'sine', volume: 0.12 });

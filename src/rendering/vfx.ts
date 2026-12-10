@@ -70,9 +70,32 @@ export interface Projectile {
   blast?: { innerRadius: number; outerRadius: number; outerDamage: number; hitTargets?: Set<Fighter> };
 }
 
+// Movement variants of the existing afterimage event. Append entries to keep their indices stable.
+const MOVEMENT_CUE_PROFILES = {
+  dashGround: { count: 8, life: 0.21, height: 0.38, length: 1.2, arcs: 1, spread: 0.74, air: false },
+  dashSide: { count: 5, life: 0.17, height: 0.24, length: 0.94, arcs: 0, spread: 0.55, air: false },
+  dashAir: { count: 8, life: 0.24, height: 1.04, length: 1.55, arcs: 2, spread: 0.72, air: true },
+  groundTrail: { count: 4, life: 0.17, height: 0.25, length: 0.91, arcs: 0, spread: 0.43, air: false },
+  airTrail: { count: 4, life: 0.22, height: 1.02, length: 1.45, arcs: 0, spread: 0.59, air: true },
+  airArrival: { count: 6, life: 0.19, height: 1.02, length: 0.77, arcs: 2, spread: 0.80, air: true },
+} as const;
+export type MovementCue = keyof typeof MOVEMENT_CUE_PROFILES;
+const MOVEMENT_CUES = Object.keys(MOVEMENT_CUE_PROFILES) as MovementCue[];
+
+export function isDashStartEffect(event: FxEventPayload): boolean {
+  const cue = event.pattern === undefined ? undefined : MOVEMENT_CUES[event.pattern];
+  return event.fx === 'afterimage' && (cue === 'dashGround' || cue === 'dashSide' || cue === 'dashAir');
+}
+
+const CONTACT_SPARK_CUES = ['blunt', 'slash', 'drill', 'elemental', 'spin', 'guard', 'guardBreak', 'parry'] as const;
+type ContactSparkCue = typeof CONTACT_SPARK_CUES[number];
+const CONTACT_SPARK_M1_SIZE = [0.88, 0.98, 1.16, 1.40] as const;
+
 export class VfxManager {
   private scene: THREE.Scene;
   private particleScale = 1;
+  private reduceContactFlashes = false;
+  private reduceMovement = false;
   private items: VfxItem[] = [];
   public projectiles: Projectile[] = [];
   public onFxSpawn?: (payload: FxEventPayload) => void;
@@ -81,7 +104,12 @@ export class VfxManager {
   private powerSelection?: PowerVisualSelection;
   private readonly sparkGeometry = new THREE.ConeGeometry(0.075, 1.55, 4).rotateX(Math.PI / 2);
   private readonly impactStarGeo = new THREE.OctahedronGeometry(0.16, 0);
-  private readonly dashWindRingGeo = new THREE.TorusGeometry(0.95, 0.045, 6, 20);
+  private readonly dashArcGeometry = new THREE.TorusGeometry(0.82, 0.026, 4, 16, Math.PI * 0.68);
+  private readonly dashStreakGeometry = new THREE.BufferGeometry().setAttribute('position',
+    new THREE.Float32BufferAttribute([
+      0, 0, -1, -0.11, 0, -0.30, 0.01, 0.07, 0.24,
+      0, 0, -1, 0.01, 0.07, 0.24, 0.13, 0, -0.24,
+    ], 3));
   private readonly sparkPool: HitSparkBurst[] = [];
 
   // D. Reusable Pool of 2 Dynamic PointLights (illuminates floor & fighters on impact without spawning infinite lights!)
@@ -96,6 +124,14 @@ export class VfxManager {
       this.scene.add(light);
       this.lightPool.push({ light, age: 1, maxAge: 1, peakIntensity: 0 });
     }
+  }
+
+  public setReduceContactFlashes(reduce: boolean) {
+    this.reduceContactFlashes = reduce;
+  }
+
+  public setReduceMovement(reduce: boolean) {
+    this.reduceMovement = reduce;
   }
 
   public setParticleScale(scale: number) {
@@ -197,6 +233,8 @@ export class VfxManager {
     for (const spark of this.sparkPool) spark.dispose();
     this.sparkPool.length = 0;
     this.sparkGeometry.dispose();
+    this.dashArcGeometry.dispose();
+    this.dashStreakGeometry.dispose();
     for (const slot of this.lightPool) this.scene.remove(slot.light);
     this.lightPool.length = 0;
     this.onFxSpawn = undefined;
@@ -460,10 +498,22 @@ export class VfxManager {
     });
   }
 
-  public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10) {
+  public spawnContactSparks(
+    pos: THREE.Vector3, color: number, count: number, cue: ContactSparkCue, heavy = false, starDuration?: number, comboStep = 0,
+  ) {
+    const variant = comboStep * 2 + Number(heavy);
+    const pattern = CONTACT_SPARK_CUES.indexOf(cue) + CONTACT_SPARK_CUES.length * variant;
+    this.spawnHitSparks(pos, color, count, pattern, starDuration);
+  }
+
+  public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10, pattern?: number, starDuration?: number) {
     const originalCount = Math.max(0, Math.floor(count));
     if (originalCount === 0) return;
-    this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: originalCount });
+    const event: FxEventPayload = { fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: originalCount };
+    if (pattern !== undefined) event.pattern = pattern;
+    if (starDuration !== undefined) event.duration = starDuration;
+    this.emitFx(event);
+    if (pattern !== undefined) this.playContactSpark(pos, color, originalCount, pattern, starDuration);
     const scaledCount = Math.max(2, Math.round(originalCount * this.particleScale));
     const index = this.sparkPool.findIndex((burst) => burst.capacity >= scaledCount);
     const burst = index >= 0
@@ -484,7 +534,29 @@ export class VfxManager {
     });
   }
 
-  /** Estrela de impacto anime (4 pontas branco-ouro + raios diagonais) estilo Hinokami Chronicles 2. */
+  private playContactSpark(pos: THREE.Vector3, color: number, count: number, pattern: number, starDuration?: number) {
+    const variant = Math.floor(pattern / CONTACT_SPARK_CUES.length);
+    const cue = CONTACT_SPARK_CUES[pattern % CONTACT_SPARK_CUES.length];
+    const heavy = variant % 2 === 1;
+    const comboStep = Math.floor(variant / 2);
+    if (cue === undefined) return;
+    if (cue === 'guard') sound.block();
+    else if (cue === 'guardBreak') {
+      sound.guardBreak();
+      sound.announce('guard_break');
+    } else if (cue === 'parry') {
+      sound.parry();
+      sound.announce('parry');
+    } else sound.impact(cue, heavy, comboStep);
+
+    if (!this.reduceContactFlashes && starDuration !== undefined && starDuration > 0) {
+      const size = CONTACT_SPARK_M1_SIZE[comboStep - 1] ?? (heavy ? 1.35 : 0.95);
+      const scale = size * THREE.MathUtils.clamp(count / 11, 0.68, 1.06);
+      this.spawnImpactStar(pos, color, scale, starDuration);
+    }
+  }
+
+  /** Estrela de impacto anime com núcleo claro e raios diagonais. */
   public spawnImpactStar(pos: THREE.Vector3, color = 0xfde047, scale = 1.0, duration = 0.09) {
     const group = new THREE.Group();
     group.position.copy(pos);
@@ -539,56 +611,83 @@ export class VfxManager {
     });
   }
 
-  /** Anéis brancos de pressão de vento atrás do lutador no Dash / Switch Dash-In (estilo HC2). */
-  public spawnDashWindRings(pos: THREE.Vector3, yaw: number, accentColor = 0xe2f4ff) {
+  public spawnMovementCue(cue: MovementCue, pos: THREE.Vector3, yaw: number, tilt: number, color: number, scale: number) {
+    this.emitFx({ fx: 'afterimage', pattern: MOVEMENT_CUES.indexOf(cue), x: pos.x, y: pos.y, z: pos.z, yaw, tilt, color, scale });
+    this.renderMovementCue(cue, pos, yaw, tilt, color, scale);
+  }
+
+  public replayAfterimage(pos: THREE.Vector3, event: FxEventPayload) {
+    const cue = event.pattern === undefined ? undefined : MOVEMENT_CUES[event.pattern];
+    if (cue) this.renderMovementCue(cue, pos, event.yaw ?? 0, event.tilt ?? 0, event.color ?? 0x38bdf8, event.scale ?? 1);
+    else if (event.pattern === undefined) this.spawnAfterimage(pos, event.yaw ?? 0, event.color ?? 0x38bdf8);
+  }
+
+  private renderMovementCue(cue: MovementCue, pos: THREE.Vector3, yaw: number, tilt: number, accent: number, scale: number) {
+    if (cue === 'dashGround' || cue === 'dashSide') sound.dash();
+    if (cue === 'dashAir' || cue === 'airArrival') sound.dashAir(cue === 'airArrival');
+    const profile = MOVEMENT_CUE_PROFILES[cue];
+    const arrival = cue === 'airArrival';
+    const detail = this.particleScale * (this.reduceMovement ? 0.45 : 1);
+    const count = Math.max(1, Math.round(profile.count * detail));
     const group = new THREE.Group();
+    group.name = cue;
+    const size = THREE.MathUtils.clamp(scale, 0.6, 1.8);
     group.position.copy(pos);
-    group.position.y += 1.2;
-    group.rotation.y = yaw;
-    const whiteMat = new THREE.MeshBasicMaterial({
-      color: 0xf8fafc,
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    group.position.y += profile.height * size;
+    group.rotation.set(tilt, yaw, 0, 'YXZ');
+    group.scale.setScalar(size);
+
+    const material = new THREE.MeshBasicMaterial({
+      color: profile.air ? 0xe8f4ff : 0xc5ae94, transparent: true,
+      opacity: profile.air ? 0.78 : 0.67, depthWrite: false, side: THREE.DoubleSide,
+      blending: profile.air ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
-    const tintMat = new THREE.MeshBasicMaterial({
-      color: accentColor,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const rings: THREE.Mesh[] = [];
-    const specs: Array<[number, number, THREE.MeshBasicMaterial]> = [
-      [-0.35, 0.75, whiteMat],
-      [-1.05, 1.05, whiteMat],
-      [-1.75, 1.35, tintMat],
-    ];
-    for (const [zOff, sc, mat] of specs) {
-      const m = new THREE.Mesh(this.dashWindRingGeo, mat);
-      m.position.z = zOff;
-      m.scale.setScalar(sc);
-      group.add(m);
-      rings.push(m);
+    const decayOpacity = material.opacity * (this.reduceMovement ? 0.62 : 1);
+    const streaks = new THREE.InstancedMesh(this.dashStreakGeometry, material, count);
+    const transform = new THREE.Object3D();
+    const tint = new THREE.Color(accent);
+    const white = new THREE.Color(0xffffff);
+    for (let index = 0; index < count; index++) {
+      const sign = index % 2 === 0 ? 1 : -1;
+      const layer = Math.floor(index / 2) / Math.max(1, Math.ceil(count / 2) - 1);
+      transform.position.set(sign * (0.22 + layer * profile.spread),
+        profile.air ? sign * (0.14 + layer * 0.37) : -0.11 * layer,
+        -0.25 - layer * (arrival ? 0.24 : 0.72));
+      transform.rotation.set(profile.air ? -0.12 + layer * 0.35 : -0.15, sign * (arrival ? 0.64 : 0.14 + layer * 0.18),
+        sign * (profile.air ? 0.55 : 0.20));
+      transform.scale.set(0.55 + layer * 0.33, 1, profile.length * (1 - 0.45 * layer));
+      transform.updateMatrix();
+      streaks.setMatrixAt(index, transform.matrix);
+      streaks.setColorAt(index, index % 3 === 0 ? tint : white);
+    }
+    group.add(streaks);
+
+    const arcs = this.reduceMovement ? 0 : Math.ceil(profile.arcs * this.particleScale);
+    const windMaterial = arcs > 0 ? new THREE.MeshBasicMaterial({
+      color: new THREE.Color(accent).lerp(new THREE.Color(0xf8fbff), 0.72),
+      transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false,
+    }) : undefined;
+    for (let index = 0; index < arcs; index++) {
+      const arc = new THREE.Mesh(this.dashArcGeometry, windMaterial);
+      arc.position.z = (arrival ? 0.12 : -0.37) - index * 0.32;
+      arc.rotation.z = (index % 2 === 0 ? 0.64 : 3.42) + (arrival ? 0.25 : 0);
+      if (!profile.air) arc.rotation.x = -0.92;
+      arc.scale.setScalar(0.77 + index * 0.22);
+      group.add(arc);
     }
     this.scene.add(group);
     this.items.push({
-      mesh: group,
-      age: 0,
-      maxAge: 0.24,
-      update: (dt, t) => {
-        rings.forEach((r, idx) => {
-          r.position.z -= dt * (2.6 + idx * 1.1);
-          const s = (0.75 + idx * 0.3) * (1 + t * 0.55);
-          r.scale.setScalar(s);
-        });
-        whiteMat.opacity = Math.max(0, (1 - t) * 0.78);
-        tintMat.opacity = Math.max(0, (1 - t) * 0.55);
+      mesh: group, age: 0, maxAge: profile.life,
+      update: (_dt, t) => {
+        material.opacity = decayOpacity * (1 - t) ** 1.5;
+        if (windMaterial) windMaterial.opacity = 0.55 * (1 - t) ** 2;
+        streaks.position.z = -t * (arrival ? 0.12 : profile.length * 0.38);
+        group.scale.set(size * (1 + t * (arrival ? 0.63 : 0.20)), size * (1 + t * 0.17), size);
       },
       release: () => {
-        whiteMat.dispose();
-        tintMat.dispose();
+        streaks.dispose();
+        material.dispose();
+        windMaterial?.dispose();
       },
     });
   }
