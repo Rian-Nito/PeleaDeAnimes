@@ -23,6 +23,7 @@ const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/combat
 const { LabInputHistory } = await vite.ssrLoadModule('/src/lab/labInputHistory.ts');
 const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
 const { LabMovement } = await vite.ssrLoadModule('/src/lab/labMovement.ts');
+const { CharacterMoveHeading } = await vite.ssrLoadModule('/src/combat/combatMovement.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
@@ -4747,6 +4748,67 @@ test('dash em câmera livre segue o comando mesmo se o adversário estiver de la
   assert.ok(Math.abs(attacker.position.z) < 0.0001);
   assert.ok(Math.abs(attacker.yaw - Math.PI / 2) < 0.0001);
   assert.equal(contacts.length, 0);
+});
+
+test('câmera livre usa a frente do lutador e mantém o eixo enquanto a direção está pressionada', () => {
+  const { attacker: p1, target: p2 } = makeMatch();
+  p1.yaw = Math.PI / 2;
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    p1, p2, localFighterSlot: 0, matchMode: 'training', lockedOn: false, camYaw: 0,
+    keys: new Set(['KeyW']), keybinds: loadKeybinds(), analogMove: { x: 0, y: 0 },
+    _camForward: new Vector3(), _camRight: new Vector3(), _moveDir: new Vector3(),
+    freeMoveHeading: new CharacterMoveHeading(),
+  });
+  assert.ok(game.getMoveVector().distanceTo(new Vector3(1, 0, 0)) < 1e-8);
+  p1.yaw = 0;
+  game.camYaw = Math.PI / 4;
+  assert.ok(game.getMoveVector().distanceTo(new Vector3(1, 0, 0)) < 1e-8);
+  game.keys.clear();
+  assert.equal(game.getMoveVector().length(), 0);
+  game.keys.add('KeyW');
+  assert.ok(game.getMoveVector().distanceTo(new Vector3(0, 0, 1)) < 1e-8);
+});
+
+test('dash frontal em câmera livre respeita o cone e perde um alvo que cruza tarde', () => {
+  for (const angle of [34, 36]) {
+    const match = makeMatch();
+    const { attacker, target, vfx, cb } = match;
+    const rad = angle * Math.PI / 180;
+    attacker.yaw = 0;
+    target.position.set(6 * Math.sin(rad), 0, 6 * Math.cos(rad));
+    attacker.dash(new Vector3(0, 0, 1), target, vfx, cb, 0, false, true);
+    assert.equal(attacker.yaw, 0);
+    match.step();
+    if (angle === 36) {
+      assert.equal(attacker.yaw, 0);
+      assert.equal(attacker.velocity.x, 0);
+    } else {
+      assert.ok(Math.abs(attacker.yaw - 4 * Math.PI / 180) < 1e-8);
+      run(match, 3);
+      const heading = attacker.yaw;
+      target.position.set(attacker.position.x - 4, 0, attacker.position.z);
+      run(match, 3);
+      assert.equal(attacker.yaw, heading);
+      assert.ok(attacker.velocity.z > 0);
+    }
+    assert.equal(match.contacts.length, 0);
+  }
+});
+
+test('dash frontal guiado em câmera livre freia no alcance e respeita a guarda', () => {
+  for (const guarded of [false, true]) {
+    const match = makeMatch();
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.yaw = 0;
+    target.position.set(1, 0, 3.4);
+    if (guarded) target.setBlocking(true, false);
+    attacker.dash(new Vector3(), target, vfx, cb, 0, false);
+    run(match, 14);
+    assert.equal(contacts.length, 1);
+    assert.equal(contacts[0].blocked, guarded);
+    assert.ok(attacker.position.z < target.position.z);
+    if (guarded) assert.equal(attacker.state, 'hitstun');
+  }
 });
 
 test('Host preserves a buffered guest cancel through reconnect and resyncs its movement and impacts', () => {

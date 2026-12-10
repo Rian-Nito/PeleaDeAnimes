@@ -13,7 +13,7 @@ import { sound, type ImpactMaterial } from '../engine/audio';
 import { easeInOutCubic, easeOutBack } from '../rendering/techArt';
 import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
-import { limitBodyApproach, targetHeading } from './combatMovement';
+import { headingDelta, limitBodyApproach, targetHeading } from './combatMovement';
 import { AttackTimeline, impactPortion, sampleAttackMotion, type ScheduledHit } from './attackTimeline';
 import { animateComboPose, animatePoseAt } from '../fighters/comboPose';
 import { itadoriSkillChoreography, SKILL_BEATS, skillPoseTime } from '../fighters/itadori/skillChoreography';
@@ -1341,10 +1341,15 @@ export class Fighter {
     const opponentLaunched = opponent.position.y > dashTuning.launchedTargetMinHeight && (opponent.state === 'hitstun' || opponent.state === 'knockdown');
     const horizontalGap = Math.hypot(toOpp.x, toOpp.z);
     const inputMagnitude = Math.hypot(dir.x, dir.z);
-    const forwardInput = (dir.x * toOpp.x + dir.z * toOpp.z) > inputMagnitude * horizontalGap * dashTuning.forwardInputMinDot;
-    const wantsApproach = lockedOn && Math.abs(lateralInput) <= dashTuning.lateralInputThreshold &&
-      (inputMagnitude < dashTuning.inputDeadzone || forwardInput || forwardHeld);
-    const freeForward = !lockedOn && Math.abs(lateralInput) <= dashTuning.lateralInputThreshold && (inputMagnitude < dashTuning.inputDeadzone || forwardHeld);
+    const neutral = inputMagnitude < dashTuning.inputDeadzone;
+    const targetYaw = horizontalGap > 0 ? Math.atan2(toOpp.x, toOpp.z) : this.yaw;
+    const inputYaw = neutral ? this.yaw : Math.atan2(dir.x, dir.z);
+    const lateralDash = Math.abs(lateralInput) > dashTuning.lateralInputThreshold;
+    const forwardInput = dir.x * toOpp.x + dir.z * toOpp.z > inputMagnitude * horizontalGap * dashTuning.forwardInputMinDot;
+    const wantsApproach = !lateralDash && (lockedOn
+      ? neutral || forwardHeld || forwardInput
+      : (neutral || forwardHeld) && horizontalGap > 0 &&
+        Math.abs(headingDelta(inputYaw, targetYaw)) <= dashTuning.freeForwardCone);
     const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
     const tracks = isCancel || wantsApproach;
     const chasesAir = tracks && distToOpp < dashTuning.airChaseRange &&
@@ -1373,13 +1378,13 @@ export class Fighter {
     this.dashTracksTarget = tracks;
     this.dashRequiresAirborneTarget = launcherCancel;
     this.dashChasesAir = chasesAir;
-    this.dashContactPending = this.onGround && !chasesAir && (this.dashTracksTarget || freeForward) && !isCancel;
+    this.dashContactPending = this.onGround && !chasesAir && wantsApproach && !isCancel;
     this.switchDashIn = false;
     cb?.onLabDash?.(this, opponent, { type: 'start', offensive: this.dashContactPending });
     if (!this.dashContactPending && !wings) this.invulnTimer = dashTuning.invulnerability;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
-    if (Math.abs(lateralInput) > dashTuning.lateralInputThreshold && dir.lengthSq() > 0.01 && !isCancel) {
+    if (lateralDash && dir.lengthSq() > 0.01 && !isCancel) {
       const sideDir = dir.clone().normalize();
       this.velocity.x = sideDir.x * dashTuning.sidestepSpeed * this.dashSpeedMultiplier;
       this.velocity.z = sideDir.z * dashTuning.sidestepSpeed * this.dashSpeedMultiplier;
@@ -1390,8 +1395,13 @@ export class Fighter {
       return;
     }
 
-    // Air Chase ONLY when opponent was launched into the air! Otherwise grounded Chakra Dash.
     if (this.dashTracksTarget) {
+      if (!isCancel) {
+        this.yaw = lockedOn && (neutral || forwardHeld) ? targetYaw : inputYaw;
+        const speed = dashTuning.forwardSpeed * this.dashSpeedMultiplier;
+        this.velocity.x = Math.sin(this.yaw) * speed;
+        this.velocity.z = Math.cos(this.yaw) * speed;
+      }
       if (this.dashChasesAir) {
         this.onGround = false;
         this.airSuspendTimer = dashTuning.airChaseSuspension;
@@ -1456,10 +1466,11 @@ export class Fighter {
   }
 
   private steerForwardDash(opponent: Fighter, dt: number, starting = false) {
+    const confirmedApproach = this.dashPaidCancel || this.switchDashIn;
     if (opponent.state === 'roll' || (this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent))) {
       this.dashTracksTarget = false;
       this.dashEntryReady = false;
-      if (!starting) return;
+      if (!starting || !confirmedApproach) return;
     }
     const x = opponent.position.x - this.position.x;
     const z = opponent.position.z - this.position.z;
@@ -1467,16 +1478,29 @@ export class Fighter {
     const heightGap = opponent.position.y - this.position.y;
     const scale = (this.combatScale + opponent.combatScale) * 0.5;
     const stopDistance = dashTuning.targetGap * scale;
-    const baseSpeed = this.switchDashIn ? SWITCH_DASH_TUNING.speed : this.dashPaidCancel ? dashTuning.cancelSpeed : dashTuning.forwardSpeed;
+    const baseSpeed = this.switchDashIn ? SWITCH_DASH_TUNING.speed :
+      this.dashPaidCancel ? dashTuning.cancelSpeed : dashTuning.forwardSpeed;
     const speed = Math.min(baseSpeed * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
-    if (distance >= 0.01) {
-      this.velocity.x = x / distance * speed;
-      this.velocity.z = z / distance * speed;
+    const desiredYaw = distance >= 0.01 ? Math.atan2(x, z) : this.yaw;
+
+    if (confirmedApproach) {
+      this.velocity.x = distance >= 0.01 ? x / distance * speed : 0;
+      this.velocity.z = distance >= 0.01 ? z / distance * speed : 0;
+      this.yaw = targetHeading(this.position, opponent.position, this.yaw);
     } else {
-      this.velocity.x = 0;
-      this.velocity.z = 0;
+      const turn = headingDelta(this.yaw, desiredYaw);
+      if (distance > stopDistance && Math.abs(turn) > dashTuning.trackingBreakAngle) {
+        this.dashTracksTarget = false;
+        return;
+      }
+      const maxTurn = starting ? 0 : dashTuning.trackingTurnRate * dt;
+      const correction = THREE.MathUtils.clamp(turn, -maxTurn, maxTurn);
+      this.yaw += correction;
+      const alignment = 1 - Math.min(1, Math.abs(turn - correction) / dashTuning.trackingBreakAngle);
+      const steeredSpeed = speed * Math.max(dashTuning.trackingMinSpeedMultiplier, alignment ** 3);
+      this.velocity.x = Math.sin(this.yaw) * steeredSpeed;
+      this.velocity.z = Math.cos(this.yaw) * steeredSpeed;
     }
-    this.yaw = targetHeading(this.position, opponent.position, this.yaw);
     if (this.dashChasesAir) {
       const remaining = Math.max(dashTuning.airChaseMinTimeRemaining, this.stateTimer);
       const desired = heightGap / remaining + opponent.velocity.y;

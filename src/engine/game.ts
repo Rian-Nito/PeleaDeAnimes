@@ -4,7 +4,7 @@ import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { ARENA_RADIUS, buildArena } from '../rendering/arena';
-import { CAMERA_FLANK_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { CAMERA_FLANK_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
 import { Fighter, CombatCallbacks } from '../combat/fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
 import { createPowerMotif } from '../cosmetics/powerVisual';
@@ -37,7 +37,7 @@ import {
   getAcademyCombatModifiers,
 } from '../towers/academy';
 import { getTowerFighterModifier, TOWER_MODIFIERS } from '../towers/catalog';
-import { advanceCameraHeading, targetHeading } from '../combat/combatMovement';
+import { advanceCameraHeading, CharacterMoveHeading, targetHeading } from '../combat/combatMovement';
 
 const HP_PER_BAR = 600;
 const ASSIST_RECHARGE_SECONDS = SUPPORT_TUNING.rechargeSeconds;
@@ -166,6 +166,8 @@ export class BattleGame {
   private _camForward = new THREE.Vector3();
   private _camRight = new THREE.Vector3();
   private _moveDir = new THREE.Vector3();
+  private freeMoveHeading = new CharacterMoveHeading();
+  private labFreeMoveHeading = new CharacterMoveHeading();
   private _remoteMoveCopy = new THREE.Vector3();
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
@@ -1189,6 +1191,7 @@ export class BattleGame {
       this.p1?.setBlocking(false);
       this.p2?.setBlocking(false);
       this.labDummyLockedOn = true;
+      this.labFreeMoveHeading.reset();
       recorder.record(selectedSlot());
       this.trainingPanelVisible = false;
       this.syncTrainingPanel();
@@ -1226,7 +1229,8 @@ export class BattleGame {
     const held = this.labRecording.held;
     const forward = Number(held.has('moveUp')) - Number(held.has('moveDown'));
     const lateral = Number(held.has('moveRight')) - Number(held.has('moveLeft'));
-    const heading = this.labDummyLockedOn ? targetHeading(dummy.position, opponent.position, dummy.yaw) : dummy.yaw;
+    const heading = this.labDummyLockedOn ? targetHeading(dummy.position, opponent.position, dummy.yaw) :
+      this.labFreeMoveHeading.resolve(dummy.yaw, dummy.canAct() && (forward !== 0 || lateral !== 0));
     const x = Math.sin(heading);
     const z = Math.cos(heading);
     return this.labDummyDirection.set(x * forward - z * lateral, 0, z * forward + x * lateral);
@@ -1277,7 +1281,10 @@ export class BattleGame {
         break;
       case 'awaken': result = dummy.activateAwakening(this.vfx, cb); break;
       case 'ultimate': result = dummy.activateUltimate(opponent, this.vfx, cb); break;
-      case 'lockon': this.labDummyLockedOn = !this.labDummyLockedOn; break;
+      case 'lockon':
+        this.labDummyLockedOn = !this.labDummyLockedOn;
+        this.labFreeMoveHeading.reset();
+        break;
     }
     this.logLabDummy(label, result);
   }
@@ -1287,6 +1294,7 @@ export class BattleGame {
     const wasRecording = recorder.isRecording;
     recorder.tick(input => this.dispatchLabDummyInput(input, dummy, opponent, cb), reset => {
       this.labDummyLockedOn = true;
+      this.labFreeMoveHeading.reset();
       if (reset) this.resetTrainingPositions(undefined, true);
     });
     if (wasRecording && !recorder.isRecording) this.keys.clear();
@@ -1314,6 +1322,8 @@ export class BattleGame {
     this.assistHoldActive = false;
     this.assistHoldElapsed = 0;
     this.assistHoldConsumed = false;
+    this.freeMoveHeading.reset();
+    this.labFreeMoveHeading.reset();
     this.resetPracticePositions(this.trainingStartDistance);
     this.labAnalysis = new LabAnalysis();
     this.labMovement = new LabMovement();
@@ -2692,6 +2702,7 @@ export class BattleGame {
     const releaseInputs = () => {
       for (const code of this.keys) if (this.skillSlotForCode(code) !== -1) this.handleActionUp(code);
       this.keys.clear();
+      this.freeMoveHeading.reset();
       this.labInputs.releaseAll(0);
       this.labRecording.releaseInputs();
       if (this.running) this.handleActionUp(this.keybinds.block);
@@ -2806,6 +2817,7 @@ export class BattleGame {
     if (this.assistRescue) return;
     if (code === kb.lockon) {
       this.lockedOn = !this.lockedOn;
+      this.freeMoveHeading.reset();
       if (this.hud.lockonIndicator) this.hud.lockonIndicator.textContent = `TRAVAR MIRA: ${this.lockedOn ? 'LIGADO' : 'LIVRE'}`;
     } else if (code === kb.jump) {
       this.keys.add(kb.jump);
@@ -2817,10 +2829,11 @@ export class BattleGame {
       const lateral = keyLateral !== 0 ? keyLateral : analogLateral;
       const forwardHeld = (this.keys.has(kb.moveUp) && !this.keys.has(kb.moveDown)) || this.analogMove.y < -0.55;
       const applyMirror = this.matchMode !== 'online_guest';
-      const mv = this.getMoveVector(applyMirror, !this.lockedOn);
+      const mv = this.getMoveVector(applyMirror);
       const neutral = mv.lengthSq() < 0.01;
       if (!this.lockedOn && neutral) {
-        mv.copy(this._camForward);
+        const facing = this.getControlYaw(local);
+        mv.set(Math.sin(facing), 0, Math.cos(facing));
         if (applyMirror && this.mirrorMovementInverted) mv.negate();
       }
       const forwardDash = (forwardHeld && lateral === 0) || (!this.lockedOn && neutral);
@@ -3220,6 +3233,8 @@ export class BattleGame {
     this.matchEnded = false;
     this.running = true;
     this.lockedOn = true;
+    this.freeMoveHeading.reset();
+    this.labFreeMoveHeading.reset();
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboTimer = 0;
@@ -3552,28 +3567,40 @@ export class BattleGame {
     return 'neutral';
   }
 
+  private getControlYaw(fighter: Fighter): number {
+    if (this.matchMode === 'online_guest' && this.lastSyncSeq >= 0) {
+      return this.localFighterSlot === 1 ? this.guestP2TargetYaw : this.guestP1TargetYaw;
+    }
+    return fighter.yaw;
+  }
+
   private getMoveVector(applyMirror = true, projectileSteering = false): THREE.Vector3 {
     if (!this._camForward || !this.keys) return new THREE.Vector3();
+    const analogX = Math.abs(this.analogMove.x) > 0.01 ? this.analogMove.x : 0;
+    const analogY = Math.abs(this.analogMove.y) > 0.01 ? this.analogMove.y : 0;
+    const forward = Number(this.keys.has(this.keybinds.moveUp)) - Number(this.keys.has(this.keybinds.moveDown)) - analogY;
+    const lateral = Number(this.keys.has(this.keybinds.moveRight)) - Number(this.keys.has(this.keybinds.moveLeft)) + analogX;
+
     if (projectileSteering && this.camera) {
       this.camera.getWorldDirection(this._camForward).setY(0).normalize();
     } else {
-      const guest = this.matchMode === 'online_guest';
-      const local = guest ? this.p2 : this.p1;
-      const target = guest ? this.p1 : this.p2;
-      const heading = this.lockedOn && local && target
-        ? targetHeading(local.position, target.position, local.yaw)
-        : this.camYaw + Math.PI;
+      const local = this.localFighterSlot === 1 ? this.p2 : this.p1;
+      const target = this.localFighterSlot === 1 ? this.p1 : this.p2;
+      let heading = this.camYaw + Math.PI;
+      if (local && target) {
+        const facing = this.getControlYaw(local);
+        if (this.lockedOn) {
+          heading = targetHeading(local.position, target.position, facing);
+        } else {
+          const moving = Math.hypot(forward, lateral) > MOVEMENT_TUNING.locomotion.inputDeadzone;
+          heading = this.freeMoveHeading.resolve(facing, local.canAct() && moving);
+        }
+      }
       this._camForward.set(Math.sin(heading), 0, Math.cos(heading));
     }
-    this._camRight.crossVectors(this._camForward, WORLD_UP).normalize();
 
-    this._moveDir.set(0, 0, 0);
-    if (this.keys.has(this.keybinds.moveUp)) this._moveDir.add(this._camForward);
-    if (this.keys.has(this.keybinds.moveDown)) this._moveDir.sub(this._camForward);
-    if (this.keys.has(this.keybinds.moveRight)) this._moveDir.add(this._camRight);
-    if (this.keys.has(this.keybinds.moveLeft)) this._moveDir.sub(this._camRight);
-    if (Math.abs(this.analogMove.y) > 0.01) this._moveDir.addScaledVector(this._camForward, -this.analogMove.y);
-    if (Math.abs(this.analogMove.x) > 0.01) this._moveDir.addScaledVector(this._camRight, this.analogMove.x);
+    this._camRight.crossVectors(this._camForward, WORLD_UP).normalize();
+    this._moveDir.copy(this._camForward).multiplyScalar(forward).addScaledVector(this._camRight, lateral);
     if (this._moveDir.lengthSq() > 1) this._moveDir.normalize();
     if (applyMirror && this.mirrorMovementInverted) this._moveDir.negate();
     return this._moveDir;
