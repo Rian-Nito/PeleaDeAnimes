@@ -206,7 +206,7 @@ export type NetMessage =
       p2Loadout?: FighterLoadout;
       tournament?: TournamentState;
     }
-  | { type: 'combat_fast_ready' }
+  | { type: 'combat_fast_ready'; separateSnapshots?: boolean }
   | { type: 'dash_notice'; seq: number; round: number; snapshot: number; effect: FxEventPayload }
   | { type: 'guest_input'; combatEpoch?: string; inputSeq?: number; guardPress?: number; dodgeUntil?: number; inputRound?: number; slot?: 0 | 1; moveX: number; moveZ: number; blocking: boolean; lockedOn?: boolean; guidedAim?: [number, number, number]; guidedHeld?: boolean; glideHeld?: boolean; action?: GuestAction }
   | ({ type: 'state_sync' } & StateSyncPayload)
@@ -219,6 +219,7 @@ export type NetMessage =
     impactFrame?: number;
     fovKick?: number;
     finisherSlot?: 0 | 1;
+    finisherName?: string;
     breakerSlot?: 0 | 1;
     assistRescue?: AssistRescuePath;
   }
@@ -705,7 +706,7 @@ export class NetManager {
           }
         }
       };
-      this.sendOnConnection(connection, { type: 'combat_fast_ready' });
+      this.sendOnConnection(connection, { type: 'combat_fast_ready', separateSnapshots: true });
     } catch {
       // The reliable connection remains available if the browser cannot open the secondary channel.
     }
@@ -714,7 +715,10 @@ export class NetManager {
   private receiveCombatControl(connection: DataConnection, msg: NetMessage, peer?: string) {
     if (msg.type === 'combat_fast_ready') {
       const lane = this.fastCombat.get(connection);
-      if (lane) lane.remoteReady = true;
+      if (lane) {
+        lane.remoteReady = true;
+        lane.remoteSnapshots = msg.separateSnapshots === true;
+      }
       return;
     }
     if (msg.type === 'start_match' && this.role === 'guest') this.combatEpoch = msg.combatEpoch;

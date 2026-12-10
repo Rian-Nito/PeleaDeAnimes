@@ -68,6 +68,7 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
   const [first, second, third, slam] = attackRoutes.down.steps;
   return {
     id: 'gyro', name: 'GYRO ZEPPELI', anime: 'Steel Ball Run', title: 'Mestre da Rotação',
+    aerialSlamName: 'Spin Descendente',
     finisherTone: { startHz: 325, endHz: 740, seconds: 0.21, wave: 'triangle' },
     tagline: 'Prepare a arena com Steel Balls e avance com Valkyrie.',
     primaryColor: '#56d69a', secondaryColor: '#412b57', accentHex: green, secondaryHex: 0x412b57,

@@ -125,6 +125,7 @@ export interface GrabDefinition {
 }
 
 export interface ComboStepData {
+  finisherName?: string;
   bufferTime?: number;
   hits?: readonly ComboHitEvent[];
   poseKeys?: readonly ComboPoseKey[];
@@ -430,6 +431,7 @@ export interface FighterConfig {
   awakenedAttackRoutes?: Record<ComboRoute, ComboRouteData>;
   awakenedAerialCombo?: readonly [ComboStepData, ComboStepData];
   aerialCombo?: readonly [ComboStepData, ComboStepData];
+  aerialSlamName?: string;
   grab?: GrabDefinition;
   m1ComboMode?: 'finisherInput';
   skills: [SkillDef, SkillDef, SkillDef, SkillDef];

@@ -51,7 +51,7 @@ export interface CombatCallbacks {
   onLabContact?: (attacker: Fighter, defender: Fighter, contact: LabContact) => void;
   onLabDash?: (fighter: Fighter, opponent: Fighter, event: LabDashEvent) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate', duration?: number) => void;
-  onMeleeFinisher: (attacker: Fighter) => void;
+  onMeleeFinisher: (attacker: Fighter, name?: string) => void;
   onImpactFrame: (duration?: number) => void;
   onFovKick: (amount: number) => void;
   onShake: (amount: number) => void;
@@ -1561,6 +1561,10 @@ export class Fighter {
       this.dropAirDashM1();
       this.dashTracksTarget = false;
       this.dashEntryReady = false;
+      if (this.dashRequiresAirborneTarget) {
+        this.velocity.x = this.velocity.z = 0;
+        this.bufferedCancel = null;
+      }
       if (!starting || !confirmedApproach) return;
     }
     const x = opponent.position.x - this.position.x;
@@ -1898,7 +1902,6 @@ export class Fighter {
         cb.onImpactFrame(0.055);
         cb.onShake(0.5);
         cb.onHitstop(0.08);
-        cb.onToast('KOKUSEN!', '#ffffff');
       }
       timeline.blocked ||= hitResult === 'blocked';
       if (hitResult === 'hit' || hitResult === 'blocked') timeline.lastContactBlocked = hitResult === 'blocked';
@@ -1910,7 +1913,11 @@ export class Fighter {
         if (stepData.hitRecoveryCap !== undefined) {
           this.stateTimer = Math.min(this.stateTimer, stepData.hitRecoveryCap);
         }
-        if (isFinisher || isAirGroundFinisher) cb.onMeleeFinisher(this);
+        if (isFinisher || isAirGroundFinisher) {
+          const kokusen = isFinisher && (this.towerBlackFlashFinisher || (this.config.id === 'gojo' && this.awakened));
+          const name = kokusen ? 'Kokusen' : isAirGroundFinisher ? this.config.aerialSlamName : stepData.finisherName;
+          cb.onMeleeFinisher(this, name);
+        }
         const closesGroundString = isFinisher && !this.comboAerial && this.onGround && this.comboRoute !== 'up';
         this.m1ChainTarget = opponent;
         if (closesGroundString) opponent.finisherWakeupGrace = 6 / 60;
@@ -1920,7 +1927,6 @@ export class Fighter {
           cb.onImpactFrame(0.055);
           cb.onShake(0.52);
           cb.onHitstop(0.075);
-          cb.onToast('KOKUSEN!', '#ef4444');
         } else if (event.definition.impactEffect === 'divergent') {
           vfx.withPower(getRigPower(this.rig), () => vfx.spawnDivergentEcho(opponent.position.clone().add(new THREE.Vector3(0, 1.36, 0)), this.yaw, 0.85));
         } else if (event.definition.impactEffect === 'cursedPulse' || event.definition.impactEffect === 'hebiLightning') {
@@ -1991,7 +1997,6 @@ export class Fighter {
         cb.onFovKick(14);
         cb.onShake(0.95);
         cb.onHitstop(0.14);
-        cb.onToast('KOKUSEN! (BLACK FLASH)', '#ef4444');
         const bonus = Math.round(48 * this.damageMult);
         opponent.hp = Math.max(0, opponent.hp - bonus);
         cb.onHit(this, opponent, bonus, true, false, false);

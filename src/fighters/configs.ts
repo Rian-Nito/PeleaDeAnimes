@@ -9,7 +9,7 @@ import { itadoriGrab } from './itadori/grab';
 import { rosterGrabs } from './grabChoreography';
 import { SKILL_BEATS } from './itadori/skillChoreography';
 import { createSukunaAttackRoutes } from './itadori/sukunaCombo';
-import { createGojoComboRoutes } from './gojo/combo';
+import { createGojoComboRoutes, gojoAerialCombo } from './gojo/combo';
 import { createWhitebeardComboRoutes } from './whitebeard/combo';
 import { seaquakeTiming } from './whitebeard/seaquake';
 import { createSimonComboRoutes, simonFullDrillizedPoses } from './simon/combo';
@@ -198,6 +198,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       meleeRange: 3.8,
     },
     attackRoutes: createGojoComboRoutes(createAttackRoutes(1, 0.88, 0.82)),
+    aerialCombo: gojoAerialCombo,
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'hollow_purple',
@@ -404,6 +405,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   whitebeard: {
     grab: rosterGrabs.whitebeard,
     id: 'whitebeard',
+    aerialSlamName: 'Bisento Descendente',
     finisherTone: { startHz: 112, endHz: 37, seconds: 0.27, wave: 'triangle' },
     name: 'BARBA BRANCA',
     anime: 'One Piece',
@@ -636,6 +638,7 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   simon: {
     grab: rosterGrabs.simon,
     id: 'simon',
+    aerialSlamName: 'Mergulho Espiral',
     finisherTone: { startHz: 164, endHz: 590, seconds: 0.19, wave: 'sawtooth' },
     name: 'SIMON',
     anime: 'Tengen Toppa Gurren Lagann',

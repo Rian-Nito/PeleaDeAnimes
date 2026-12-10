@@ -38,6 +38,10 @@ const opening: Partial<ComboStepData>[] = [
       pose(0.56, release), pose(0.77, release), pose(1)],
   },
 ];
+const finisherNames: Record<ComboRoute, string> = {
+  neutral: 'Impacto Rotacional', up: 'Rotação Ascendente', down: 'Cravada do Spin',
+};
+
 const endings: Record<ComboRoute, Partial<ComboPose>> = {
   neutral: release,
   up: { ...release, pitch: -0.29, rightArm: -2.58, leftKnee: 1.02 },
@@ -52,6 +56,7 @@ export function createGyroCombo(routes: Record<ComboRoute, ComboRouteData>): typ
   };
   const branch = (route: ComboRoute): ComboRouteData => ({ steps: [stage(0), stage(1), stage(2), {
     ...routes[route].steps[3],
+    finisherName: finisherNames[route],
     hits: [{ id: 'spinRelease', at: 0, weight: 1, swingScale: 2.65, hitstop: 0.12 }],
     motion: [move(0.20, 0.16), move(0.43, 1.37), move(0.61, 1.60)],
     poseKeys: [pose(-1, release), pose(-0.38, route === 'down' ? { ...cup, rightArm: -2.7 } : cup),

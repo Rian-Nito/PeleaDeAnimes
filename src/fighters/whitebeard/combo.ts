@@ -93,6 +93,7 @@ const pressure: readonly Partial<ComboStepData>[] = [
 const openings: readonly number[] = [0.085, 0.07, 0.025];
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
+    finisherName: 'Guilhotina Sísmica',
     hits: [{ id: 'quakeGuillotine', at: 0, weight: 1, reachBonus: 0.4, swingScale: 3.5, hitstop: 0.136, impactEffect: 'seismic' }],
     motion: [step(0.2, 0.13, -0.08), step(0.51, 1.44, -0.23), step(0.69, 1.68, -0.23)],
     poseKeys: [pose(-1, releasedQuake), pose(-0.25, overhead),
@@ -100,6 +101,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
       pose(0.34, { ...crossCut, lift: -0.22, pitch: 0.3 }), pose(1)],
   },
   up: {
+    finisherName: 'Ruptura Ascendente',
     hits: [{ id: 'skyQuake', at: 0, weight: 1, reachBonus: 0.4, swingScale: 3.25, hitstop: 0.121, impactEffect: 'seismic' }],
     motion: [step(0.18, 0.12, 0.09), step(0.52, 1.49, 0.18), step(0.72, 1.65, 0.17)],
     poseKeys: [pose(-1, releasedQuake), pose(-0.32, { ...overhead, lift: -0.26, rightArm: -0.92, weaponPitch: 1.8 }),
@@ -107,6 +109,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
       pose(0.32, { ...overhead, twist: 0.43, rightArm: -2.21, weaponPitch: 0.94 }), pose(1)],
   },
   down: {
+    finisherName: 'Impacto Tectônico',
     hits: [{ id: 'tectonicSlam', at: 0, weight: 1, reachBonus: 0.2, swingScale: 3.15, hitstop: 0.14, impactEffect: 'seismic' }],
     motion: [step(0.19, 0.12, 0.07), step(0.5, 1.38, 0.15), step(0.68, 1.58, 0.14)],
     poseKeys: [pose(-1, releasedQuake), pose(-0.24, overhead),

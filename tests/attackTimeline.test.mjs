@@ -29,6 +29,7 @@ const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { meleeContactPoint } = await vite.ssrLoadModule('/src/combat/hitboxes.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
+const { FastCombatChannel } = await vite.ssrLoadModule('/src/engine/fastCombat.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
 const { TIME_TOWERS, getTowerFighterModifier } = await vite.ssrLoadModule('/src/towers/catalog.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
@@ -2758,6 +2759,63 @@ test('Gojo shares a three-step opening and selects three distinct finishers on t
   }
 });
 
+test('Gojo buffers Shift after the rising kick and links an aerial M1 without passing the target', () => {
+  const match = makeMatch(undefined, 'up', true, 'gojo');
+  const { attacker, target, vfx, cb, contacts } = match;
+  const names = [];
+  cb.onMeleeFinisher = (_fighter, name) => names.push(name);
+  attacker.stormGauge = 40;
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 150 && attacker.comboStep < 4; frame++) {
+    match.step();
+    if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, 'up');
+  }
+  assert.equal(attacker.comboStep, 4);
+  attacker.dash(new Vector3(), target, vfx, cb);
+  assert.equal(attacker.pendingCancelKind, 'dash');
+  for (let frame = 0; frame < 40 && attacker.state !== 'dash'; frame++) match.step();
+  assert.deepEqual(names, ['Chute Ascendente']);
+  assert.equal(attacker.state, 'dash');
+  assert.equal(attacker.dashChasesAir, true);
+  const toward = target.position.clone().sub(attacker.position).setY(0).normalize();
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 25 && contacts.length < 8; frame++) {
+    match.step();
+    assert.ok(target.position.clone().sub(attacker.position).dot(toward) >= 0);
+  }
+  assert.equal(contacts.length, 8);
+  assert.equal(attacker.onGround, false);
+  for (let frame = 0; frame < 45 && names.length < 2; frame++) {
+    if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
+    match.step();
+  }
+  assert.deepEqual(names, ['Chute Ascendente', 'Repulsão Descendente']);
+  assert.ok(target.velocity.y < 0 || target.onGround);
+});
+
+test('each roster route names its finisher and the confirmed name reaches the Guest', () => {
+  for (const config of Object.values(FIGHTER_CONFIGS)) {
+    for (const routes of [config.attackRoutes, config.awakenedAttackRoutes].filter(Boolean)) {
+      assert.ok(Object.values(routes).every(route => route.steps.at(-1).finisherName), config.id);
+    }
+    for (const combo of [config.aerialCombo, config.awakenedAerialCombo].filter(Boolean)) {
+      assert.ok(combo.at(-1).finisherName, config.id);
+    }
+  }
+  const { attacker, target } = makeMatch();
+  const display = [];
+  const makeGame = (matchMode) => Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode, p1: attacker, p2: target,
+    showToast: name => display.push([matchMode, name]),
+  });
+  const host = makeGame('online_host');
+  const guest = makeGame('online_guest');
+  host.net = { send: message => guest.handleNetMessage(message) };
+  attacker.comboStep = 4;
+  host.createCombatCallbacks().onMeleeFinisher(attacker, 'Kokusen Descendente');
+  assert.deepEqual(display, [['online_host', 'Kokusen Descendente'], ['online_guest', 'Kokusen Descendente']]);
+});
+
 test('Gojo moves his world position during each M1 even at body-contact distance', () => {
   const match = makeMatch(undefined, 'neutral', true, 'gojo');
   const { attacker, target, vfx, cb, contacts } = match;
@@ -5164,6 +5222,34 @@ test('dash frontal guiado em câmera livre freia no alcance e respeita a guarda'
     assert.ok(attacker.position.z < target.position.z);
     if (guarded) assert.equal(attacker.state, 'hitstun');
   }
+});
+
+test('queued snapshots cannot hold up dash notices or a defensive input', () => {
+  const channels = new Map();
+  const client = new FastCombatChannel({
+    createDataChannel(label, options) {
+      assert.equal(options.ordered, false);
+      assert.equal(options.maxRetransmits, 0);
+      const channel = { readyState: 'open', bufferedAmount: 0, sent: [], addEventListener() {},
+        send(data) { this.sent.push(JSON.parse(data).message.type); } };
+      channels.set(label, channel);
+      return channel;
+    },
+  });
+  const input = channels.get('pelea-combat-v1');
+  const snapshots = channels.get('pelea-snapshots-v2');
+  client.remoteReady = true;
+  client.remoteSnapshots = true;
+  client.send('match', { type: 'state_sync' });
+  snapshots.bufferedAmount = 400;
+  client.send('match', { type: 'state_sync' });
+  client.send('match', { type: 'dash_notice' });
+  client.send('match', { type: 'guest_input' });
+  assert.deepEqual(snapshots.sent, ['state_sync']);
+  assert.deepEqual(input.sent, ['dash_notice', 'guest_input']);
+  client.remoteSnapshots = false;
+  client.send('match', { type: 'state_sync' });
+  assert.deepEqual(input.sent, ['dash_notice', 'guest_input', 'state_sync']);
 });
 
 test('fast and reliable dash notices share a single replay and stale notices fade out', () => {

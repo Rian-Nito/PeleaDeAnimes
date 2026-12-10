@@ -106,6 +106,7 @@ const diving: Partial<ComboPose> = {
 };
 const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   neutral: {
+    finisherName: 'Impacto Espiral',
     startupMultiplier: 1.25, totalMultiplier: 1.28,
     hits: [{ id: 'spiralPiledriver', at: 0, weight: 1, swingScale: 2.25, hitstop: 0.105, impactEffect: 'spiralDrive' }],
     motion: [move(0.20, 0), move(0.30, 0.25), move(0.42, 1.44), move(0.54, 1.58)],
@@ -113,6 +114,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
       pose(0, { ...thrust, pitch: 0.49, rightArm: -2.0 }), pose(0.28, thrust), pose(0.56, coil), pose(1)],
   },
   up: {
+    finisherName: 'Espiral Ascendente',
     startupMultiplier: 1.28, totalMultiplier: 1.25,
     hits: [{ id: 'risingSpiral', at: 0, weight: 1, swingScale: 2.15, hitstop: 0.098, impactEffect: 'spiralDrive' }],
     motion: [move(0.17, 0.18), move(0.30, 0.44), move(0.43, 1.57), move(0.67, 1.90)],
@@ -120,6 +122,7 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
       pose(0.22, { ...rising, lift: 0.06 }), pose(0.58, { ...coil, lift: -0.22 }), pose(1)],
   },
   down: {
+    finisherName: 'Perfuração Descendente',
     startupMultiplier: 1.32, totalMultiplier: 1.28, hitRecoveryCap: 0.42,
     groundHop: { height: 0.64, peakAt: 0.56 },
     hits: [{ id: 'groundBore', at: 0, weight: 1, swingScale: 2.27, hitstop: 0.108, impactEffect: 'spiralDrive' }],

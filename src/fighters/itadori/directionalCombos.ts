@@ -6,6 +6,7 @@ function contact(id: string, range: number, radius: number, offsetY: number, swi
 }
 
 const launcher: Partial<ComboStepData> = {
+  finisherName: 'Gancho Ascendente',
   motionTracking: groundedMotionTracking,
   totalMultiplier: 1.39,
   hitstunMultiplier: 1.05,
@@ -24,6 +25,7 @@ const launcher: Partial<ComboStepData> = {
 };
 
 const slam: Partial<ComboStepData> = {
+  finisherName: 'Kokusen Descendente',
   motionTracking: groundedMotionTracking,
   startupMultiplier: 1.35,
   totalMultiplier: 1.44,

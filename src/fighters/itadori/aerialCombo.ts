@@ -29,6 +29,7 @@ export const itadoriAerialCombo: readonly [ComboStepData, ComboStepData] = [
     ],
   },
   {
+    finisherName: 'Martelo Aéreo',
     startupMultiplier: 0.8,
     totalMultiplier: 0.92,
     hitstunMultiplier: 0.9,

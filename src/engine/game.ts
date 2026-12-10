@@ -2298,7 +2298,9 @@ export class BattleGame {
         }
         if (msg.finisherSlot !== undefined) {
           triggerHaptic(25, this.hapticsEnabled);
-          sound.finisher((msg.finisherSlot === 0 ? this.p1 : this.p2).config.finisherTone);
+          const fighter = msg.finisherSlot === 0 ? this.p1 : this.p2;
+          sound.finisher(fighter.config.finisherTone);
+          if (msg.finisherName) this.showToast(msg.finisherName, fighter.config.primaryColor);
           this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
         }
       } else if (msg.type === 'event_cinematic') {
@@ -3038,7 +3040,7 @@ export class BattleGame {
   }
 
   private createCombatCallbacks(): CombatCallbacks {
-    const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1 }) => {
+    const emitFeel = (feel: { shake?: number; hitstop?: number; impactFrame?: number; fovKick?: number; finisherSlot?: 0 | 1; finisherName?: string }) => {
       if (this.matchMode === 'online_host' && this.net) {
         this.sendHostRelay({ type: 'event_feel', ...feel });
       }
@@ -3118,12 +3120,13 @@ export class BattleGame {
           });
         }
       },
-      onMeleeFinisher: (attacker) => {
-        if (attacker.comboStep < 2) return;
+      onMeleeFinisher: (attacker, name) => {
+        if (attacker.comboStep < 2 && !name) return;
+        if (name) this.showToast(name, attacker.config.primaryColor);
         sound.finisher(attacker.config.finisherTone);
         triggerHaptic(25, this.hapticsEnabled);
         this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
-        emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1 });
+        emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1, finisherName: name });
       },
       onImpactFrame: (duration = 0.07) => {
         if (!this.reduceFlashes) {
