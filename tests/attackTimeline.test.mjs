@@ -5166,6 +5166,71 @@ test('dash frontal guiado em câmera livre freia no alcance e respeita a guarda'
   }
 });
 
+test('fast and reliable dash notices share a single replay and stale notices fade out', () => {
+  const { attacker, target, vfx } = makeMatch();
+  const mirror = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_guest', p1: attacker, p2: target, vfx,
+    roundNumber: 1, roundTransitionTimer: 0, lastSyncSeq: 20, dashNoticeSeq: 0, recentDashNotices: new Set(),
+  });
+  let cues = 0;
+  vfx.replayAfterimage = () => { cues++; };
+  const effect = { fx: 'afterimage', x: 0, y: 0, z: 0, pattern: 2 };
+  mirror.handleNetMessage({ type: 'dash_notice', seq: 1, round: 1, snapshot: 20, effect });
+  mirror.handleNetMessage({ type: 'event_fx', ...effect, dashNoticeSeq: 1, dashNoticeRound: 1, dashNoticeSnapshot: 20 });
+  mirror.handleNetMessage({ type: 'dash_notice', seq: 2, round: 0, snapshot: 20, effect });
+  mirror.handleNetMessage({ type: 'dash_notice', seq: 3, round: 1, snapshot: 12, effect });
+  assert.equal(cues, 1);
+});
+
+test('unordered remote guard keeps the latest release and a duplicate cannot rearm parry', () => {
+  const { attacker, target, vfx, cb } = makeMatch();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_host', p1: attacker, p2: target, vfx, combatCallbacks: cb,
+    roundNumber: 1, roundTransitionTimer: 0, lastRemoteInput: [-1, -1], lastRemoteGuardPress: [0, 0],
+    remoteMoveVec: new Vector3(),
+  });
+  const guard = (inputSeq, blocking, guardPress) => game.handleNetMessage({
+    type: 'guest_input', moveX: 0, moveZ: 0, inputRound: 1, inputSeq, blocking, guardPress,
+  });
+  guard(1, true, 1);
+  assert.equal(target.isParryWindowActive(), true);
+  assert.equal(target.guard, target.maxGuard - 8);
+  guard(2, false, 1);
+  guard(1, true, 1);
+  assert.equal(target.isBlocking, false);
+  target.parryCooldown = 0;
+  guard(3, true, 1);
+  assert.equal(target.isBlocking, true);
+  assert.equal(target.isParryWindowActive(), false);
+  assert.equal(target.guard, target.maxGuard - 8);
+  guard(4, false, 1);
+  guard(5, true, 2);
+  assert.equal(target.isParryWindowActive(), true);
+  assert.equal(target.guard, target.maxGuard - 16);
+});
+
+test('unordered copies of a sidestep execute once and expire with the host snapshot sequence', () => {
+  const { attacker, target, vfx, cb } = makeMatch();
+  const game = Object.assign(Object.create(BattleGame.prototype), {
+    running: true, matchMode: 'online_host', p1: attacker, p2: target, vfx, combatCallbacks: cb,
+    roundNumber: 1, netSeq: 16, roundTransitionTimer: 0, lastRemoteInput: [-1, -1],
+    lastRemoteDodge: [-1, -1], lastRemoteGuardPress: [0, 0], remoteMoveVec: new Vector3(), _v1: new Vector3(),
+  });
+  let dodges = 0;
+  const dash = target.dash.bind(target);
+  target.dash = (...args) => { dodges++; dash(...args); };
+  const evade = (inputSeq, dodgeUntil, inputRound = 1) => game.handleNetMessage({
+    type: 'guest_input', moveX: 1, moveZ: 0, inputRound, inputSeq, blocking: false, guardPress: 0,
+    dodgeUntil, action: { kind: 'dash', dirX: 1, dirZ: 0, lateral: 1 },
+  });
+  evade(1, 22);
+  evade(1, 22);
+  evade(2, 15);
+  evade(3, 24, 0);
+  assert.equal(target.state, 'dash');
+  assert.equal(dodges, 1);
+});
+
 test('Host preserves a buffered guest cancel through reconnect and resyncs its movement and impacts', () => {
   const scene = new Scene();
   const config = FIGHTER_CONFIGS.itadori;

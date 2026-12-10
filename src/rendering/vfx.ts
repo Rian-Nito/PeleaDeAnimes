@@ -82,6 +82,11 @@ const MOVEMENT_CUE_PROFILES = {
 export type MovementCue = keyof typeof MOVEMENT_CUE_PROFILES;
 const MOVEMENT_CUES = Object.keys(MOVEMENT_CUE_PROFILES) as MovementCue[];
 
+export function isDashStartEffect(event: FxEventPayload): boolean {
+  const cue = event.pattern === undefined ? undefined : MOVEMENT_CUES[event.pattern];
+  return event.fx === 'afterimage' && (cue === 'dashGround' || cue === 'dashSide' || cue === 'dashAir');
+}
+
 const CONTACT_SPARK_CUES = ['blunt', 'slash', 'drill', 'elemental', 'spin', 'guard', 'guardBreak', 'parry'] as const;
 type ContactSparkCue = typeof CONTACT_SPARK_CUES[number];
 const CONTACT_SPARK_M1_SIZE = [0.88, 0.98, 1.16, 1.40] as const;

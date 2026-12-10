@@ -12,7 +12,7 @@ import { createPowerMotif } from '../cosmetics/powerVisual';
 import { animateWhitebeardRig } from '../fighters/whitebeard/animation';
 import { FighterAI } from '../combat/ai';
 import { AssistRescue, ASSIST_RESCUE_DURATION, planAssistRescue, type AssistRescuePath } from '../combat/assistRescue';
-import { VfxManager, type Projectile } from '../rendering/vfx';
+import { isDashStartEffect, VfxManager, type Projectile } from '../rendering/vfx';
 import { LabRecording, type DummyInput } from '../lab/labRecording';
 import { LabInputHistory } from '../lab/labInputHistory';
 import { LabAnalysis, type LabMetric } from '../lab/labAnalysis';
@@ -24,6 +24,7 @@ import { gyroTuning } from '../fighters/gyro/config';
 import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
 import { sound } from './audio';
 import { FighterSnapshot, GuestAction, KirinCinematicSnapshot, NetManager, NetMessage, ProjectileSnapshot, StateSyncPayload } from './net';
+import { DODGE_SNAPSHOT_WINDOW } from './fastCombat';
 import { createAnimeComposer } from '../rendering/techArt';
 import { GameSettings, loadSettings, resolveGraphicsProfile, triggerHaptic } from './settings';
 import { formatBindLabel, type GameAction, KeybindMap, loadKeybinds } from './keybinds';
@@ -232,6 +233,14 @@ export class BattleGame {
   private pingAccum = 0;
   private netSeq = 0;
   private lastSyncSeq = -1;
+  private guestInputSeq = 0;
+  private dashNoticeSeq = 0;
+  private readonly recentDashNotices = new Set<number>();
+  private guestGuardPress = 0;
+  private guestGuardHeld = false;
+  private readonly lastRemoteInput = [-1, -1];
+  private readonly lastRemoteDodge = [-1, -1];
+  private readonly lastRemoteGuardPress = [0, 0];
   private onlineDisconnectPaused = false;
   private reconnectOverlay: HTMLDivElement | null = null;
   private remoteMoveVec = new THREE.Vector3();
@@ -426,7 +435,8 @@ export class BattleGame {
     this.applySettings(loadSettings());
     this.vfx.onFxSpawn = (payload) => {
       if (this.matchMode === 'online_host' && this.net) {
-        const fxMsg: NetMessage = { type: 'event_fx', ...payload };
+        const notice = isDashStartEffect(payload) ? this.publishDashNotice(payload) : undefined;
+        const fxMsg: NetMessage = { type: 'event_fx', ...payload, ...notice };
         this.net.send(fxMsg);
         this.net.broadcastSpectators?.(fxMsg);
       }
@@ -1442,13 +1452,20 @@ export class BattleGame {
     }
   }
 
-  private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction) {
+  private sendGuestInputNow(blockingOverride?: boolean, action?: GuestAction, evasive = false) {
     if (this.matchMode !== 'online_guest' || !this.net || this.localFighterSlot === null) return;
     const controlled = this.localFighterSlot === 0 ? this.p1 : this.p2;
     const mv = this.getMoveVector(false);
     const blocking = blockingOverride ?? this.keys.has(this.keybinds.block);
-    this.net.send({
+    if (blocking && !this.guestGuardHeld) this.guestGuardPress++;
+    this.guestGuardHeld = blocking;
+    const dodgeUntil = evasive && this.lastSyncSeq >= 0 ? this.lastSyncSeq + DODGE_SNAPSHOT_WINDOW : undefined;
+    const packet: Extract<NetMessage, { type: 'guest_input' }> = {
       type: 'guest_input',
+      inputSeq: ++this.guestInputSeq,
+      inputRound: this.roundNumber,
+      guardPress: this.guestGuardPress,
+      dodgeUntil,
       slot: this.localFighterSlot,
       guidedHeld: controlled?.gyro ? this.keys.has(this.keybinds.skill1) : undefined,
       glideHeld: controlled?.hebi ? this.keys.has(this.keybinds.jump) : undefined,
@@ -1458,11 +1475,45 @@ export class BattleGame {
       blocking,
       lockedOn: this.lockedOn,
       action,
-    });
+    };
+    if ((!action || dodgeUntil !== undefined) && this.net.sendCombat) {
+      this.net.sendCombat(packet, blockingOverride !== undefined || dodgeUntil !== undefined);
+    } else {
+      this.net.send(packet);
+    }
   }
 
-  private sendGuestAction(action: GuestAction) {
-    this.sendGuestInputNow(undefined, action);
+  private sendGuestAction(action: GuestAction, evasive = false) {
+    this.sendGuestInputNow(undefined, action, evasive);
+  }
+
+  private publishDashNotice(effect: Extract<NetMessage, { type: 'dash_notice' }>['effect']) {
+    const seq = ++this.dashNoticeSeq;
+    const round = this.roundNumber;
+    const snapshot = this.netSeq;
+    this.net?.sendCombat?.({ type: 'dash_notice', seq, round, snapshot, effect }, true);
+    return { dashNoticeSeq: seq, dashNoticeRound: round, dashNoticeSnapshot: snapshot };
+  }
+
+  private acceptDashNotice(seq: number, round: number, snapshot: number): boolean {
+    if (round !== this.roundNumber || this.roundTransitionTimer > 0 || this.onlineDisconnectPaused ||
+      this.lastSyncSeq > snapshot + 6 || this.recentDashNotices.has(seq) || seq <= this.dashNoticeSeq - 32) return false;
+    this.dashNoticeSeq = Math.max(this.dashNoticeSeq, seq);
+    this.recentDashNotices.add(seq);
+    for (const seen of this.recentDashNotices) {
+      if (seen <= this.dashNoticeSeq - 32) this.recentDashNotices.delete(seen);
+    }
+    return true;
+  }
+
+  private publishCombatSnapshot() {
+    if (!this.net || this.onlineDisconnectPaused || !this.p1 || !this.p2) return;
+    this.netSyncAccum = 0;
+    const payload = this.createStateSyncPayload();
+    const packet = { type: 'state_sync', ...payload } as const;
+    if (this.net.sendCombat) this.net.sendCombat(packet);
+    else this.net.send(packet);
+    this.net.sendSpectatorStateSync?.(payload);
   }
 
   private createReconnectOverlay() {
@@ -2103,7 +2154,11 @@ export class BattleGame {
       const targetSlot: 0 | 1 = msg.slot === 0 ? 0 : 1;
       const controlled = targetSlot === 0 ? this.p1 : this.p2;
       const rival = targetSlot === 0 ? this.p2 : this.p1;
-      if (controlled.gyro) {
+      const sequenced = Number.isSafeInteger(msg.inputSeq);
+      if (sequenced && msg.inputRound !== this.roundNumber) return;
+      const freshInput = !sequenced || msg.inputSeq! > this.lastRemoteInput[targetSlot];
+      if (sequenced && freshInput) this.lastRemoteInput[targetSlot] = msg.inputSeq!;
+      if (freshInput && controlled.gyro) {
         controlled.gyro.held = msg.guidedHeld === true;
         const aim = msg.guidedAim;
         if (aim?.length === 3 && aim.every(Number.isFinite)) controlled.gyro.aim.fromArray(aim).normalize();
@@ -2111,19 +2166,23 @@ export class BattleGame {
       const blocking = this.roundTransitionTimer > 0 ? false : msg.blocking;
       const lockedOn = msg.lockedOn ?? true;
       const glideHeld = this.roundTransitionTimer <= 0 && msg.glideHeld === true;
-      if (targetSlot === 0) {
-        this.remoteP1MoveVec.set(msg.moveX, 0, msg.moveZ);
-        this.remoteP1LockedOn = lockedOn;
-        this.remoteP1Blocking = blocking;
-        this.remoteP1GlideHeld = glideHeld;
-      } else {
-        this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
-        this.remoteLockedOn = lockedOn;
-        this.remoteBlocking = blocking;
-        this.remoteGlideHeld = glideHeld;
-      }
-      if (controlled.isBlocking !== blocking && !this.assistRescue) {
-        controlled.setBlocking(blocking);
+      if (freshInput) {
+        if (targetSlot === 0) {
+          this.remoteP1MoveVec.set(msg.moveX, 0, msg.moveZ);
+          this.remoteP1LockedOn = lockedOn;
+          this.remoteP1Blocking = blocking;
+          this.remoteP1GlideHeld = glideHeld;
+        } else {
+          this.remoteMoveVec.set(msg.moveX, 0, msg.moveZ);
+          this.remoteLockedOn = lockedOn;
+          this.remoteBlocking = blocking;
+          this.remoteGlideHeld = glideHeld;
+        }
+        const guardPress = Number.isSafeInteger(msg.guardPress) && msg.guardPress! > this.lastRemoteGuardPress[targetSlot];
+        if (guardPress) this.lastRemoteGuardPress[targetSlot] = msg.guardPress!;
+        if (controlled.isBlocking !== blocking && !this.assistRescue) {
+          controlled.setBlocking(blocking, !sequenced || guardPress);
+        }
       }
       if (msg.action && !this.matchEnded && !this.assistRescue) {
         const cb = this.combatCallbacks;
@@ -2132,6 +2191,16 @@ export class BattleGame {
         else if (a.kind === 'dash') {
           const direction = this._v1.set(a.dirX, 0, a.dirZ);
           if (this.mirrorMovementInverted) direction.negate();
+          if (msg.dodgeUntil !== undefined) {
+            const validDirection = Number.isFinite(a.dirX) && Number.isFinite(a.dirZ) &&
+              direction.lengthSq() >= 0.01 &&
+              (Math.abs(a.lateral) > 0.5 || direction.x * (rival.position.x - controlled.position.x) +
+                direction.z * (rival.position.z - controlled.position.z) < 0);
+            if (this.roundTransitionTimer > 0 || !sequenced || msg.inputSeq! <= this.lastRemoteDodge[targetSlot] ||
+              !Number.isSafeInteger(msg.dodgeUntil) || msg.dodgeUntil < this.netSeq ||
+              msg.dodgeUntil > this.netSeq + DODGE_SNAPSHOT_WINDOW || !validDirection || a.forward) return;
+            this.lastRemoteDodge[targetSlot] = msg.inputSeq!;
+          }
           controlled.dash(direction, rival, this.vfx, cb, a.lateral, lockedOn,
             a.forward === true && !this.mirrorMovementInverted);
         }
@@ -2151,7 +2220,11 @@ export class BattleGame {
     }
 
     if (this.isRemoteMirror) {
-      if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
+      if (msg.type === 'dash_notice') {
+        if (isDashStartEffect(msg.effect) && this.acceptDashNotice(msg.seq, msg.round, msg.snapshot)) {
+          this.vfx.replayAfterimage(new THREE.Vector3(msg.effect.x, msg.effect.y, msg.effect.z), msg.effect);
+        }
+      } else if (msg.type === 'state_sync' || msg.type === 'reconnect_sync') {
         if (msg.seq <= this.lastSyncSeq) return; // Drop stale out-of-order packets
         this.lastSyncSeq = msg.seq;
         this.matchTime = msg.matchTime;
@@ -2258,6 +2331,8 @@ export class BattleGame {
           sound.select();
         }
       } else if (msg.type === 'event_fx') {
+        if (msg.dashNoticeSeq !== undefined &&
+          !this.acceptDashNotice(msg.dashNoticeSeq, msg.dashNoticeRound ?? this.roundNumber, msg.dashNoticeSnapshot ?? this.lastSyncSeq)) return;
         const pos = new THREE.Vector3(msg.x, msg.y, msg.z);
         this.vfx.withPower(msg.power, () => {
           if (msg.fx === 'shockwave') this.vfx.spawnShockwave(pos, msg.color ?? 0x38bdf8, msg.scale ?? 6, msg.duration ?? 0.4);
@@ -2858,7 +2933,9 @@ export class BattleGame {
       }
       const forwardDash = (forwardHeld && lateral === 0) || (!this.lockedOn && neutral);
       if (this.matchMode === 'online_guest') {
-        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash });
+        const evasive = !forwardDash && !neutral && (lateral !== 0 ||
+          mv.x * (rival.position.x - local.position.x) + mv.z * (rival.position.z - local.position.z) < 0);
+        this.sendGuestAction({ kind: 'dash', dirX: mv.x, dirZ: mv.z, lateral: forwardDash ? 0 : lateral, forward: forwardDash }, evasive);
       } else {
         local.dash(mv, rival, this.vfx, this.combatCallbacks, forwardDash ? 0 : lateral, this.lockedOn,
           forwardDash && !this.mirrorMovementInverted);
@@ -3243,6 +3320,14 @@ export class BattleGame {
     this.pingAccum = 0;
     this.netSeq = 0;
     this.lastSyncSeq = -1;
+    this.guestInputSeq = 0;
+    this.dashNoticeSeq = 0;
+    this.recentDashNotices.clear();
+    this.guestGuardPress = 0;
+    this.guestGuardHeld = false;
+    this.lastRemoteInput.fill(-1);
+    this.lastRemoteDodge.fill(-1);
+    this.lastRemoteGuardPress.fill(0);
     this.matchTime = 99;
     this.roundNumber = 1;
     this.p1Rounds = 0;
@@ -4961,20 +5046,20 @@ export class BattleGame {
     }
     if (this.matchMode === 'online_host' && this.localFighterSlot === null) {
       // Host is spectating: both fighters are driven by remote inputs
-      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking, (this.lastRemoteInput?.[0] ?? -1) < 0);
       this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
       this._moveDir.copy(this.remoteP1MoveVec);
       if (this.mirrorMovementInverted) this._moveDir.negate();
       this.p1.move(this._moveDir, dt, this.p2, this.remoteP1LockedOn);
 
-      this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+      this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking, (this.lastRemoteInput?.[1] ?? -1) < 0);
       this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
       this._remoteMoveCopy.copy(this.remoteMoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
       this.p2.move(this._remoteMoveCopy, dt, this.p1, this.remoteLockedOn);
     } else if (this.matchMode === 'online_host' && this.localFighterSlot === 1) {
       // Host swapped into P2 slot: remote drives P1, local drives P2
-      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking);
+      this.p1.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteP1Blocking, (this.lastRemoteInput?.[0] ?? -1) < 0);
       this.p1.glideHeld = this.roundTransitionTimer <= 0 && this.remoteP1GlideHeld;
       this._remoteMoveCopy.copy(this.remoteP1MoveVec);
       if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
@@ -5024,7 +5109,7 @@ export class BattleGame {
           });
         }
       } else if (this.matchMode === 'online_host') {
-        this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking);
+        this.p2.setBlocking(this.roundTransitionTimer > 0 ? false : this.remoteBlocking, (this.lastRemoteInput?.[1] ?? -1) < 0);
         this.p2.glideHeld = this.roundTransitionTimer <= 0 && this.remoteGlideHeld;
         this._remoteMoveCopy.copy(this.remoteMoveVec);
         if (this.mirrorMovementInverted) this._remoteMoveCopy.negate();
@@ -5094,10 +5179,7 @@ export class BattleGame {
     if (this.matchMode === 'online_host' && this.net) {
       this.netSyncAccum += dt;
       if (this.netSyncAccum >= 0.033) {
-        this.netSyncAccum = 0;
-        const payload = this.createStateSyncPayload();
-        this.net.send({ type: 'state_sync', ...payload });
-        this.net.sendSpectatorStateSync?.(payload);
+        this.publishCombatSnapshot();
       }
     }
   }
