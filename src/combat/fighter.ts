@@ -31,7 +31,7 @@ import { HebiAwakening } from '../fighters/sasuke/awakening';
 import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
-import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SWITCH_DASH_TUNING } from './combatTuning';
+import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
@@ -65,7 +65,6 @@ export interface ExternalCombatModifiers {
   hpBonus: number;
 }
 
-const GRAVITY = -34;
 const M1_EXTRA_CONTACT_SCALING_WEIGHT = 0.5;
 const ULTIMATE_SCALING_FLOOR = COMBO_TUNING.ultimateScalingFloor;
 const M1_GUARD_DAMAGE_SCALE = 0.55;
@@ -74,10 +73,7 @@ const BOSS_CONTROL_KNOCKBACK_MULT = 0.25;
 const BOSS_CONTROL_MAX_HITSTUN = 0.45;
 const COMBO_RECOVERY_TIME_LIMIT = COMBO_TUNING.antiInfiniteSeconds;
 const RAW_ULTIMATE_REACTION_TIME = 0.12;
-const DASH_DURATION = MOVEMENT_TUNING.dashDuration;
-const AIR_CHASE_RANGE = MOVEMENT_TUNING.airChaseRange;
-const ROLL_DURATION = MOVEMENT_TUNING.rollDuration;
-const ROLL_SPEED = 25;
+const { dash: dashTuning, jump: jumpTuning, roll: rollTuning, locomotion: locomotionTuning } = MOVEMENT_TUNING;
 
 type CancelIntent =
   | { kind: 'm1'; route: ComboRoute }
@@ -1193,7 +1189,7 @@ export class Fighter {
   private get canCancelDashMidFlight(): boolean {
     return this.state === 'dash' &&
       !this.switchDashIn &&
-      this.stateTimer <= DASH_DURATION - MOVEMENT_TUNING.dashCancelMinElapsed;
+      this.stateTimer <= dashTuning.duration - dashTuning.cancelMinElapsed;
   }
 
   public tryPushblock(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks): boolean {
@@ -1251,7 +1247,7 @@ export class Fighter {
     if (cancelingDash) {
       this.dashTracksTarget = false;
       this.dashContactPending = false;
-      this.velocity.multiplyScalar(0.35);
+      this.velocity.multiplyScalar(dashTuning.guardCancelVelocityMultiplier);
     }
 
     this.wantBlock = true;
@@ -1296,7 +1292,7 @@ export class Fighter {
         this.dashTracksTarget = false;
         this.dashContactPending = false;
       }
-      this.velocity.y = 16.2;
+      this.velocity.y = jumpTuning.launchSpeed;
       this.onGround = false;
       this.jumpsRemaining = 0;
       this.state = 'jump';
@@ -1322,7 +1318,7 @@ export class Fighter {
     if (!this.canAct() && !withinCancelWindow) {
       const wingCancel = this.awakened && this.hebi && !this.hebi.wingDashSpent &&
         (!this.onGround || this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget);
-      if ((wingCancel || this.stormGauge >= (this.state === 'attack' ? 10 : 0)) &&
+      if ((wingCancel || this.stormGauge >= (this.state === 'attack' ? dashTuning.cancelStormCost : 0)) &&
         ((this.state === 'attack' && this.currentAttackStep?.cancelWindow?.toDash) ||
           (this.state === 'skill' && !this.committedSkill) ||
           ((this.state === 'getup' || this.state === 'roll') && this.stateTimer <= 0.18))) {
@@ -1336,20 +1332,20 @@ export class Fighter {
 
     const toOpp = opponent.position.clone().sub(this.position);
     const distToOpp = toOpp.length();
-    const opponentLaunched = opponent.position.y > 2.2 && (opponent.state === 'hitstun' || opponent.state === 'knockdown');
+    const opponentLaunched = opponent.position.y > dashTuning.launchedTargetMinHeight && (opponent.state === 'hitstun' || opponent.state === 'knockdown');
     const horizontalGap = Math.hypot(toOpp.x, toOpp.z);
     const inputMagnitude = Math.hypot(dir.x, dir.z);
-    const forwardInput = (dir.x * toOpp.x + dir.z * toOpp.z) > inputMagnitude * horizontalGap * 0.8;
-    const wantsApproach = lockedOn && Math.abs(lateralInput) <= 0.5 &&
-      (inputMagnitude < 0.1 || forwardInput || forwardHeld);
-    const freeForward = !lockedOn && Math.abs(lateralInput) <= 0.5 && (inputMagnitude < 0.1 || forwardHeld);
+    const forwardInput = (dir.x * toOpp.x + dir.z * toOpp.z) > inputMagnitude * horizontalGap * dashTuning.forwardInputMinDot;
+    const wantsApproach = lockedOn && Math.abs(lateralInput) <= dashTuning.lateralInputThreshold &&
+      (inputMagnitude < dashTuning.inputDeadzone || forwardInput || forwardHeld);
+    const freeForward = !lockedOn && Math.abs(lateralInput) <= dashTuning.lateralInputThreshold && (inputMagnitude < dashTuning.inputDeadzone || forwardHeld);
     const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
     const tracks = isCancel || wantsApproach;
-    const chasesAir = tracks && distToOpp < AIR_CHASE_RANGE &&
+    const chasesAir = tracks && distToOpp < dashTuning.airChaseRange &&
       (launcherCancel || opponentLaunched || !this.onGround);
     const wings = this.awakened && this.hebi && (!this.onGround || chasesAir) ? this.hebi : undefined;
     if (wings?.wingDashSpent) return;
-    const meterCost = isCancel && !wings ? 10 : 0;
+    const meterCost = isCancel && !wings ? dashTuning.cancelStormCost : 0;
     if (this.stormGauge < meterCost) return;
     this.wingDashActive = !!wings;
     if (wings) wings.wingDashSpent = true;
@@ -1361,8 +1357,8 @@ export class Fighter {
     this.isBlocking = false;
     this.wantBlock = false;
     this.state = 'dash';
-    this.stateTimer = DASH_DURATION;
-    this.dashCooldown = this.awakened ? 0.75 : 1.05;
+    this.stateTimer = dashTuning.duration;
+    this.dashCooldown = this.awakened ? dashTuning.awakenedCooldown : dashTuning.cooldown;
     this.dashHitConfirmed = false;
     this.dashPaidCancel = isCancel;
     this.dashEntryReady = false;
@@ -1373,13 +1369,13 @@ export class Fighter {
     this.dashChasesAir = chasesAir;
     this.dashContactPending = this.onGround && !chasesAir && (this.dashTracksTarget || freeForward) && !isCancel;
     this.switchDashIn = false;
-    if (!this.dashContactPending && !wings) this.invulnTimer = 0.14;
+    if (!this.dashContactPending && !wings) this.invulnTimer = dashTuning.invulnerability;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
-    if (Math.abs(lateralInput) > 0.5 && dir.lengthSq() > 0.01 && !isCancel) {
+    if (Math.abs(lateralInput) > dashTuning.lateralInputThreshold && dir.lengthSq() > 0.01 && !isCancel) {
       const sideDir = dir.clone().normalize();
-      this.velocity.x = sideDir.x * 30 * this.dashSpeedMultiplier;
-      this.velocity.z = sideDir.z * 30 * this.dashSpeedMultiplier;
+      this.velocity.x = sideDir.x * dashTuning.sidestepSpeed * this.dashSpeedMultiplier;
+      this.velocity.z = sideDir.z * dashTuning.sidestepSpeed * this.dashSpeedMultiplier;
       if (lockedOn) this.yaw = targetHeading(this.position, opponent.position, this.yaw);
       else this.yaw = Math.atan2(sideDir.x, sideDir.z);
       vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
@@ -1391,21 +1387,21 @@ export class Fighter {
     if (this.dashTracksTarget) {
       if (this.dashChasesAir) {
         this.onGround = false;
-        this.airSuspendTimer = 0.35;
+        this.airSuspendTimer = dashTuning.airChaseSuspension;
       }
-      this.steerForwardDash(opponent, 1 / 60, true);
+      this.steerForwardDash(opponent, SIMULATION_STEP, true);
       if (isCancel) {
         this.comboStep = 0;
         this.comboResetTimer = 1.2;
       }
     } else {
-      const dashDir = inputMagnitude >= 0.1 ? dir.clone().setY(0).normalize() :
+      const dashDir = inputMagnitude >= dashTuning.inputDeadzone ? dir.clone().setY(0).normalize() :
         new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
       this.yaw = lockedOn
         ? targetHeading(this.position, opponent.position, this.yaw)
         : Math.atan2(dashDir.x, dashDir.z);
-      this.velocity.x = dashDir.x * 33 * this.dashSpeedMultiplier;
-      this.velocity.z = dashDir.z * 33 * this.dashSpeedMultiplier;
+      this.velocity.x = dashDir.x * dashTuning.directionalSpeed * this.dashSpeedMultiplier;
+      this.velocity.z = dashDir.z * dashTuning.directionalSpeed * this.dashSpeedMultiplier;
     }
 
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
@@ -1437,7 +1433,7 @@ export class Fighter {
       this.onGround = false;
       this.airSuspendTimer = 0.38;
     }
-    this.steerForwardDash(opponent, 1 / 60, true);
+    this.steerForwardDash(opponent, SIMULATION_STEP, true);
     vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
     vfx.spawnShockwave(this.position, this.config.accentHex, 4.2, 0.30);
     vfx.spawnDashWindRings(this.position, this.yaw, this.config.accentHex);
@@ -1448,7 +1444,7 @@ export class Fighter {
   private canChaseLaunchedTarget(opponent: Fighter): boolean {
     return !opponent.onGround && opponent.invulnTimer <= 0 && opponent.hp > 0 &&
       (opponent.state === 'hitstun' || opponent.state === 'knockdown') &&
-      this.position.distanceToSquared(opponent.position) < AIR_CHASE_RANGE ** 2;
+      this.position.distanceToSquared(opponent.position) < dashTuning.airChaseRange ** 2;
   }
 
   private steerForwardDash(opponent: Fighter, dt: number, starting = false) {
@@ -1462,8 +1458,8 @@ export class Fighter {
     const distance = Math.hypot(x, z);
     const heightGap = opponent.position.y - this.position.y;
     const scale = (this.combatScale + opponent.combatScale) * 0.5;
-    const stopDistance = 1.42 * scale;
-    const baseSpeed = this.switchDashIn ? SWITCH_DASH_TUNING.speed : this.dashPaidCancel ? 38 : 34;
+    const stopDistance = dashTuning.targetGap * scale;
+    const baseSpeed = this.switchDashIn ? SWITCH_DASH_TUNING.speed : this.dashPaidCancel ? dashTuning.cancelSpeed : dashTuning.forwardSpeed;
     const speed = Math.min(baseSpeed * this.dashSpeedMultiplier, Math.max(0, distance - stopDistance) / dt);
     if (distance >= 0.01) {
       this.velocity.x = x / distance * speed;
@@ -1474,27 +1470,27 @@ export class Fighter {
     }
     this.yaw = targetHeading(this.position, opponent.position, this.yaw);
     if (this.dashChasesAir) {
-      const remaining = Math.max(0.055, this.stateTimer);
+      const remaining = Math.max(dashTuning.airChaseMinTimeRemaining, this.stateTimer);
       const desired = heightGap / remaining + opponent.velocity.y;
-      this.velocity.y = THREE.MathUtils.clamp(desired, -36, 38);
+      this.velocity.y = THREE.MathUtils.clamp(desired, dashTuning.airChaseMinVerticalSpeed, dashTuning.airChaseMaxVerticalSpeed);
     }
-    this.dashEntryReady = this.dashPaidCancel && opponent.state !== 'roll' && distance <= Math.min(3.1, this.config.frameData.meleeRange) &&
-      Math.abs(heightGap) <= 1.3 && (!this.dashChasesAir || !this.onGround) && opponent.invulnTimer <= 0;
+    this.dashEntryReady = this.dashPaidCancel && opponent.state !== 'roll' && distance <= Math.min(dashTuning.followupMaxRange, this.config.frameData.meleeRange) &&
+      Math.abs(heightGap) <= dashTuning.followupMaxHeightGap && (!this.dashChasesAir || !this.onGround) && opponent.invulnTimer <= 0;
   }
 
   private tryDefensiveRoll(direction: THREE.Vector3, opponent: Fighter, vfx: VfxManager) {
     const length = Math.hypot(direction.x, direction.z);
-    if (length < 0.1 || !this.onGround || this.hp <= 0) return;
+    if (length < rollTuning.inputDeadzone || !this.onGround || this.hp <= 0) return;
     const toTargetX = opponent.position.x - this.position.x;
     const toTargetZ = opponent.position.z - this.position.z;
     const distance = Math.hypot(toTargetX, toTargetZ);
     const towardTarget = direction.x * toTargetX + direction.z * toTargetZ;
-    if (towardTarget > 0.35 * length * distance) return;
+    if (towardTarget > rollTuning.maxTowardTargetDot * length * distance) return;
     this.rollElapsed = 0;
     this.state = 'roll';
-    this.stateTimer = ROLL_DURATION;
-    this.invulnTimer = 0.1;
-    this.velocity.set(direction.x / length * ROLL_SPEED, 0, direction.z / length * ROLL_SPEED);
+    this.stateTimer = rollTuning.duration;
+    this.invulnTimer = rollTuning.invulnerability;
+    this.velocity.set(direction.x / length * rollTuning.speed, 0, direction.z / length * rollTuning.speed);
     this.yaw = Math.atan2(direction.x, direction.z);
     this.hitsTakenInCombo = 0;
     this.comboRecoveryResetTimer = 0;
@@ -1530,7 +1526,7 @@ export class Fighter {
       (this.dashContactPending || this.dashPaidCancel);
     if (awaitingAttackConfirm || awaitingDashConfirm) {
       const canBuffer = awaitingDashConfirm || this.currentAttackStep?.cancelWindow?.toM1;
-      if (canBuffer) this.bufferComboCancel({ kind: 'm1', route }, awaitingDashConfirm ? DASH_DURATION : this.currentAttackStep?.bufferTime ?? 0.2);
+      if (canBuffer) this.bufferComboCancel({ kind: 'm1', route }, awaitingDashConfirm ? dashTuning.duration : this.currentAttackStep?.bufferTime ?? 0.2);
       return;
     }
     if (!this.canAct() && !isM1Cancel && !canExtendFromSkill && !canExtendFromDash) return;
@@ -3657,8 +3653,8 @@ export class Fighter {
 
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.state === 'roll') {
-      this.rollElapsed = Math.min(ROLL_DURATION, this.rollElapsed + dt);
-      const drag = Math.exp(-2.15 * dt);
+      this.rollElapsed = Math.min(rollTuning.duration, this.rollElapsed + dt);
+      const drag = Math.exp(-rollTuning.dragRate * dt);
       this.velocity.x *= drag;
       this.velocity.z *= drag;
     }
@@ -3985,7 +3981,8 @@ export class Fighter {
     }
     if (opponent && this.state === 'dash' && this.dashTracksTarget) this.steerForwardDash(opponent, dt);
     if (opponent && this.state === 'dash' && this.dashContactPending &&
-      (this.switchDashIn || (this.stateTimer <= DASH_DURATION - 0.035 && this.stateTimer >= 0.04))) {
+      (this.switchDashIn || (this.stateTimer <= dashTuning.duration - dashTuning.offensiveContactDelay &&
+        this.stateTimer >= dashTuning.offensiveContactEndRemaining))) {
       this.resolveOffensiveDash(opponent, vfx, cb, dt);
     }
     this.consumeBufferedCancel(dt, opponent, vfx, cb);
@@ -4064,8 +4061,8 @@ export class Fighter {
 
     // Physics integration: natural gravity, only briefly softened during connected air combos
     if (!this.onGround && !(this.state === 'attack' && this.attackGroundHop && this.attackElapsed < this.attackStartup)) {
-      const gravMult = wings?.gliding ? wings.config.glideGravity : this.airSuspendTimer > 0 ? 0.35 : 1.0;
-      this.velocity.y += GRAVITY * this.gravityMultiplier * gravMult * dt;
+      const gravMult = wings?.gliding ? wings.config.glideGravity : this.airSuspendTimer > 0 ? jumpTuning.suspendedGravityMultiplier : 1.0;
+      this.velocity.y += jumpTuning.gravity * this.gravityMultiplier * gravMult * dt;
       if (wings?.gliding) this.velocity.y = Math.max(this.velocity.y, -wings.config.glideFallSpeed);
     }
     if (opponent && canCollideWithBody) {
@@ -4099,7 +4096,7 @@ export class Fighter {
 
     if (this.state !== 'move' && this.state !== 'dash' && this.state !== 'roll' &&
       !(this.state === 'idle' && this.appliedGroundBrake)) {
-      const drag = this.onGround ? 10 : 2.8;
+      const drag = this.onGround ? locomotionTuning.groundDragRate : locomotionTuning.airDragRate;
       const blend = this.state === 'jump' ? locomotionBlend(drag, dt) : Math.min(1, dt * drag);
       this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, 0, blend);
       this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, 0, blend);
@@ -4223,8 +4220,8 @@ export class Fighter {
     }
     if (result === 'blocked') {
       this.state = 'hitstun';
-      this.stateTimer = 0.24;
-      this.velocity.copy(approach.multiplyScalar(-7));
+      this.stateTimer = dashTuning.blockedRecovery;
+      this.velocity.copy(approach.multiplyScalar(-dashTuning.blockedRecoilSpeed));
     }
   }
 
@@ -4287,7 +4284,7 @@ export class Fighter {
     }
     if (this.quakePressureTimer > 0) this.quakePressureTimer = Math.max(0, this.quakePressureTimer - dt);
     if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
-    if (this.state === 'roll') this.rollElapsed = Math.min(ROLL_DURATION, this.rollElapsed + dt);
+    if (this.state === 'roll') this.rollElapsed = Math.min(rollTuning.duration, this.rollElapsed + dt);
     if (this.grabPhase) this.grabElapsed += dt;
     if (this.state === 'attack') {
       this.attackElapsed = Math.min(this.attackDuration, this.attackElapsed + dt);
@@ -4602,7 +4599,7 @@ export class Fighter {
 
     if (this.state === 'roll') {
       const { body, leftLeg, rightLeg, leftShin, rightShin, leftArm, rightArm } = this.rig;
-      const phase = this.rollElapsed / ROLL_DURATION;
+      const phase = this.rollElapsed / rollTuning.duration;
       const tuck = Math.sin(Math.PI * phase);
       const angle = Math.PI * 2 * phase;
       body.rotation.set(Math.atan2(Math.sin(angle), Math.cos(angle)), 0, 0);
