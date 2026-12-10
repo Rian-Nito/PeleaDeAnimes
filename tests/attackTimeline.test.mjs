@@ -26,6 +26,7 @@ const { LabMovement } = await vite.ssrLoadModule('/src/lab/labMovement.ts');
 const { CharacterMoveHeading } = await vite.ssrLoadModule('/src/combat/combatMovement.ts');
 const { steerLocomotion } = await vite.ssrLoadModule('/src/combat/locomotion.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
+const { meleeContactPoint } = await vite.ssrLoadModule('/src/combat/hitboxes.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
@@ -2355,6 +2356,60 @@ test('M1 antecipado no dash aéreo sai uma vez ao alcançar o alvo e usa seu pr�
   run(match, 36);
   assert.equal(contacts.length, 1);
   assert.equal(contacts[0].blocked, false);
+});
+
+test('reações de contato distinguem lado, projeção aérea, slam e guarda', () => {
+  const pose = (x, y, heavy, guard = false) => {
+    const { attacker, target, vfx, cb } = makeMatch();
+    target.position.y = 1.2;
+    target.onGround = false;
+    target.yaw = 0;
+    if (guard) target.setBlocking(true, false);
+    const result = target.receiveHit(attacker, 50, new Vector3(x, y, -1), heavy, vfx, cb);
+    return { result, pitch: target.rig.body.rotation.x, roll: target.rig.body.rotation.z, knee: target.rig.leftShin.rotation.x };
+  };
+
+  const left = pose(-8, 0, false);
+  const right = pose(8, 0, false);
+  assert.ok(left.roll > 0 && right.roll < 0);
+  const heavy = pose(8, 0, true);
+  const launch = pose(3, 22, true);
+  const slam = pose(3, -26, true);
+  assert.ok(launch.pitch < heavy.pitch && heavy.pitch < right.pitch);
+  assert.ok(slam.pitch > 0 && slam.knee > launch.knee);
+  const guard = pose(8, 0, false, true);
+  assert.equal(guard.result, 'blocked');
+  assert.ok(Math.abs(guard.roll) < Math.abs(right.roll));
+});
+
+test('o efeito de contato desenha a estrela uma vez nos dois lados e respeita flashes reduzidos', () => {
+  const host = new VfxManager(new Scene());
+  const guest = new VfxManager(new Scene());
+  const quiet = new VfxManager(new Scene());
+  quiet.setReduceContactFlashes(true);
+  const point = meleeContactPoint({ shape: 'capsule', range: 3, radius: 0.45, offsetY: 0.82 },
+    new Vector3(0, 0, 0), 0, 1, new Vector3(0.8, 0, 2), 1);
+  assert.equal(point.y, 0.82);
+  assert.ok(Math.abs(point.x - 0.22) < 1e-8);
+  const stars = [];
+  for (const [peer, vfx] of Object.entries({ host, guest, quiet })) {
+    vfx.spawnImpactStar = (pos, color, scale, duration) => stars.push({ peer, point: pos.toArray(), color, scale, duration });
+  }
+  const packets = [];
+  host.onFxSpawn = event => {
+    packets.push(event);
+    for (const remote of [guest, quiet]) {
+      remote.spawnHitSparks(new Vector3(event.x, event.y, event.z), event.color, event.scale, event.pattern, event.duration);
+    }
+  };
+  host.spawnContactSparks(point, 0xffffff, 14, 'slash', true, 0.09);
+  assert.equal(packets.length, 1);
+  assert.equal(stars.length, 2);
+  const { peer: _host, ...hostStar } = stars[0];
+  const { peer: _guest, ...guestStar } = stars[1];
+  assert.deepEqual(guestStar, hostStar);
+  assert.deepEqual(stars.map(star => star.peer).sort(), ['guest', 'host']);
+  for (const vfx of [host, guest, quiet]) vfx.dispose();
 });
 
 test('o defensor pode guardar, dar parry ou desviar após começar o M1 da chegada aérea', () => {

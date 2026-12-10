@@ -635,6 +635,7 @@ export class BattleGame {
     this.reducedEffects = settings.reduceMotion;
     this.hapticsEnabled = settings.haptics;
     this.vfx?.setParticleScale(profile.particleScale);
+    this.vfx?.setReduceContactFlashes(this.reduceFlashes);
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -2278,7 +2279,7 @@ export class BattleGame {
           else if (msg.fx === 'hebi_lightning') this.vfx.spawnHebiLightning(pos, msg.yaw ?? 0, msg.color ?? 0x60dafa, msg.scale ?? 1.25);
           else if (msg.fx === 'kirin_storm') this.vfx.spawnKirinStorm(pos,
             new THREE.Vector3(msg.tx ?? msg.x, msg.ty ?? 0, msg.tz ?? msg.z), msg.duration ?? 1.875, msg.pattern === 1);
-          else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12);
+          else if (msg.fx === 'sparks') this.vfx.spawnHitSparks(pos, msg.color ?? 0x38bdf8, msg.scale ?? 12, msg.pattern, msg.duration);
           else if (msg.fx === 'gyro_spin') this.vfx.spawnGyroSpinStrike(pos, msg.yaw ?? 0, msg.color ?? 0x56d69a, msg.scale ?? 2.1);
           else if (msg.fx === 'slash') this.vfx.spawnSlashArc(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8, msg.scale ?? 2.4, msg.tilt);
           else if (msg.fx === 'cursed_cuts') this.vfx.spawnCursedCuts(pos, msg.yaw ?? 0, msg.scale ?? 4, msg.pattern ?? 0);
@@ -2545,16 +2546,14 @@ export class BattleGame {
     f.velocity.set(s.vx, s.vy, s.vz);
     f.hp = s.hp;
     f.guard = s.guard;
-    if (s.hp < prevHp && !s.isBlocking) {
-      f.hitFlashTimer = 0.075;
-      f.hitRecoilTimer = 0.12;
-    } else if (s.guard < prevGuard && s.isBlocking) {
-      f.blockPulseTimer = 0.14;
-    }
     f.stormGauge = s.stormGauge;
     f.state = s.state;
     f.rollElapsed = s.rollElapsed ?? 0;
     f.onGround = s.onGround;
+    const guardBroken = prevGuard > 0 && s.guard === 0 && !s.isBlocking && s.state === 'hitstun';
+    if (guardBroken) f.playImpactReaction('guardBreak', s.yaw);
+    else if (s.isBlocking && !s.parryWindow && s.guard < prevGuard) f.playImpactReaction('block', s.yaw);
+    else if (!s.isBlocking && s.hp < prevHp) f.playImpactReaction('hit', s.yaw);
     const wasSwitchDash = f.switchDashIn;
     f.switchDashIn = s.switchDashIn === true;
     if (f.switchDashIn && !wasSwitchDash) {
@@ -3025,7 +3024,7 @@ export class BattleGame {
         if (attacker.comboStep < 2) return;
         sound.finisher(attacker.config.finisherTone);
         triggerHaptic(25, this.hapticsEnabled);
-        this.comboCameraHold = 0.32;
+        this.comboCameraHold = CAMERA_FLANK_TUNING.comboCameraHold;
         emitFeel({ finisherSlot: attacker.slotIndex as 0 | 1 });
       },
       onImpactFrame: (duration = 0.07) => {
@@ -4243,13 +4242,13 @@ export class BattleGame {
       const confirmedUltimateCombo = [myFighter, oppFighter].some((fighter) =>
         fighter.state === 'ultimate' && fighter.activeSkillId === 'ultimate_combo' &&
         fighter.skillElapsed >= fighter.skillStartup);
-      const activeExchange = confirmedUltimateCombo ||
-        (myFighter.state === 'attack' && myFighter.comboStep >= 1) ||
-        (oppFighter.state === 'attack' && oppFighter.comboStep >= 1) ||
-        myFighter.switchDashIn || oppFighter.switchDashIn ||
-        myFighter.state === 'hitstun' || oppFighter.state === 'hitstun';
+      const reacting = (fighter: Fighter) => fighter.state === 'hitstun' || fighter.state === 'knockdown' ||
+        (fighter.isBlocking && fighter.blockPulseTimer > 0);
+      const activeExchange = confirmedUltimateCombo || myFighter.switchDashIn || oppFighter.switchDashIn ||
+        reacting(myFighter) || reacting(oppFighter);
       const closeNeutralFlank = this.lockedOn
-        ? 0.42 * (1 - THREE.MathUtils.smoothstep(flatDist, CAMERA_FLANK_TUNING.closeRangeThreshold * 0.7, CAMERA_FLANK_TUNING.closeRangeThreshold * 1.45))
+        ? CAMERA_FLANK_TUNING.closeNeutralWeight *
+          (1 - THREE.MathUtils.smoothstep(flatDist, CAMERA_FLANK_TUNING.closeRangeThreshold * 0.7, CAMERA_FLANK_TUNING.closeRangeThreshold * 1.45))
         : 0;
       const targetBlend = confirmedGrab || (this.lockedOn && this.comboCameraHold > 0) ? 1 :
         this.lockedOn && activeExchange
@@ -4291,7 +4290,9 @@ export class BattleGame {
         this.camSmoothedAirY * THREE.MathUtils.lerp(0.65, 1, sideView);
 
       this._lookTarget.copy(myPosition).lerp(oppPosition, THREE.MathUtils.lerp(0.62, 0.5, sideView));
-      this._lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82;
+      const airBias = activeExchange ? Math.min(CAMERA_FLANK_TUNING.airborneLookBiasLimit,
+        verticalGap * CAMERA_FLANK_TUNING.airborneLookBias) : 0;
+      this._lookTarget.y = 1.85 + this.camSmoothedAirY * 0.82 + airBias;
     } else {
       this.lockCameraHeading = null;
       this.comboCameraBlend = 0;

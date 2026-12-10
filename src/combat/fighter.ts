@@ -6,12 +6,13 @@ import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
 import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef, TowerFighterEffects, UltimateSelection } from '../types';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower, stabilizeRigHips } from '../fighters/models';
 import { applyCharacterDashPose, applyCharacterIdlePose, applyCharacterWalkPose } from '../fighters/locomotionPoses';
+import { applyHitReaction, createHitReaction, type HitReaction, type ImpactResponse } from '../fighters/impactReactions';
 import { animateWhitebeardRig } from '../fighters/whitebeard/animation';
 import { ARENA_RADIUS } from '../rendering/arena';
 import { VfxManager } from '../rendering/vfx';
 import { sound, type ImpactMaterial } from '../engine/audio';
 import { easeInOutCubic, easeOutBack } from '../rendering/techArt';
-import { createHurtbox, hitboxIntersectsFighter, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
+import { createHurtbox, hitboxIntersectsFighter, meleeContactPoint, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
 import { locomotionBlend, LocomotionGait, steerLocomotion, turnLocomotion } from './locomotion';
 import { headingDelta, limitBodyApproach, targetHeading } from './combatMovement';
 import { AttackTimeline, impactPortion, sampleAttackMotion, type ScheduledHit } from './attackTimeline';
@@ -343,6 +344,7 @@ export class Fighter {
   public invulnTimer = 0;
   public hitFlashTimer = 0;
   public hitRecoilTimer = 0;
+  private hitReaction?: HitReaction;
   public blockPulseTimer = 0;
   public zoneTimer = 0;
   public manjiCounterTimer = 0;
@@ -438,6 +440,7 @@ export class Fighter {
   }
 
   public resetForTraining(startPos: THREE.Vector3, opponent: Fighter) {
+    this.clearImpactReaction();
     this.finisherWakeupGrace = 0;
     this.releaseGrabPair();
     this.blockstunTimer = 0;
@@ -1818,6 +1821,8 @@ export class Fighter {
           feelScale: event.definition.feelScale ?? (event.dominant ? 1 : 0.35),
           hitstop: event.definition.hitstop,
           impactSparks: event.definition.impactSparks,
+          contactPoint: meleeContactPoint(attackHitbox, this.position, this.yaw, this.combatScale,
+            opponent.position, opponent.hurtboxScale),
           approachContact: true,
           groundStringBlock: !this.comboAerial && this.onGround ? (isFinisher ? 'end' : 'continue') : undefined,
           groundEnder: isAirGroundFinisher || (isFinisher && this.comboRoute === 'down'),
@@ -3003,6 +3008,7 @@ export class Fighter {
       feelScale?: number;
       hitstop?: number;
       impactSparks?: number;
+      contactPoint?: THREE.Vector3;
       groundEnder?: boolean;
       approachContact?: boolean;
       groundStringBlock?: 'continue' | 'end';
@@ -3073,9 +3079,8 @@ export class Fighter {
     const confirmedWhiff = this.state === 'attack' && this.attackHitDone &&
       this.attackTimeline?.finished && !this.attackConnected && !this.attackTimeline.blocked && this.actionRecovery > 0;
 
-    // Ponto real de contato entre atacante e defensor (evita faíscas travadas no centro do peito)
-    const contactPoint = this.position.clone().add(new THREE.Vector3(0, 1.55 * this.combatScale, 0));
-    if (!hitProperties?.environmental) {
+    const contactPoint = hitProperties?.contactPoint ?? this.position.clone().add(new THREE.Vector3(0, 1.55 * this.combatScale, 0));
+    if (!hitProperties?.contactPoint && !hitProperties?.environmental) {
       const toAttacker = attacker.position.clone().sub(this.position);
       const dist = toAttacker.length();
       if (dist > 0.05) {
@@ -3086,8 +3091,6 @@ export class Fighter {
     // Check Perfect Parry (blocking within 0.15s / 9 frames of impact — skill-based!)
     if (this.isBlocking && !unblockable) {
       if (this.isParryWindowActive()) {
-        sound.parry();
-        sound.announce('parry');
         this.parryCooldown = 0;
     this.pushblockCooldown = 0; // Rewarding skill: successful parry allows chaining into next parry!
         if (this.earnsStorm) {
@@ -3105,7 +3108,7 @@ export class Fighter {
         }
 
         vfx.spawnShockwave(contactPoint, 0xfacc15, 8.5, 0.42);
-        vfx.spawnHitSparks(contactPoint, 0xfacc15, 22);
+        vfx.spawnContactSparks(contactPoint, 0xfacc15, 22, 'parry');
         cb.onFovKick(11);
         cb.onHitstop(0.11);
         cb.onShake(0.35);
@@ -3143,8 +3146,7 @@ export class Fighter {
           attacker.comboStep = 0;
           attacker.comboResetTimer = 0;
         }
-        sound.guardBreak();
-        sound.announce('guard_break');
+        this.playImpactReaction('guardBreak');
         vfx.spawnShockwave(contactPoint, 0xef4444, 7.5, 0.42);
         cb.onFovKick(11);
         cb.onHitstop(0.13);
@@ -3153,8 +3155,7 @@ export class Fighter {
         attacker.addSpiralPower(1, cb);
         attacker.activateQuakePressure(6.0, cb);
       } else {
-        this.blockPulseTimer = 0.14;
-        sound.block();
+        this.playImpactReaction('block');
         cb.onHitstop(isHeavy ? 0.075 : 0.045);
         cb.onShake(isHeavy ? 0.24 : 0.12);
         if (punishesAttacker && attacker.state === 'attack' && hitProperties?.groundStringBlock !== 'continue') {
@@ -3173,7 +3174,9 @@ export class Fighter {
           attacker.attackHitDone = true;
         }
       }
-      vfx.spawnHitSparks(contactPoint, 0x7dd3fc, isHeavy ? 14 : 9);
+      const guardBroke = this.guard <= 0;
+      vfx.spawnContactSparks(contactPoint, guardBroke ? 0xef4444 : 0x7dd3fc, isHeavy ? 14 : 9,
+        guardBroke ? 'guardBreak' : 'guard', isHeavy);
       if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
         result: 'block', damage: chip, guardDamage: guardBefore - Math.max(0, this.guard), ...hitProperties?.labTiming,
       });
@@ -3235,8 +3238,6 @@ export class Fighter {
       attacker.activateQuakePressure(6.0, cb);
     }
     this.hp = Math.max(0, this.hp - finalDamage);
-    this.hitFlashTimer = 0.075;
-    this.hitRecoilTimer = 0.12;
     if (this.hp === 0) this.insightRemaining = 0;
     this.groundSlamPending = false;
     this.isBlocking = false;
@@ -3287,6 +3288,8 @@ export class Fighter {
       if (this.resistsControl) this.stateTimer = Math.min(BOSS_CONTROL_MAX_HITSTUN, this.stateTimer);
     }
 
+    this.playImpactReaction('hit');
+
     // Cadência ABA / Hinokami 2: atacante ganha ~2x mais que o defensor; Ultimates não geram barra
     // Ganho proporcional ao dano (48 DMG = 1.0x): equilibra personagens lentos/pesados (Barba Branca) com combos rápidos
     if (hitProperties?.throwRelease) {
@@ -3314,17 +3317,6 @@ export class Fighter {
     const m1StepIdx = attacker.state === 'attack' && attacker.comboStep >= 1 && attacker.comboStep <= 4
       ? attacker.comboStep - 1
       : -1;
-    vfx.spawnHitSparks(
-      contactPoint,
-      attacker.config.accentHex,
-      hitProperties?.impactSparks ?? (isHeavy || isHeavyBrawlerHit ? 16 : 11)
-    );
-    if (!hitProperties?.environmental) {
-      const starScale = m1StepIdx >= 0
-        ? [0.85, 0.95, 1.15, 1.48][m1StepIdx] * Math.max(0.75, feelScale) * (budget?.dominant === false ? 0.68 : 1)
-        : (isHeavy || isHeavyBrawlerHit ? 1.35 : 0.95);
-      vfx.spawnImpactStar(contactPoint, attacker.config.accentHex, starScale, M1_FEEL_TUNING.impactStarDuration);
-    }
     if (m1StepIdx >= 0) {
       const tunedHitstop = Math.max(hitProperties?.hitstop ?? 0, M1_FEEL_TUNING.hitstopByStep[m1StepIdx] * feelScale * subHitScale);
       const tunedShake = Math.max(M1_FEEL_TUNING.shakeByStep[m1StepIdx] * feelScale * subHitScale, isHeavyBrawlerHit ? 0.32 * feelScale : 0);
@@ -3363,7 +3355,10 @@ export class Fighter {
     if (attacker.config.id === 'itadori' && attacker.m1Awakened && attacker.state === 'attack') {
       vfx.spawnCursedCuts(contactPoint, attacker.yaw, isHeavy ? 3.2 : 2.1, isHeavy ? 1 : 0);
     }
-    sound.impact(impactMaterial, isHeavy || isHeavyBrawlerHit, attacker.state === 'attack' ? attacker.comboStep : 0);
+    const heavyContact = isHeavy || isHeavyBrawlerHit;
+    vfx.spawnContactSparks(contactPoint, attacker.config.accentHex,
+      hitProperties?.impactSparks ?? (heavyContact ? 16 : 11), impactMaterial, heavyContact,
+      hitProperties?.environmental ? undefined : M1_FEEL_TUNING.impactStarDuration, m1StepIdx + 1);
     if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
       result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
     });
@@ -3450,6 +3445,7 @@ export class Fighter {
   }
 
   public resetForSwitchOut() {
+    this.clearImpactReaction();
     this.clearAssistAction();
     this.releaseGrabPair();
     this.state = 'idle';
@@ -4512,6 +4508,25 @@ export class Fighter {
     root.visible = true;
   }
 
+  public playImpactReaction(response: ImpactResponse, yaw = this.yaw) {
+    this.hitReaction = createHitReaction(response, this.velocity, yaw, this.state);
+    this.hitRecoilTimer = this.hitReaction.duration;
+    if (response === 'hit') this.hitFlashTimer = M1_FEEL_TUNING.hitFlashSeconds;
+    if (response === 'block') this.blockPulseTimer = this.hitReaction.duration;
+    this.updateCombatReadabilityVisuals(0);
+    if ((this.state === 'hitstun' || this.state === 'block' || this.state === 'knockdown') &&
+      !(this.state === 'knockdown' && this.onGround)) {
+      applyHitReaction(this.rig, this.hitReaction, this.hitRecoilTimer, this.onGround, 0);
+    }
+  }
+
+  private clearImpactReaction() {
+    this.hitReaction = undefined;
+    this.hitRecoilTimer = 0;
+    this.hitFlashTimer = 0;
+    this.blockPulseTimer = 0;
+  }
+
   private updateCombatReadabilityVisuals(dt: number) {
     // 1. Hit Flash branco curto no defensor (respeita reduceFlashes)
     const shouldFlash = this.hitFlashTimer > 0 && !this.reduceFlashes;
@@ -4530,19 +4545,13 @@ export class Fighter {
               lit.userData.__origEmissiveIntensity = lit.emissiveIntensity ?? 1;
             }
             lit.emissive.setHex(0xffffff);
-            if ('emissiveIntensity' in lit) lit.emissiveIntensity = 0.65;
+            if ('emissiveIntensity' in lit) lit.emissiveIntensity = M1_FEEL_TUNING.hitFlashIntensity;
           } else if (lit.userData.__origEmissiveHex !== undefined) {
             lit.emissive.setHex(lit.userData.__origEmissiveHex as number);
             if ('emissiveIntensity' in lit) lit.emissiveIntensity = lit.userData.__origEmissiveIntensity as number;
           }
         }
       });
-    }
-
-    // 2. Recoil corporal nítido no impacto
-    if (this.hitRecoilTimer > 0 && (this.state === 'hitstun' || this.state === 'knockdown')) {
-      const recoil = Math.min(1, this.hitRecoilTimer / 0.12);
-      this.rig.body.rotation.x = THREE.MathUtils.lerp(this.rig.body.rotation.x, -0.34 * recoil, Math.min(1, dt * 28));
     }
 
     // 3. Escudo 3D (Bloqueio crítico <= 25%, pulso de bloqueio, Invulnerabilidade, Super Armor e Contra-Ataque)
@@ -4563,7 +4572,7 @@ export class Fighter {
         } else if (this.blockPulseTimer > 0) {
           const t = this.blockPulseTimer / 0.14;
           shieldMat.color.setHex(0x7dd3fc);
-          shieldMat.opacity = 0.32 + t * 0.28;
+          shieldMat.opacity = M1_FEEL_TUNING.guardPulseBaseOpacity + t * M1_FEEL_TUNING.guardPulsePeakAddition;
           this.guardShield.scale.setScalar(1.0 + t * 0.14);
         } else {
           shieldMat.color.setHex(0x38bdf8);
@@ -4783,7 +4792,8 @@ export class Fighter {
       body.position.y = THREE.MathUtils.lerp(body.position.y, 0.28, floorLerp);
       body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -1.5, floorLerp);
       body.rotation.y = THREE.MathUtils.lerp(body.rotation.y, 0, floorLerp);
-      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0.06, floorLerp);
+      const roll = this.hitReaction ? this.hitReaction.side * this.hitRecoilTimer * 1.55 : 0;
+      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, 0.06 - roll, floorLerp);
       leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, 0.25, floorLerp);
       rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, 0.35, floorLerp);
       leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.2, floorLerp);
@@ -4833,6 +4843,16 @@ export class Fighter {
       return;
     }
 
+    if (this.state === 'hitstun' || this.state === 'knockdown' ||
+      (this.state === 'block' && this.hitReaction?.kind === 'block' && this.hitRecoilTimer > 0)) {
+      const reaction = this.hitReaction && this.hitRecoilTimer > 0
+        ? this.hitReaction
+        : createHitReaction(this.guard <= 0 && this.state === 'hitstun' ? 'guardBreak' : 'hit',
+          this.velocity, this.yaw, this.state);
+      applyHitReaction(this.rig, reaction, this.hitRecoilTimer, this.onGround, dt);
+      return;
+    }
+
     const isWhitebeard = this.config.id === 'whitebeard';
     const gait = this.onGround && (this.state === 'move' || this.state === 'idle')
       ? this.locomotionGait.sample(this.velocity, this.yaw, this.config.moveSpeed, isWhitebeard ? 8.4 : 14, dt)
@@ -4860,7 +4880,7 @@ export class Fighter {
         },
         dt
       );
-      stabilizeRigHips(this.rig, this.state !== 'knockdown');
+      stabilizeRigHips(this.rig, true);
       return;
     }
     const targetBodyY = this.config.id === 'gojo' && this.awakened ? 0.35 + Math.sin(t * 4) * 0.12 : 0;
@@ -5091,24 +5111,10 @@ export class Fighter {
       leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.88, guardSnap);
       rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 0.38, guardSnap);
       rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.68, guardSnap);
-    } else if (this.state === 'hitstun' || this.state === 'knockdown') {
-      const down = this.state === 'knockdown';
-      const sin = Math.sin(this.yaw);
-      const cos = Math.cos(this.yaw);
-      const side = THREE.MathUtils.clamp((this.velocity.x * cos - this.velocity.z * sin) / 15, -1, 1);
-      const lift = THREE.MathUtils.clamp(this.velocity.y / 22, -1, 1);
-      body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, (down ? -0.95 : -0.45) - 0.24 * lift, lerp);
-      body.rotation.z = THREE.MathUtils.lerp(body.rotation.z, -0.42 * side, lerp);
-      leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.6 - 0.62 * Math.max(0, side), lerp);
-      rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.6 - 0.62 * Math.max(0, -side), lerp);
-      leftForearm.rotation.x = THREE.MathUtils.lerp(leftForearm.rotation.x, -0.3, lerp);
-      rightForearm.rotation.x = THREE.MathUtils.lerp(rightForearm.rotation.x, -0.3, lerp);
-      leftShin.rotation.x = THREE.MathUtils.lerp(leftShin.rotation.x, 0.5, lerp);
-      rightShin.rotation.x = THREE.MathUtils.lerp(rightShin.rotation.x, 0.5, lerp);
     } else {
       applyCharacterIdlePose(this.rig, locoCtx);
     }
 
-    stabilizeRigHips(this.rig, this.state !== 'knockdown');
+    stabilizeRigHips(this.rig, true);
   }
 }

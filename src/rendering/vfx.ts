@@ -70,9 +70,14 @@ export interface Projectile {
   blast?: { innerRadius: number; outerRadius: number; outerDamage: number; hitTargets?: Set<Fighter> };
 }
 
+const CONTACT_SPARK_CUES = ['blunt', 'slash', 'drill', 'elemental', 'spin', 'guard', 'guardBreak', 'parry'] as const;
+type ContactSparkCue = typeof CONTACT_SPARK_CUES[number];
+const CONTACT_SPARK_M1_SIZE = [0.88, 0.98, 1.16, 1.40] as const;
+
 export class VfxManager {
   private scene: THREE.Scene;
   private particleScale = 1;
+  private reduceContactFlashes = false;
   private items: VfxItem[] = [];
   public projectiles: Projectile[] = [];
   public onFxSpawn?: (payload: FxEventPayload) => void;
@@ -96,6 +101,10 @@ export class VfxManager {
       this.scene.add(light);
       this.lightPool.push({ light, age: 1, maxAge: 1, peakIntensity: 0 });
     }
+  }
+
+  public setReduceContactFlashes(reduce: boolean) {
+    this.reduceContactFlashes = reduce;
   }
 
   public setParticleScale(scale: number) {
@@ -460,10 +469,22 @@ export class VfxManager {
     });
   }
 
-  public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10) {
+  public spawnContactSparks(
+    pos: THREE.Vector3, color: number, count: number, cue: ContactSparkCue, heavy = false, starDuration?: number, comboStep = 0,
+  ) {
+    const variant = comboStep * 2 + Number(heavy);
+    const pattern = CONTACT_SPARK_CUES.indexOf(cue) + CONTACT_SPARK_CUES.length * variant;
+    this.spawnHitSparks(pos, color, count, pattern, starDuration);
+  }
+
+  public spawnHitSparks(pos: THREE.Vector3, color: number, count = 10, pattern?: number, starDuration?: number) {
     const originalCount = Math.max(0, Math.floor(count));
     if (originalCount === 0) return;
-    this.emitFx({ fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: originalCount });
+    const event: FxEventPayload = { fx: 'sparks', x: pos.x, y: pos.y, z: pos.z, color, scale: originalCount };
+    if (pattern !== undefined) event.pattern = pattern;
+    if (starDuration !== undefined) event.duration = starDuration;
+    this.emitFx(event);
+    if (pattern !== undefined) this.playContactSpark(pos, color, originalCount, pattern, starDuration);
     const scaledCount = Math.max(2, Math.round(originalCount * this.particleScale));
     const index = this.sparkPool.findIndex((burst) => burst.capacity >= scaledCount);
     const burst = index >= 0
@@ -484,7 +505,29 @@ export class VfxManager {
     });
   }
 
-  /** Estrela de impacto anime (4 pontas branco-ouro + raios diagonais) estilo Hinokami Chronicles 2. */
+  private playContactSpark(pos: THREE.Vector3, color: number, count: number, pattern: number, starDuration?: number) {
+    const variant = Math.floor(pattern / CONTACT_SPARK_CUES.length);
+    const cue = CONTACT_SPARK_CUES[pattern % CONTACT_SPARK_CUES.length];
+    const heavy = variant % 2 === 1;
+    const comboStep = Math.floor(variant / 2);
+    if (cue === undefined) return;
+    if (cue === 'guard') sound.block();
+    else if (cue === 'guardBreak') {
+      sound.guardBreak();
+      sound.announce('guard_break');
+    } else if (cue === 'parry') {
+      sound.parry();
+      sound.announce('parry');
+    } else sound.impact(cue, heavy, comboStep);
+
+    if (!this.reduceContactFlashes && starDuration !== undefined && starDuration > 0) {
+      const size = CONTACT_SPARK_M1_SIZE[comboStep - 1] ?? (heavy ? 1.35 : 0.95);
+      const scale = size * THREE.MathUtils.clamp(count / 11, 0.68, 1.06);
+      this.spawnImpactStar(pos, color, scale, starDuration);
+    }
+  }
+
+  /** Estrela de impacto anime com núcleo claro e raios diagonais. */
   public spawnImpactStar(pos: THREE.Vector3, color = 0xfde047, scale = 1.0, duration = 0.09) {
     const group = new THREE.Group();
     group.position.copy(pos);

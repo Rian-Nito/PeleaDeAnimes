@@ -143,6 +143,34 @@ export function hitboxIntersectsFighter(
   return segmentDistanceSquared(start, end, hurtbox.start, hurtbox.end) <= radius * radius;
 }
 
+/** Visual contact on the defender's capsule, after an authored hitbox resolves. */
+export function meleeContactPoint(
+  hitbox: HitboxDefinition,
+  attacker: THREE.Vector3,
+  yaw: number,
+  attackerScale: number,
+  defender: THREE.Vector3,
+  defenderScale: number,
+): THREE.Vector3 {
+  const axis = attacker.clone();
+  axis.y += hitbox.offsetY ?? 1.25 * attackerScale;
+  if (hitbox.shape === 'capsule') {
+    const forwardX = Math.sin(yaw);
+    const forwardZ = Math.cos(yaw);
+    const start = 0.6 * attackerScale;
+    const projection = (defender.x - attacker.x) * forwardX + (defender.z - attacker.z) * forwardZ;
+    const reach = THREE.MathUtils.clamp(projection, Math.min(start, hitbox.range), Math.max(start, hitbox.range));
+    axis.x += forwardX * reach;
+    axis.z += forwardZ * reach;
+  }
+
+  const hurtbox = createHurtbox(defender, defenderScale);
+  const contact = defender.clone();
+  contact.y = THREE.MathUtils.clamp(axis.y, hurtbox.start.y, hurtbox.end.y);
+  const offset = axis.sub(contact).clampLength(0, hurtbox.radius);
+  return contact.add(offset);
+}
+
 export function sweptHitboxIntersectsFighter(
   start: THREE.Vector3,
   end: THREE.Vector3,

@@ -121,13 +121,18 @@ export const M1_FEEL_TUNING = {
   fovKickByStep: [1.5, 1.5, 2.5, 5.0] as readonly [number, number, number, number],
   shakeByStep: [0.10, 0.12, 0.18, 0.30] as readonly [number, number, number, number],
   hitFlashSeconds: 0.075,
-  hitRecoilSeconds: 0.14,
+  hitFlashIntensity: 0.24,
+  guardPulseBaseOpacity: 0.23,
+  guardPulsePeakAddition: 0.18,
   impactStarDuration: 0.09,
 } as const;
 
 export const CAMERA_FLANK_TUNING = {
   closeRangeThreshold: 6.5,
-  comboCameraHold: 0.55,
+  closeNeutralWeight: 0.25,
+  comboCameraHold: 0.32,
+  airborneLookBias: 0.16,
+  airborneLookBiasLimit: 0.85,
   closeFlankOffset: 3.1,
   closePullIn: 0.65,
 } as const;
