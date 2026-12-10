@@ -337,7 +337,7 @@ test('Sasuke connects four stages and branches into all three directional finish
   }
 });
 
-function startSasukeStage(match, stage, route = 'neutral') {
+function startGroundM1Stage(match, stage, route = 'neutral') {
   const { attacker, target, vfx, cb } = match;
   attacker.attackM1(target, vfx, cb);
   for (let frame = 0; frame < 220 && attacker.comboStep !== stage; frame++) {
@@ -356,7 +356,7 @@ test('Sasuke converts on each rival, at body contact and against the arena rim',
       const targetZ = arenaRim ? target.arenaRadius - 0.23 : distance;
       target.position.z = targetZ;
       attacker.position.z = targetZ - distance;
-      startSasukeStage(match, 4, 'down');
+      startGroundM1Stage(match, 4, 'down');
       run(match, 37);
       const label = `${rival} / ${arenaRim ? 'rim' : 'close'}`;
       assert.equal(contacts.length, 10, label);
@@ -417,7 +417,7 @@ test('Sasuke launch and slam require clean opening contacts, and a vanished targ
   for (const route of ['up', 'down']) {
     const match = makeMatch(undefined, route, true, 'sasuke');
     const { attacker, target, contacts } = match;
-    startSasukeStage(match, 4, route);
+    startGroundM1Stage(match, 4, route);
     target.state = 'idle';
     target.stateTimer = 0;
     target.setBlocking(true, false);
@@ -431,7 +431,7 @@ test('Sasuke launch and slam require clean opening contacts, and a vanished targ
   }
   const match = makeMatch(undefined, 'up', true, 'sasuke');
   const { attacker, target, vfx, cb } = match;
-  startSasukeStage(match, 4, 'up');
+  startGroundM1Stage(match, 4, 'up');
   for (let frame = 0; frame < 60 && !attacker.canComboCancel('dash'); frame++) match.step();
   assert.equal(attacker.canComboCancel('dash'), true);
   attacker.stormGauge = 20;
@@ -444,7 +444,7 @@ test('Sasuke launch and slam require clean opening contacts, and a vanished targ
 test('Sasuke cannot loop a grounded finisher into fresh M1s while the defender has no control', () => {
   const match = makeMatch(undefined, 'down', true, 'sasuke');
   const { attacker, target, vfx, cb, contacts } = match;
-  startSasukeStage(match, 4, 'down');
+  startGroundM1Stage(match, 4, 'down');
   run(match, 39);
   assert.equal(contacts.length, 10);
   for (let frames = 0; frames < 120 && !target.canAct(); frames++) {
@@ -726,7 +726,7 @@ test('Hebi Sharingan Punish links Predictive Slash, Uchiha Flow, buffered Quick 
   attacker.setBlocking(true);
   assert.equal(attacker.receiveHit(target, 48, new Vector3(), false, vfx, cb), 'parried');
   attacker.setBlocking(false);
-  startSasukeStage(match, 2);
+  startGroundM1Stage(match, 2);
   run(match, 30);
   assert.equal(attacker.useSkill(0, target, vfx, cb, true), true);
   assert.equal(attacker.pendingCancelKind, 'skill');
@@ -820,7 +820,7 @@ test('Hebi Shuriken reaches its contact cap at medium range and lands both centr
 test('Hebi Shuriken resumes the third M1 after a confirmed conversion from Uchiha Flow', () => {
   const match = makeMatch(undefined, 'neutral', true, 'sasuke');
   const { attacker, target, vfx, cb, contacts } = match;
-  startSasukeStage(match, 2);
+  startGroundM1Stage(match, 2);
   for (let frame = 0; frame < 63 && !attacker.canComboCancel('skill'); frame++) match.step();
   assert.equal(attacker.useSkill(1, target, vfx, cb), true);
   const stepProjectiles = projectileTick(match);
@@ -1059,7 +1059,7 @@ test('Hebi Kirin can use the nominal startup from a clean M1 cancel', () => {
   const match = makeMatch(undefined, 'neutral', true, 'sasuke');
   awakenHebi(match);
   const { attacker, target, vfx, cb } = match;
-  startSasukeStage(match, 2);
+  startGroundM1Stage(match, 2);
   for (let i = 0; i < 75 && !attacker.canComboCancel('ultimate'); i++) match.step();
   assert.equal(attacker.canComboCancel('ultimate'), true);
   assert.equal(attacker.activateUltimate(target, vfx, cb, 'maximum'), true);
@@ -1074,7 +1074,7 @@ test('Hebi can convert confirmed Shuriken recovery into Manda', () => {
   const match = makeMatch(undefined, 'neutral', true, 'sasuke');
   const { attacker, target, vfx, cb, contacts } = match;
   attacker.stormGauge = 100;
-  startSasukeStage(match, 2);
+  startGroundM1Stage(match, 2);
   for (let i = 0; i < 63 && !attacker.canComboCancel('skill'); i++) match.step();
   assert.equal(attacker.useSkill(1, target, vfx, cb), true);
   const stepProjectiles = projectileTick(match);
@@ -1416,7 +1416,7 @@ test('Hebi awakened M1 has 12/11/12 contacts and Cursed Ascension uses the Wing 
     const match = makeMatch(undefined, 'neutral', true, 'sasuke');
     const { attacker, target, vfx, cb, contacts } = match;
     awakenHebi(match);
-    startSasukeStage(match, 4, route);
+    startGroundM1Stage(match, 4, route);
     const expected = route === 'up' ? 11 : 12;
     for (let i = 0; i < 70 && contacts.length < expected; i++) match.step();
     assert.equal(contacts.length, expected, route);
@@ -1689,7 +1689,7 @@ test('Hebi awakened Skill Cancels convert Dark Lightning Dance into Onyx or Pred
     const match = makeMatch(undefined, 'neutral', true, 'sasuke');
     const { attacker, target, cb, vfx, contacts } = match;
     awakenHebi(match);
-    startSasukeStage(match, 3);
+    startGroundM1Stage(match, 3);
     for (let frame = 0; frame < 95 && !attacker.canComboCancel('skill'); frame++) match.step();
     assert.equal(contacts.length, 10);
     assert.equal(attacker.useSkill(slot, target, vfx, cb), true);
@@ -1708,7 +1708,7 @@ test('Hebi Cursed Ascension links Wing Dash into Air M1 and airborne Onyx withou
   const match = makeMatch(undefined, 'neutral', true, 'sasuke');
   const { attacker, target, vfx, cb, contacts } = match;
   awakenHebi(match);
-  startSasukeStage(match, 4, 'up');
+  startGroundM1Stage(match, 4, 'up');
   for (let i = 0; i < 45 && !attacker.canComboCancel('dash'); i++) match.step();
   const stormBeforeDash = attacker.stormGauge;
   assert.equal(stormBeforeDash, 0);
@@ -1757,7 +1757,7 @@ test('Hebi M1 emits Sharingan, heel impact and Raiton effects through the shared
   const effects = [];
   vfx.onFxSpawn = effect => effects.push(effect);
   attacker.insightRemaining = 3;
-  startSasukeStage(match, 3);
+  startGroundM1Stage(match, 3);
   run(match, 30);
   assert.ok(effects.some(effect => effect.fx === 'slash' && effect.color === 0xff5364));
   assert.ok(effects.some(effect => effect.fx === 'shockwave' && effect.scale === 1.8));
@@ -2773,6 +2773,7 @@ test('Gojo buffers Shift after the rising kick and links an aerial M1 without pa
   assert.equal(attacker.comboStep, 4);
   attacker.dash(new Vector3(), target, vfx, cb);
   assert.equal(attacker.pendingCancelKind, 'dash');
+  attacker.attackM1(target, vfx, cb);
   for (let frame = 0; frame < 40 && attacker.state !== 'dash'; frame++) match.step();
   assert.deepEqual(names, ['Chute Ascendente']);
   assert.equal(attacker.state, 'dash');
@@ -2785,12 +2786,74 @@ test('Gojo buffers Shift after the rising kick and links an aerial M1 without pa
   }
   assert.equal(contacts.length, 8);
   assert.equal(attacker.onGround, false);
-  for (let frame = 0; frame < 45 && names.length < 2; frame++) {
-    if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb);
-    match.step();
-  }
+  for (let frame = 0; frame < 45 && names.length < 2; frame++) match.step();
+  assert.equal(contacts.length, 9);
   assert.deepEqual(names, ['Chute Ascendente', 'Repulsão Descendente']);
   assert.ok(target.velocity.y < 0 || target.onGround);
+});
+
+test('Gojo can chase late and link the second M1 during the first aerial attack recovery', () => {
+  for (const delay of [21, 30]) {
+    const match = makeMatch(undefined, 'up', true, 'gojo');
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.stormGauge = 40;
+    startGroundM1Stage(match, 4, 'up');
+    for (let frame = 0; frame < 50 && target.state !== 'knockdown'; frame++) match.step();
+    assert.equal(contacts.length, 7);
+    run(match, delay);
+    assert.equal(attacker.state, delay === 21 ? 'attack' : 'idle');
+    const stormBefore = attacker.stormGauge;
+    attacker.dash(new Vector3(), target, vfx, cb);
+    assert.equal(attacker.state, 'dash');
+    assert.equal(stormBefore - attacker.stormGauge, 10);
+    attacker.attackM1(target, vfx, cb);
+    for (let frame = 0; frame < 40 && contacts.length < 8; frame++) match.step();
+    assert.equal(contacts.length, 8);
+    assert.equal(attacker.comboAerial, true);
+    run(match, 12);
+    attacker.attackM1(target, vfx, cb);
+    assert.equal(attacker.comboStep, 2);
+    run(match, 30);
+    assert.equal(contacts.length, 9);
+  }
+});
+
+test('Itadori can finish the aerial route after recovering from the first M1 if the target is still reeling', () => {
+  const match = makeMatch(undefined, 'up', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 40;
+  startGroundM1Stage(match, 4, 'up');
+  attacker.dash(new Vector3(), target, vfx, cb);
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 90 && (!attacker.comboAerial || !attacker.attackConnected); frame++) match.step();
+  assert.equal(attacker.comboAerial, true);
+  assert.equal(attacker.comboStep, 1);
+  const hitsBefore = contacts.length;
+  run(match, 12);
+  assert.equal(attacker.state, 'jump');
+  assert.equal(target.canAct(), false);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.comboStep, 2);
+  run(match, 30);
+  assert.equal(contacts.length, hitsBefore + 1);
+});
+
+test('a launch chase drops the buffered attack when the defender recovers before arrival', () => {
+  const match = makeMatch(undefined, 'up', true, 'simon');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.stormGauge = 40;
+  startGroundM1Stage(match, 4, 'up');
+  for (let frame = 0; frame < 50 && target.state !== 'knockdown'; frame++) match.step();
+  const launcherHits = contacts.length;
+  run(match, 30);
+  attacker.dash(new Vector3(), target, vfx, cb);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.pendingCancelKind, 'm1');
+  run(match, 28);
+  assert.equal(attacker.pendingCancelKind, undefined);
+  assert.equal(target.canAct(), true);
+  assert.ok(attacker.velocity.y <= 0);
+  assert.equal(contacts.length, launcherHits);
 });
 
 test('every roster launcher accepts buffered Shift and two airborne M1 inputs', () => {

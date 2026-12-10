@@ -79,9 +79,10 @@ const RAW_ULTIMATE_REACTION_TIME = 0.12;
 const { dash: dashTuning, jump: jumpTuning, roll: rollTuning, locomotion: locomotionTuning } = MOVEMENT_TUNING;
 
 type CancelIntent =
-  | { kind: 'm1'; route: ComboRoute; lockedOn: boolean }
+  | { kind: 'm1'; route: ComboRoute; lockedOn: boolean; aerialSecondLockedOn?: boolean }
   | { kind: 'skill'; slot: number; hold: boolean; pressedAt: number }
-  | { kind: 'dash'; direction: THREE.Vector3; lateral: number; lockedOn: boolean; forward: boolean }
+  | { kind: 'dash'; direction: THREE.Vector3; lateral: number; lockedOn: boolean; forward: boolean;
+      followup?: { route: ComboRoute; lockedOn: boolean } }
   | { kind: 'assist' }
   | { kind: 'ultimate'; selection: UltimateSelection };
 
@@ -318,6 +319,7 @@ export class Fighter {
   private dashTracksTarget = false;
   private dashChasesAir = false;
   private dashRequiresAirborneTarget = false;
+  private aerialM1FromLauncher = false;
   private dashPaidCancel = false;
   private dashEntryReady = false;
   private dashFeel?: { lastPoint: THREE.Vector3; trailsLeft: number; arrived: boolean };
@@ -1125,11 +1127,37 @@ export class Fighter {
     return anchor + delay;
   }
 
+  private hasConfirmedLauncher(): boolean {
+    const window = this.currentAttackStep?.cancelWindow;
+    return window?.dashRequiresAirborneTarget === true && this.attackConnected &&
+      this.attackTimeline?.lastConfirmedEvent === window.afterEvent && !this.attackTimeline?.lastContactBlocked;
+  }
+
+  private attackCancelClosing(target: CancelIntent['kind'] | 'jump' | 'awakening', opensAt: number, duration: number): number {
+    const closesAt = opensAt + duration;
+    const chainTarget = this.m1ChainTarget;
+    if (!chainTarget || !this.canChaseLaunchedTarget(chainTarget)) return closesAt;
+    if ((target === 'dash' && this.hasConfirmedLauncher()) ||
+      (target === 'm1' && this.comboAerial && this.comboStep === 1 && this.attackConnected && !this.attackTimeline?.lastContactBlocked)) {
+      return Math.max(closesAt, this.attackDuration);
+    }
+    return closesAt;
+  }
+
   public canComboCancel(target: CancelIntent['kind'] | 'jump' | 'awakening', opponent?: Fighter): boolean {
     if (this.hp <= 0 || this.gyro?.guiding) return false;
     if (this.state === 'dash') {
       return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady ||
         (opponent !== undefined && this.canStartAirDashM1(opponent)));
+    }
+    if (this.state === 'jump') {
+      const chainTarget = opponent ?? this.m1ChainTarget;
+      if (target !== 'm1' || !this.aerialM1FromLauncher || !this.comboAerial || this.comboStep !== 1 ||
+        this.onGround || !this.attackConnected || !chainTarget || this.m1ChainTarget !== chainTarget ||
+        !this.canChaseLaunchedTarget(chainTarget)) return false;
+      return Math.hypot(this.position.x - chainTarget.position.x, this.position.z - chainTarget.position.z) <=
+        Math.min(dashTuning.followupMaxRange, this.config.frameData.meleeRange) &&
+        Math.abs(this.position.y - chainTarget.position.y) <= dashTuning.followupMaxHeightGap;
     }
     if (this.state === 'skill') {
       if (target === 'assist') return false;
@@ -1147,7 +1175,7 @@ export class Fighter {
     if (this.state !== 'attack' || !window) return false;
     const opensAt = this.attackCancelOpening(target);
     if (opensAt === undefined || this.attackElapsed + 1e-8 < opensAt ||
-      this.attackElapsed > opensAt + window.duration + 1e-8) return false;
+      this.attackElapsed > this.attackCancelClosing(target, opensAt, window.duration) + 1e-8) return false;
     const timeline = this.attackTimeline;
     if (window.afterConfirmedEvent && timeline?.lastConfirmedEvent !== window.afterEvent) return false;
     const cleanConfirm = this.attackConnected && !timeline?.lastContactBlocked;
@@ -1162,7 +1190,7 @@ export class Fighter {
     if (this.state === 'attack') {
       const window = this.currentAttackStep?.cancelWindow;
       const opensAt = this.attackCancelOpening(intent.kind);
-      if (!window || opensAt === undefined || this.attackElapsed > opensAt + window.duration + 1e-8) return false;
+      if (!window || opensAt === undefined || this.attackElapsed > this.attackCancelClosing(intent.kind, opensAt, window.duration) + 1e-8) return false;
       if (window.afterEvent !== undefined) {
         const waitForOpening = opensAt - this.attackElapsed + SIMULATION_STEP;
         duration = Math.max(duration, Math.min(duration + COMBO_TUNING.authoredCancelBufferGrace, waitForOpening));
@@ -1185,7 +1213,7 @@ export class Fighter {
     const window = this.currentAttackStep?.cancelWindow;
     if (pending.remaining < -1e-8 || (pending.state === 'dash' && pending.remaining <= 1e-8) || pending.state !== this.state || this.hp <= 0 ||
       (this.state === 'attack' && (!window || opensAt === undefined ||
-        this.attackElapsed > opensAt + window.duration + 1e-8))) {
+        this.attackElapsed > this.attackCancelClosing(intent.kind, opensAt, window.duration) + 1e-8))) {
       this.bufferedCancel = null;
       return;
     }
@@ -1197,9 +1225,19 @@ export class Fighter {
 
     this.bufferedCancel = null;
     switch (intent.kind) {
-      case 'm1': this.attackM1(opponent, vfx, cb, intent.route, intent.lockedOn); break;
+      case 'm1':
+        this.attackM1(opponent, vfx, cb, intent.route, intent.lockedOn);
+        if (intent.aerialSecondLockedOn !== undefined && this.state === 'attack' && this.comboAerial && this.comboStep === 1) {
+          this.attackM1(opponent, vfx, cb, 'neutral', intent.aerialSecondLockedOn);
+        }
+        break;
       case 'skill': this.useSkill(intent.slot, opponent, vfx, cb, intent.hold, this.elapsed - intent.pressedAt); break;
-      case 'dash': this.dash(intent.direction, opponent, vfx, cb, intent.lateral, intent.lockedOn, intent.forward); break;
+      case 'dash':
+        this.dash(intent.direction, opponent, vfx, cb, intent.lateral, intent.lockedOn, intent.forward);
+        if (intent.followup && this.state === 'dash' && this.dashRequiresAirborneTarget) {
+          this.attackM1(opponent, vfx, cb, intent.followup.route, intent.followup.lockedOn);
+        }
+        break;
       case 'assist': cb.onAssistCancel?.(this); break;
       case 'ultimate': this.activateUltimate(opponent, vfx, cb, intent.selection); break;
     }
@@ -1360,9 +1398,6 @@ export class Fighter {
       return;
     }
     if (this.dashCooldown > 0 && !withinCancelWindow) return;
-    const launcherCancel = withinCancelWindow && this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget === true;
-    if (launcherCancel && !this.canChaseLaunchedTarget(opponent)) return;
-
     const toOpp = opponent.position.clone().sub(this.position);
     const distToOpp = toOpp.length();
     const opponentLaunched = opponent.position.y > dashTuning.launchedTargetMinHeight && (opponent.state === 'hitstun' || opponent.state === 'knockdown');
@@ -1377,7 +1412,10 @@ export class Fighter {
       ? neutral || forwardHeld || forwardInput
       : (neutral || forwardHeld) && horizontalGap > 0 &&
         Math.abs(headingDelta(inputYaw, targetYaw)) <= dashTuning.freeForwardCone);
-    const isCancel = withinCancelWindow || (wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct());
+    const confirmedApproach = wantsApproach && this.m1ChainTarget === opponent && !opponent.canAct();
+    const launcherCancel = (withinCancelWindow || confirmedApproach) && this.hasConfirmedLauncher();
+    if (launcherCancel && (this.m1ChainTarget !== opponent || !this.canChaseLaunchedTarget(opponent))) return;
+    const isCancel = withinCancelWindow || confirmedApproach;
     const tracks = isCancel || wantsApproach;
     const chasesAir = tracks && distToOpp < dashTuning.airChaseRange &&
       (launcherCancel || opponentLaunched || !this.onGround);
@@ -1563,6 +1601,7 @@ export class Fighter {
       this.dashEntryReady = false;
       if (this.dashRequiresAirborneTarget) {
         this.velocity.x = this.velocity.z = 0;
+        this.velocity.y = Math.min(this.velocity.y, 0);
         this.bufferedCancel = null;
       }
       if (!starting || !confirmedApproach) return;
@@ -1652,7 +1691,19 @@ export class Fighter {
 
   public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral', lockedOn = true) {
     if (!this.canAttemptM1(opponent)) return;
-    const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
+    const pending = this.bufferedCancel;
+    if (pending?.state === this.state) {
+      if (this.state === 'attack' && pending.intent.kind === 'dash' &&
+        this.currentAttackStep?.cancelWindow?.dashRequiresAirborneTarget) {
+        pending.intent.followup ??= { route, lockedOn };
+        return;
+      }
+      if (this.state === 'dash' && this.dashRequiresAirborneTarget && pending.intent.kind === 'm1') {
+        pending.intent.aerialSecondLockedOn ??= lockedOn;
+        return;
+      }
+    }
+    const isM1Cancel = (this.state === 'attack' || this.state === 'jump') && this.canComboCancel('m1', opponent);
     const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1', opponent);
     const canExtendFromSkill = this.state === 'skill' && this.canComboCancel('m1');
     if (this.state === 'skill' && !canExtendFromSkill && !this.committedSkill) {
@@ -1667,7 +1718,8 @@ export class Fighter {
       const canBuffer = awaitingDashConfirm || this.currentAttackStep?.cancelWindow?.toM1;
       if (canBuffer) {
         const duration = awaitingDashConfirm
-          ? (this.isOrdinaryAirDash ? dashTuning.airM1Buffer : dashTuning.duration)
+          ? (this.dashRequiresAirborneTarget ? dashTuning.duration + SIMULATION_STEP :
+            this.isOrdinaryAirDash ? dashTuning.airM1Buffer : dashTuning.duration)
           : this.currentAttackStep?.bufferTime ?? COMBO_TUNING.m1Buffer;
         this.bufferComboCancel({ kind: 'm1', route, lockedOn }, duration);
       }
@@ -1690,6 +1742,7 @@ export class Fighter {
     if (!isM1Cancel) {
       this.comboAerial = !!this.config.aerialCombo && !this.onGround && !opponent.onGround &&
         this.position.y > 0.35 && opponent.position.y > 0.35;
+      this.aerialM1FromLauncher = this.comboAerial && canExtendFromDash && this.dashRequiresAirborneTarget;
     }
     const resumedStep = canExtendFromSkill && !this.comboAerial ? this.activeSkillCast?.resumeStep : undefined;
     this.comboStep = isM1Cancel ? Math.min(this.comboLength, this.comboStep + 1) : (resumedStep ?? 0) + 1;
