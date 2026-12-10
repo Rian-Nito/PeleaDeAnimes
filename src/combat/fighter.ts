@@ -1098,9 +1098,12 @@ export class Fighter {
     return duration !== undefined && phase >= 0 && phase < duration;
   }
 
-  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening' | 'assist'): boolean {
+  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening' | 'assist', opponent?: Fighter): boolean {
     if (this.hp <= 0 || this.gyro?.guiding) return false;
-    if (this.state === 'dash') return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady);
+    if (this.state === 'dash') {
+      return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady ||
+        (opponent !== undefined && this.canStartAirDashM1(opponent)));
+    }
     if (this.state === 'skill') {
       if (target === 'assist') return false;
       const cast = this.activeSkillCast;
@@ -1167,7 +1170,7 @@ export class Fighter {
       this.bufferedCancel = null;
       return;
     }
-    if (!opponent || !this.canComboCancel(pending.intent.kind)) return;
+    if (!opponent || !this.canComboCancel(pending.intent.kind, opponent)) return;
 
     this.bufferedCancel = null;
     const intent = pending.intent;
@@ -1251,6 +1254,7 @@ export class Fighter {
       return;
     }
     if (cancelingDash) {
+      this.dropAirDashM1();
       this.dashTracksTarget = false;
       this.dashContactPending = false;
       this.velocity.multiplyScalar(dashTuning.guardCancelVelocityMultiplier);
@@ -1295,6 +1299,7 @@ export class Fighter {
     if ((!this.canAct() && !this.canComboCancel('jump') && !cancelingDash) || this.isBlocking) return;
     if (this.onGround && this.jumpsRemaining > 0) {
       if (cancelingDash) {
+        this.dropAirDashM1();
         this.dashTracksTarget = false;
         this.dashContactPending = false;
       }
@@ -1465,9 +1470,37 @@ export class Fighter {
       this.position.distanceToSquared(opponent.position) < dashTuning.airChaseRange ** 2;
   }
 
+  private get isOrdinaryAirDash(): boolean {
+    return this.state === 'dash' && this.dashChasesAir && !this.dashPaidCancel;
+  }
+
+  private get canBufferAirDashM1(): boolean {
+    return this.isOrdinaryAirDash && this.dashTracksTarget && !this.onGround;
+  }
+
+  private canStartAirDashM1(opponent: Fighter): boolean {
+    if (!this.canBufferAirDashM1 || this.position.y <= 0 || opponent.hp <= 0 ||
+      opponent.state === 'roll' || opponent.invulnTimer > 0 || opponent.finisherWakeupGrace > 0 ||
+      (this.m1ChainTarget === opponent && !opponent.canAct())) return false;
+
+    const x = opponent.position.x - this.position.x;
+    const z = opponent.position.z - this.position.z;
+    const range = Math.min(dashTuning.followupMaxRange, this.config.frameData.meleeRange);
+    return x * x + z * z <= range * range &&
+      Math.abs(opponent.position.y - this.position.y) <= dashTuning.followupMaxHeightGap &&
+      Math.abs(headingDelta(this.yaw, Math.atan2(x, z))) <= dashTuning.freeForwardCone;
+  }
+
+  private dropAirDashM1() {
+    if (this.isOrdinaryAirDash && this.bufferedCancel?.state === 'dash' && this.bufferedCancel.intent.kind === 'm1') {
+      this.bufferedCancel = null;
+    }
+  }
+
   private steerForwardDash(opponent: Fighter, dt: number, starting = false) {
     const confirmedApproach = this.dashPaidCancel || this.switchDashIn;
     if (opponent.state === 'roll' || (this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent))) {
+      this.dropAirDashM1();
       this.dashTracksTarget = false;
       this.dashEntryReady = false;
       if (!starting || !confirmedApproach) return;
@@ -1490,6 +1523,7 @@ export class Fighter {
     } else {
       const turn = headingDelta(this.yaw, desiredYaw);
       if (distance > stopDistance && Math.abs(turn) > dashTuning.trackingBreakAngle) {
+        this.dropAirDashM1();
         this.dashTracksTarget = false;
         return;
       }
@@ -1551,13 +1585,13 @@ export class Fighter {
   }
 
   public canStartM1(opponent: Fighter): boolean {
-    return this.canAttemptM1(opponent) && this.canCommitM1(opponent, this.canComboCancel('m1'));
+    return this.canAttemptM1(opponent) && this.canCommitM1(opponent, this.canComboCancel('m1', opponent));
   }
 
   public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
     if (!this.canAttemptM1(opponent)) return;
     const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
-    const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1');
+    const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1', opponent);
     const canExtendFromSkill = this.state === 'skill' && this.canComboCancel('m1');
     if (this.state === 'skill' && !canExtendFromSkill && !this.committedSkill) {
       const activeSkill = this.activeSkills.find(skill => skill.id === this.activeSkillId);
@@ -1566,14 +1600,22 @@ export class Fighter {
     }
     const awaitingAttackConfirm = this.state === 'attack' && !isM1Cancel;
     const awaitingDashConfirm = this.state === 'dash' && !canExtendFromDash &&
-      (this.dashContactPending || this.dashPaidCancel);
+      (this.dashContactPending || this.dashPaidCancel || this.canBufferAirDashM1);
     if (awaitingAttackConfirm || awaitingDashConfirm) {
       const canBuffer = awaitingDashConfirm || this.currentAttackStep?.cancelWindow?.toM1;
-      if (canBuffer) this.bufferComboCancel({ kind: 'm1', route }, awaitingDashConfirm ? dashTuning.duration : this.currentAttackStep?.bufferTime ?? 0.2);
+      if (canBuffer) {
+        const duration = awaitingDashConfirm
+          ? (this.isOrdinaryAirDash ? dashTuning.airM1Buffer : dashTuning.duration)
+          : this.currentAttackStep?.bufferTime ?? 0.2;
+        this.bufferComboCancel({ kind: 'm1', route }, duration);
+      }
       return;
     }
     if (!this.canCommitM1(opponent, isM1Cancel || canExtendFromSkill || canExtendFromDash)) return;
-    if (canExtendFromDash) cb.onLabDash?.(this, opponent, { type: 'm1' });
+    if (canExtendFromDash) {
+      cb.onLabDash?.(this, opponent, { type: 'm1' });
+      if (this.isOrdinaryAirDash && !this.wingDashActive) this.invulnTimer = 0;
+    }
 
     this.wantBlock = false;
     const isGuardCounter = this.counterWindowTimer > 0;
@@ -4067,6 +4109,7 @@ export class Fighter {
             cb.onComboEnd?.(this);
           }
         } else if (this.state !== 'block') {
+          this.dropAirDashM1();
           if (this.state === 'hitstun' || this.state === 'getup' || this.state === 'roll') {
             this.hitsTakenInCombo = 0;
             this.comboRecoveryResetTimer = 0;
@@ -4178,6 +4221,7 @@ export class Fighter {
       } else {
         this.velocity.y = 0;
         if (!this.onGround) {
+          this.dropAirDashM1();
           this.onGround = true;
           this.jumpsRemaining = 1;
           this.airComboHits = 0;

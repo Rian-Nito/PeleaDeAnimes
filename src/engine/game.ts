@@ -4754,7 +4754,8 @@ export class BattleGame {
       .filter(([metric]) => this.labSelectedMetrics.has(metric as LabMetric)).map(([, value]) => value);
     if (this.labSelectedMetrics.has('timing') && this.p1 && this.p2) {
       const fighter = this.p1;
-      const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action));
+      const target = this.p2;
+      const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action, target));
       lines.push(`P1 ${fighter.state} · M1 ${fighter.comboStep} · distância ${fighter.position.distanceTo(this.p2.position).toFixed(1)}`,
         `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'}`);
     }

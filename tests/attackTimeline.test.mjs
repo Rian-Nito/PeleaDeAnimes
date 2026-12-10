@@ -2322,6 +2322,112 @@ test('forward dash adjusts its course in the air and stops short of a moving opp
   assert.equal(contacts.length, 0);
 });
 
+function makeAirApproach(distance = 5.6) {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb } = match;
+  attacker.position.set(0, 2.4, 0);
+  target.position.set(0, 2.4, distance);
+  attacker.onGround = target.onGround = false;
+  attacker.state = target.state = 'jump';
+  attacker.yaw = 0;
+  attacker.dash(new Vector3(0, 0, 1), target, vfx, cb);
+  return match;
+}
+
+test('M1 antecipado no dash aéreo sai uma vez ao alcançar o alvo e usa seu próprio startup', () => {
+  const match = makeAirApproach();
+  const { attacker, target, vfx, cb, contacts } = match;
+  const startStorm = attacker.stormGauge;
+  for (let i = 0; i < 3; i++) attacker.attackM1(target, vfx, cb);
+
+  assert.equal(attacker.pendingCancelKind, 'm1');
+  assert.equal(attacker.state, 'dash');
+  for (let i = 0; i < 9 && attacker.state === 'dash'; i++) match.step();
+  assert.equal(attacker.pendingCancelKind, undefined);
+  assert.equal(attacker.state, 'attack');
+  assert.equal(attacker.comboStep, 1);
+  assert.equal(attacker.attackElapsed, 0);
+  assert.equal(attacker.invulnTimer, 0);
+  assert.equal(attacker.stormGauge, startStorm);
+  assert.equal(contacts.length, 0);
+
+  run(match, 36);
+  assert.equal(contacts.length, 1);
+  assert.equal(contacts[0].blocked, false);
+});
+
+test('o defensor pode guardar, dar parry ou desviar após começar o M1 da chegada aérea', () => {
+  for (const defense of ['guard', 'parry', 'sidestep']) {
+    const match = makeAirApproach();
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.attackM1(target, vfx, cb);
+    for (let i = 0; i < 9 && attacker.state === 'dash'; i++) match.step();
+    assert.equal(attacker.state, 'attack');
+    assert.equal(contacts.length, 0);
+
+    if (defense === 'sidestep') target.dash(new Vector3(1, 0, 0), attacker, vfx, cb, 1);
+    else target.setBlocking(true, defense === 'parry');
+    run(match, 35);
+
+    if (defense === 'sidestep') assert.equal(contacts.length, 0);
+    else {
+      assert.equal(contacts.length, 1);
+      assert.equal(contacts[0].blocked, true);
+      assert.equal(contacts[0].parried, defense === 'parry');
+    }
+  }
+});
+
+test('o M1 guardado descarta o comando quando o alvo cruza ou o atacante pousa', () => {
+  for (const exit of ['cross', 'land']) {
+    const match = makeAirApproach(8.6);
+    const { attacker, target, vfx, cb, contacts } = match;
+    attacker.attackM1(target, vfx, cb);
+    assert.equal(attacker.pendingCancelKind, 'm1');
+    if (exit === 'cross') {
+      target.position.set(-4, 2.4, 0.2);
+      match.step();
+    } else {
+      attacker.position.y = 0.001;
+      target.position.y = 0;
+      target.onGround = true;
+      match.step();
+      assert.equal(attacker.onGround, true);
+    }
+    assert.equal(attacker.pendingCancelKind, undefined);
+    target.position.set(attacker.position.x, attacker.position.y, attacker.position.z + 2.8);
+    run(match, 40);
+    assert.equal(contacts.length, 0);
+  }
+});
+
+test('repetir M1 na aproximação não renova os 150 ms e a chegada respeita retomada e altura', () => {
+  for (const limit of ['time', 'wakeup', 'height']) {
+    const match = makeAirApproach(limit === 'time' ? 8.6 : 5.6);
+    const { attacker, target, vfx, cb, contacts } = match;
+    if (limit === 'wakeup') {
+      target.finisherWakeupGrace = 6 / 60;
+      target.state = 'hitstun';
+      target.stateTimer = 0.5;
+    }
+    if (limit === 'height') {
+      attacker.position.y = 1;
+      target.position.y = 10;
+      target.onGround = false;
+    }
+    for (let i = 0; i < 8; i++) {
+      attacker.attackM1(target, vfx, cb);
+      match.step();
+      assert.equal(attacker.state, 'dash');
+    }
+    assert.equal(attacker.pendingCancelKind, 'm1');
+    match.step();
+    assert.equal(attacker.pendingCancelKind, undefined);
+    run(match, 32);
+    assert.equal(contacts.length, 0);
+  }
+});
+
 test('wake-up roll is free, travels out of pressure and can be used once per knockdown', () => {
   const match = makeMatch();
   const { attacker, target, vfx, cb } = match;
