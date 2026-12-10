@@ -24,6 +24,7 @@ const { LabInputHistory } = await vite.ssrLoadModule('/src/lab/labInputHistory.t
 const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
 const { LabMovement } = await vite.ssrLoadModule('/src/lab/labMovement.ts');
 const { CharacterMoveHeading } = await vite.ssrLoadModule('/src/combat/combatMovement.ts');
+const { steerLocomotion } = await vite.ssrLoadModule('/src/combat/locomotion.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
@@ -4854,6 +4855,58 @@ test('dash em câmera livre segue o comando mesmo se o adversário estiver de la
   assert.ok(Math.abs(attacker.position.z) < 0.0001);
   assert.ok(Math.abs(attacker.yaw - Math.PI / 2) < 0.0001);
   assert.equal(contacts.length, 0);
+});
+
+test('locomoção terrestre alcança a meta com arrancada, inversão e freio próprios', () => {
+  const velocity = new Vector3();
+  const input = new Vector3(1, 0, 0);
+  const speed = FIGHTER_CONFIGS.itadori.moveSpeed;
+
+  steerLocomotion(velocity, input, speed, true, tick);
+  const accelerated = speed * (1 - Math.exp(-24 * tick));
+  assert.ok(Math.abs(velocity.x - accelerated) < 1e-9);
+
+  input.x = -1;
+  steerLocomotion(velocity, input, speed, true, tick);
+  const reversed = -speed + (accelerated + speed) * Math.exp(-32 * tick);
+  assert.ok(velocity.x < 0 && Math.abs(velocity.x - reversed) < 1e-9);
+
+  input.x = 0;
+  steerLocomotion(velocity, input, speed, true, tick);
+  assert.ok(Math.abs(velocity.x - reversed * Math.exp(-20 * tick)) < 1e-9);
+});
+
+test('direção no ar acelera lateralmente e preserva a altura e os 57 ticks do pulo', () => {
+  for (const fighterId of ['itadori', 'whitebeard']) {
+    const stationary = makeMatch(undefined, 'neutral', true, fighterId);
+    const steering = makeMatch(undefined, 'neutral', true, fighterId);
+    const input = new Vector3(1, 0, 0);
+    stationary.attacker.jump();
+    steering.attacker.jump();
+
+    let peak = 0;
+    let landed = 0;
+    for (let frame = 1; frame <= 60; frame++) {
+      steering.attacker.move(input, tick, steering.target, false);
+      stationary.step();
+      steering.step();
+      assert.equal(steering.attacker.position.y, stationary.attacker.position.y);
+      peak = Math.max(peak, steering.attacker.position.y);
+      if (!landed && steering.attacker.onGround) {
+        landed = frame;
+        break;
+      }
+    }
+    assert.equal(landed, 57);
+    assert.ok(peak > 3.72 && peak < 3.74);
+    assert.ok(steering.attacker.position.x > 0);
+    assert.equal(stationary.attacker.position.x, 0);
+  }
+
+  const velocity = new Vector3(0, 8, 0);
+  steerLocomotion(velocity, new Vector3(1, 0, 0), 10, false, tick);
+  assert.ok(Math.abs(velocity.x - 10 * 0.32 * (1 - Math.exp(-3 * tick))) < 1e-9);
+  assert.equal(velocity.y, 8);
 });
 
 test('câmera livre usa a frente do lutador e mantém o eixo enquanto a direção está pressionada', () => {

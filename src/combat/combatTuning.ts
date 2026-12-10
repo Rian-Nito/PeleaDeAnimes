@@ -8,12 +8,12 @@ export const SIMULATION_STEP = 1 / 60;
 export const MOVEMENT_TUNING = {
   locomotion: {
     inputDeadzone: 0.032,
-    groundAccelerationRate: 20,
-    groundReversalRate: 28,
-    groundBrakeRate: 16,
+    groundAccelerationRate: 24,
+    groundReversalRate: 32,
+    groundBrakeRate: 20,
     groundTurnRate: 24,
-    airSpeedMultiplier: 0.25,
-    airSteeringRate: 2.2,
+    airSpeedMultiplier: 0.32,
+    airSteeringRate: 3,
     groundDragRate: 10,
     airDragRate: 2.8,
   },
