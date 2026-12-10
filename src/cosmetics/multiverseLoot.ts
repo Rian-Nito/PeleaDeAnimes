@@ -2,6 +2,7 @@ import type { FighterId, GearItem, GearRarity, GearSlot } from '../types';
 import { MULTIVERSE_PALETTES, MULTIVERSE_PIECES } from './multiverseCatalog';
 import { RECOLOR_MIGRATIONS } from './legacyAppearance';
 import { POWER_PROFILES } from './powerCatalog';
+import { isActiveCosmetic } from './curation';
 
 export const BOX_IDS = ['bronze', 'silver', 'gold', 'epic', 'legendary'] as const;
 export type BoxId = (typeof BOX_IDS)[number];
@@ -27,7 +28,7 @@ export const LOOT_TABLES: Record<BoxId, LootTable> = {
 export const MULTIVERSE_REWARDS: readonly GearItem[] = [
   ...MULTIVERSE_PIECES, ...MULTIVERSE_PALETTES, ...RECOLOR_MIGRATIONS.flatMap(({ model, palette }) => [model, palette]),
   ...POWER_PROFILES,
-];
+].filter(isActiveCosmetic);
 const DUPLICATE_CREDITS: Record<GearRarity, number> = { common: 5, uncommon: 10, rare: 20, epic: 40, mythic: 80 };
 
 export interface LootReward {

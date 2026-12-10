@@ -91,7 +91,7 @@ export function bindMultiverseRewards(progression: PlayerProgression, changed: (
             dialog.close();
             inspect(item, awakened);
           };
-          card.append(button('Ver no modelo', () => preview(false)), button('Ver Awakening', () => preview(true)));
+          card.append(button('Ver no modelo', () => preview(false)), button('Ver no Despertar', () => preview(true)));
         }
         results.append(card);
       }

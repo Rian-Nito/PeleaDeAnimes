@@ -14,6 +14,7 @@ import { ALTERNATE_SKINS, MAGALHAES_LOADOUT } from '../cosmetics/skins';
 import { getRecolorMigration, LEGACY_GEOMETRIC_GEAR, legacyPaletteId, RECOLOR_MIGRATIONS } from '../cosmetics/legacyAppearance';
 import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from '../cosmetics/multiverseLoot';
 import type { BoxId, LootReceipt } from '../cosmetics/multiverseLoot';
+import { isActiveCosmetic, resolveCosmeticId } from '../cosmetics/curation';
 
 const STORAGE_KEY = 'ab3d_progression_v1';
 
@@ -37,7 +38,7 @@ interface CosmeticPreset {
 }
 
 interface MultiverseProgress {
-  version: 2;
+  version: 3;
   boxes: Partial<Record<BoxId, number>>;
   credits: number;
   receipt: LootReceipt | null;
@@ -58,7 +59,7 @@ export const GEAR_CATALOG: GearItem[] = [
   ...POWER_PROFILES,
   ...LEGACY_GEOMETRIC_GEAR,
   ...RECOLOR_MIGRATIONS.flatMap(({ model, palette }) => [model, palette]),
-];
+].filter(isActiveCosmetic);
 
 const RANK_TIERS = [
   { minLevel: 1, title: 'Novato da Arena', color: '#94a3b8' },
@@ -94,10 +95,12 @@ const createDefaultEquipped = (): Record<FighterId, FighterLoadout> => ({
 });
 
 const EMPTY_MULTIVERSE = (): MultiverseProgress => ({
-  version: 2, boxes: {}, credits: 0, receipt: null, presets: {}, activePreset: {},
+  version: 3, boxes: {}, credits: 0, receipt: null, presets: {}, activePreset: {},
 });
 
 const gearIndex = new Map(GEAR_CATALOG.map((item) => [item.id, item]));
+const paletteRecipes = new Map(RECOLOR_MIGRATIONS.map(({ palette }) => [palette.id, palette]));
+export const getInheritedPalette = (id: string) => paletteRecipes.get(id);
 const isBoxId = (id: unknown): id is BoxId => BOX_IDS.some((box) => box === id);
 const nonnegativeCount = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -113,19 +116,22 @@ export function isGearCompatible(item: GearItem, fighter: FighterId, skin: Fight
 export function sanitizeLoadout(fighter: FighterId, source?: FighterLoadout, skin: FighterSkin = 'default',
   owned?: readonly string[]): FighterLoadout {
   const result = createEmptyLoadout();
+  let displacedHair: string | undefined;
   for (const slot of GEAR_SLOTS) {
     const id = slot === 'steelBall' && source?.steelBall === undefined && source?.weapon === 'mv_gyro_ball'
       ? 'mv_gyro_ball' : source?.[slot];
-    const item = typeof id === 'string' ? gearIndex.get(id) : undefined;
-    if (item?.slot === slot && isGearCompatible(item, fighter, skin) && (!owned || owned.includes(item.id))) {
-      result[slot] = item.id;
+    const item = typeof id === 'string' ? gearIndex.get(resolveCosmeticId(id)) : undefined;
+    if (!item || !isGearCompatible(item, fighter, skin) || (owned && !owned.includes(item.id))) continue;
+    if (item.slot === slot) result[slot] = item.id;
+    else if (id === 'mvx_itadori_delinquent_head' && slot === 'head' && item.slot === 'hair') {
+      displacedHair = item.id;
     }
   }
+  if (displacedHair && !result.hair) result.hair = displacedHair;
   if (Array.isArray(source?.inheritedPalettes)) {
     const inherited = [...new Set(source.inheritedPalettes.slice(0, 4))].filter(id => {
-      const item = gearIndex.get(id);
-      return typeof id === 'string' && id.startsWith('mv_legacy_palette_') && item?.slot === 'palette'
-        && isGearCompatible(item, fighter, skin) && (!owned || owned.includes(id));
+      const item = typeof id === 'string' ? getInheritedPalette(id) : undefined;
+      return item && isGearCompatible(item, fighter, skin) && (!owned || owned.includes(resolveCosmeticId(id)));
     });
     if (inherited.length) result.inheritedPalettes = inherited;
   }
@@ -133,12 +139,15 @@ export function sanitizeLoadout(fighter: FighterId, source?: FighterLoadout, ski
   return result;
 }
 
-export function expandLegacyRewards(ids: readonly string[]) {
-  return [...new Set(ids.flatMap(id => {
+function expandRecolors(ids: readonly string[]) {
+  return ids.flatMap(id => {
     const migrated = getRecolorMigration(id);
     return migrated ? [id, migrated.palette.id] : [id];
-  }))];
+  });
 }
+
+const activeRewardIds = (ids: readonly string[]) => [...new Set(ids.map(resolveCosmeticId).filter(id => gearIndex.has(id)))];
+export const expandLegacyRewards = (ids: readonly string[]) => activeRewardIds(expandRecolors(ids));
 
 function migrateLoadout(loadout: FighterLoadout | undefined): FighterLoadout | undefined {
   if (!loadout) return loadout;
@@ -161,7 +170,7 @@ function readMultiverse(data: Partial<MultiverseProgress> | undefined, fighters:
       id: typeof receipt.id === 'string' ? receipt.id : 'legacy',
       boxId: receipt.boxId,
       rewards: receipt.rewards.filter((reward) => reward && LOOT_RARITIES.includes(reward.rarity)).map((reward) => ({
-        rarity: reward.rarity, itemId: gearIndex.has(reward.itemId ?? '') ? reward.itemId : undefined,
+        rarity: reward.rarity, itemId: activeRewardIds(reward.itemId ? [reward.itemId] : [])[0],
         credits: nonnegativeCount(reward.credits),
       })),
     };
@@ -192,9 +201,9 @@ export function loadProgression(): PlayerProgression {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PlayerProgression>;
       const originalUnlocked = Array.isArray(parsed.unlockedGearIds)
-        ? [...new Set(parsed.unlockedGearIds.filter((id) => gearIndex.has(id)))] : [];
+        ? parsed.unlockedGearIds.filter((id) => typeof id === 'string') : [];
       const migrate = Number(parsed.multiverse?.version ?? 0) < 2;
-      const unlocked = migrate ? expandLegacyRewards(originalUnlocked) : originalUnlocked;
+      const unlocked = migrate ? expandLegacyRewards(originalUnlocked) : activeRewardIds(originalUnlocked);
       const fighters = Object.keys(defaultEquipped) as FighterId[];
       const progression: PlayerProgression = {
         xp: parsed.xp ?? 0,
@@ -218,7 +227,7 @@ export function loadProgression(): PlayerProgression {
         redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
         multiverse: readMultiverse(parsed.multiverse, fighters, unlocked, migrate),
       };
-      if (migrate) saveProgression(progression);
+      if (Number(parsed.multiverse?.version ?? 0) < 3) saveProgression(progression);
       return progression;
     }
   } catch {
@@ -364,6 +373,17 @@ export function equipExpansionOutfit(fighter: FighterId, outfitId: string, prog:
   return true;
 }
 
+export function baseAppearance(loadout: FighterLoadout): FighterLoadout {
+  return { ...createEmptyLoadout(), palette: loadout.palette, powerStyle: loadout.powerStyle,
+    inheritedPalettes: loadout.inheritedPalettes };
+}
+
+export function equipBaseAppearance(fighter: FighterId, prog: PlayerProgression) {
+  prog.equipped[fighter] = baseAppearance(getFighterLoadout(fighter, prog));
+  delete prog.multiverse.activePreset[fighter];
+  saveProgression(prog);
+}
+
 export function equipGear(
   fighterId: FighterId,
   slot: GearSlot,
@@ -413,7 +433,7 @@ export function grantCosmeticRewards(prog: PlayerProgression, reward: {
     prog.multiverse.boxes[reward.box] = Math.min(count, Number.MAX_SAFE_INTEGER);
   }
   prog.multiverse.credits = Math.min(prog.multiverse.credits + nonnegativeCount(reward.credits), Number.MAX_SAFE_INTEGER);
-  for (const id of reward.itemIds ?? []) {
+  for (const id of activeRewardIds(reward.itemIds ?? [])) {
     if (gearIndex.has(id) && !prog.unlockedGearIds.includes(id)) prog.unlockedGearIds.push(id);
   }
 }

@@ -276,6 +276,8 @@ export class BattleGame {
   };
   private trainingZeroCd = false;
   private trainingPanelVisible = false;
+  private matchMenuOpen = false;
+  private readonly menuReleasedSkills = new Set<number>();
   private guestSkillInputMask: number | undefined;
   private assistViews: Array<{ status: HTMLElement | null; image: HTMLImageElement | null; breaker: HTMLElement | null }> = [];
   private lastHudSkillStates = ['', '', '', ''];
@@ -381,17 +383,17 @@ export class BattleGame {
   private armoryLastMouseX = 0;
 
   private onMatchEndCallback: (winnerName: string, subtitle: string, winnerSlot: 0 | 1) => void;
-  private onBackToMenuCallback: () => void;
+  private onMatchMenuRequest: (trainingOptions?: boolean) => void;
 
   constructor(
     canvas: HTMLCanvasElement,
     onMatchEnd: (winnerName: string, subtitle: string, winnerSlot: 0 | 1) => void,
-    onBackToMenu: () => void,
+    onMatchMenuRequest: (trainingOptions?: boolean) => void,
     net?: NetManager
   ) {
     this.canvas = canvas;
     this.onMatchEndCallback = onMatchEnd;
-    this.onBackToMenuCallback = onBackToMenu;
+    this.onMatchMenuRequest = onMatchMenuRequest;
     this.net = net ?? null;
 
     this.hud = this.cacheHudElements();
@@ -662,11 +664,13 @@ export class BattleGame {
   }
 
   public setAnalogMove(x: number, y: number) {
+    if (this.matchMenuOpen) return;
     this.analogMove.x = Math.max(-1, Math.min(1, x));
     this.analogMove.y = Math.max(-1, Math.min(1, y));
   }
 
   public triggerActionDown(action: GameAction) {
+    if (this.matchMenuOpen) return;
     const code = this.keybinds[action];
     if (!code) return;
     if (action.startsWith('move')) {
@@ -684,6 +688,62 @@ export class BattleGame {
 
   public isMatchRunning(): boolean {
     return this.running && !this.matchEnded && !this.onlineDisconnectPaused && this.p1 !== null && this.p2 !== null;
+  }
+
+  public canOpenMatchMenu(): boolean {
+    return this.running && !this.matchEnded;
+  }
+
+  public getMatchMenuFighter() {
+    const fighter = this.localFighterSlot === 1 ? this.p2 : this.p1;
+    return fighter ? { id: fighter.config.id, awakened: fighter.awakened } : null;
+  }
+
+  public setTrainingOptionsVisible(visible: boolean) {
+    this.trainingPanelVisible = visible;
+    this.syncTrainingPanel();
+  }
+
+  public resetTrainingFromMenu() {
+    if (this.matchMode === 'training' && this.running) this.resetTrainingPositions();
+  }
+
+  public setMatchMenuOpen(open: boolean) {
+    if (open === this.matchMenuOpen) return;
+    const online = this.isOnlineMatchActive();
+    const fighter = this.localFighterSlot === 1 ? this.p2 : this.p1;
+    this.matchMenuOpen = open;
+    if (open) {
+      for (const code of this.keys) {
+        const slot = this.skillSlotForCode(code);
+        if (slot !== -1 && fighter?.activeSkills[slot].charge) this.menuReleasedSkills.add(slot);
+      }
+      this.keys.clear();
+      this.analogMove.x = this.analogMove.y = 0;
+      this.assistHoldActive = this.assistHoldConsumed = false;
+      this.assistHoldElapsed = 0;
+      this.labInputs.releaseAll(0);
+      this.labRecording.releaseInputs();
+      this.onTouchReset?.();
+      if (!online) sound.setMatchPaused(true);
+    }
+    if (online || !open) {
+      if (!this.isSpectatorView) {
+        for (const slot of this.menuReleasedSkills) {
+          if (this.matchMode === 'online_guest') this.sendGuestAction({ kind: 'skill_release', slot });
+          else if (this.matchMode === 'training' && this.labPaused) this.labQueuedInputs.push({ releaseSkill: slot });
+          else fighter?.releaseSkill(slot);
+        }
+        if (this.matchMode === 'online_guest') this.sendGuestInputNow(false);
+        else if (this.matchMode === 'training' && this.labPaused) this.labQueuedInputs.push({ releaseGuard: true });
+        else fighter?.setBlocking(false);
+      }
+      this.menuReleasedSkills.clear();
+    }
+    if (!open) {
+      this.lastTime = performance.now();
+      sound.setMatchPaused(false);
+    }
   }
 
   public isRoundTransitioning(): boolean {
@@ -883,17 +943,10 @@ export class BattleGame {
   }
   private syncTrainingPanel() {
     const training = this.matchMode === 'training' && this.running;
-    const toggle = document.getElementById('training-toggle');
-    toggle?.classList.toggle('hidden', !training);
-    toggle?.setAttribute('aria-expanded', String(training && this.trainingPanelVisible));
     this.hud.trainingPanel?.classList.toggle('hidden', !training || !this.trainingPanelVisible);
   }
   private bindTrainingUi() {
     const { signal } = this.abortController;
-    document.getElementById('training-toggle')?.addEventListener('click', () => {
-      this.trainingPanelVisible = !this.trainingPanelVisible;
-      this.syncTrainingPanel();
-    }, { signal });
 
     this.bindLabRecording(signal);
     const speed = document.querySelector<HTMLSelectElement>('#lab-speed');
@@ -1781,7 +1834,6 @@ export class BattleGame {
     ) {
       return false;
     }
-    if (this.activeTowerRules?.towerId === ACADEMY_TOWER_ID) return false;
     if (this.assistActiveTimers[side] > 0 || this.teamSwitchCooldown[side] > 0) return false;
     if (!this.unlimitedAssistCharges && this.assistCharges[side] <= 0) return false;
     if (
@@ -1844,6 +1896,13 @@ export class BattleGame {
     owner.gyro?.setAssistOwner(partner);
     partner.gyro?.setAssistOwner(undefined);
 
+    if (this.activeTowerRules?.towerId === ACADEMY_TOWER_ID) {
+      owner.setExternalCombatModifiers(getAcademyCombatModifiers(0));
+      partner.setExternalCombatModifiers(getAcademyCombatModifiers(this.academyAssistStacks[side]));
+      owner.attachAcademyWeight(null);
+      partner.attachAcademyWeight(this.academyDumbbells[side]);
+      partner.updateAcademyWeight(0, false);
+    }
     partner.maxHp = savedMaxHp;
     partner.hp = savedHp;
     partner.guard = savedGuard;
@@ -2639,6 +2698,12 @@ export class BattleGame {
       'keydown',
       (e) => {
         const code = e.code;
+        if (e.defaultPrevented || this.matchMenuOpen) return;
+        if (code === 'Escape' && this.canOpenMatchMenu()) {
+          e.preventDefault();
+          if (!e.repeat) this.onMatchMenuRequest?.();
+          return;
+        }
         if (this.onlineDisconnectPaused) {
           this.keys.clear();
           return;
@@ -2665,16 +2730,9 @@ export class BattleGame {
         if (!usingPanel) this.keys.add(code);
         if ((code === 'F2' || (code === 'KeyT' && !Object.values(this.keybinds).includes(code))) && e.repeat) return;
 
-        if (code === 'Escape') {
-          this.stopMatch();
-          this.onBackToMenuCallback();
-          return;
-        }
-
         const isBoundAction = Object.values(this.keybinds).includes(code);
         if (!isBoundAction && code === 'KeyT' && this.matchMode === 'training') {
-          this.trainingPanelVisible = !this.trainingPanelVisible;
-          this.syncTrainingPanel();
+          this.onMatchMenuRequest?.(true);
         } else if (!isBoundAction && code === 'Backspace' && this.matchMode === 'training') {
           e.preventDefault();
           this.resetTrainingPositions();
@@ -2753,6 +2811,7 @@ export class BattleGame {
   }
 
   private handleActionDown(code: string) {
+    if (this.matchMenuOpen) return;
     if (this.labRecording.isRecording && code !== 'F2') {
       const action = this.labActionForCode(code);
       if (action) this.labRecording.queue(action, true);
@@ -2888,6 +2947,7 @@ export class BattleGame {
   }
 
   private handleActionUp(code: string) {
+    if (this.matchMenuOpen) return;
     this.keys.delete(code);
     if (this.labRecording.isRecording) {
       const action = this.labActionForCode(code);
@@ -3318,6 +3378,9 @@ export class BattleGame {
       this.koTimeoutId = null;
     }
     sound.stopMatchAudio('off');
+    sound.setMatchPaused(false);
+    this.matchMenuOpen = false;
+    this.menuReleasedSkills.clear();
     this.analogMove.x = 0;
     this.analogMove.y = 0;
     this.assistHoldActive = false;
@@ -5003,6 +5066,11 @@ export class BattleGame {
     const clockDt = paused ? (step ? SIMULATION_STEP : 0) : frameDt * (labClock ? this.labSpeed : 1);
     let dt = clockDt;
     this.lastTime = now;
+
+    if (this.matchMenuOpen && (this.matchMode === 'training' || this.matchMode === 'ai')) {
+      this.renderScene();
+      return;
+    }
 
     if (this.onlineDisconnectPaused) {
       this.analogMove.x = 0;

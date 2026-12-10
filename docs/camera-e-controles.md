@@ -20,7 +20,7 @@
 | `Tab` (padrão, configurável) | Alternar Câmera Lock-On (ligada por padrão) |
 | `T` | (Modo Treino) Mostrar / Ocultar painel de configurações e Frame Data |
 | `Backspace` | (Modo Treino) Resetar posições, HP, guarda e cooldowns instantaneamente |
-| `Esc` | Voltar ao Menu de Seleção |
+| `Esc` / `MENU` / Start no controle | Abrir o menu da partida. Esc fecha o menu ou volta da página atual. |
 
 No chão, os lutadores escolhem a direção no quarto clique. Frente lança, trás derruba e o comando sem direção usa o finalizador neutro. Itadori usa Punho Divergente, uppercut e Kokusen descendente. Gojo usa repulsão de palmas, chute ascendente e varrida descendente. Barba Branca usa corte sísmico, ruptura ascendente e impacto tectônico.
 
@@ -53,7 +53,7 @@ Na HUD de partida, as skills do jogador local ficam no centro inferior, com íco
 
 No Combat Lab local, o estoque de cargas compartilhadas e seu reset ficam em Recursos. CD Zero atua nas habilidades e permanece independente das cargas. O dummy também pode guardar após o primeiro hit, responder ao bloqueio e rolar ao cair. A distância escolhida é usada ao resetar as posições.
 
-No Combat Lab, abra Dados da simulação para acompanhar os contatos ou Volumes de colisão para ligar hitboxes, hurtboxes e varreduras de projétil. A opção Startup e ativo também exibe o estado do P1, etapa de M1, distância, intenção no buffer, cancelamentos disponíveis e hitstop restante. Ao focar o painel, os comandos mantidos são liberados. Clique na arena para retomar o teclado.
+Abra **Opções de treino** no menu da partida ou pressione **T**. Em Dados da simulação é possível acompanhar os contatos, e no Visor é possível ligar hitboxes, hurtboxes e varreduras de projétil. A opção Startup e ativo também exibe o estado do P1, etapa de M1, distância, intenção no buffer, cancelamentos disponíveis e hitstop restante. Pressione **Continuar** para voltar à prática ou **Backspace** durante a prática para resetar as posições.
 
 O painel do Lab está dividido em Dummy, Recursos, Posição, Dados e Visor. Na aba Dados, ative Mostrar dados na tela e selecione os campos que devem aparecer no canto inferior esquerdo. O overlay continua visível com o painel recolhido. A aba Posição também permite começar perto da parede, trocar os lados e configurar P2 no ar ou caído.
 

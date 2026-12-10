@@ -6,7 +6,7 @@ import { FighterId, FighterLoadout, FighterSkin, GearSlot, GearItem } from '../t
 import { SpringBone } from '../rendering/techArt';
 import { createFaceDecalTexture, type FaceExpression } from '../rendering/textures';
 import { createAnimeAuraMaterial, createEnergyShaderMaterial, disposeObject3D } from '../rendering/vfxShaders';
-import { getGearById, sanitizeLoadout } from '../engine/progression';
+import { getGearById, getInheritedPalette, sanitizeLoadout } from '../engine/progression';
 import { GEAR_SLOTS } from '../cosmetics/multiverseCatalog';
 import { LEGACY_GEOMETRIC_GEAR } from '../cosmetics/legacyAppearance';
 import { readTint, type PaletteChannels } from '../cosmetics/paletteChannels';
@@ -150,9 +150,9 @@ export function applyFighterLoadout(rig: FighterRig, loadout?: FighterLoadout): 
 
   const slotMap: Partial<Record<GearSlot, GearItem>> = Object.fromEntries(
     GEAR_SLOTS.map((slot) => [slot, getGearById(selected[slot] ?? null)]));
-  const inherited = selected.inheritedPalettes?.map(id => getGearById(id)?.channels) ?? [];
+  const inherited = selected.inheritedPalettes?.map(id => getInheritedPalette(id)?.channels) ?? [];
   const basePalette: PaletteChannels = Object.assign({}, ...inherited, slotMap.palette?.channels);
-  const awakeningOverrides = selected.inheritedPalettes?.map(id => getGearById(id)?.awakeningChannels) ?? [];
+  const awakeningOverrides = selected.inheritedPalettes?.map(id => getInheritedPalette(id)?.awakeningChannels) ?? [];
   rig.basePaletteChannels = basePalette;
   rig.awakenedPaletteChannels = Object.assign({}, basePalette, ...awakeningOverrides, slotMap.palette?.awakeningChannels);
   rig.powerProfile = getPowerProfile(selected.powerStyle, rig.fighterId);

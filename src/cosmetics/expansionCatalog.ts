@@ -1,4 +1,5 @@
 import type { FighterId, FighterLoadout, GearItem, GearRarity, GearSlot } from '../types';
+import { CURATED_OUTFIT_IDS } from './curation';
 
 export type HeadPattern = 'scrub' | 'desert' | 'winter' | 'racer' | 'tricorn' | 'tracker' | 'hood' | 'knight'
   | 'visor' | 'specter' | 'orbit' | 'sweatband' | 'sport' | 'street' | 'tape' | 'festival'
@@ -235,7 +236,8 @@ export const SASUKE_OUTFITS: readonly OutfitTheme[] = [
   SASUKE_CRIMSON,
 ];
 
-export const EXPANSION_OUTFITS = [...GYRO_OUTFITS, ...ITADORI_OUTFITS, ...ROSTER_OUTFITS, ...SASUKE_OUTFITS];
+const authoredOutfits = [...GYRO_OUTFITS, ...ITADORI_OUTFITS, ...ROSTER_OUTFITS, ...SASUKE_OUTFITS];
+export const EXPANSION_OUTFITS = authoredOutfits.filter(outfit => CURATED_OUTFIT_IDS.has(outfit.id));
 
 export function applyOutfitPieces(loadout: FighterLoadout, outfit: OutfitTheme): FighterLoadout {
   const next = { ...loadout };
@@ -263,7 +265,7 @@ const weapon = (fighter: 'whitebeard' | 'simon', pattern: WeaponPattern, name: s
   set, rarity, color, trim, description, { kind: 'weapon', pattern });
 
 export const EXPANSION_PIECES: readonly ExpansionItem[] = [
-  ...EXPANSION_OUTFITS.flatMap(theme => theme.pieces),
+  ...authoredOutfits.flatMap(theme => theme.pieces),
   weapon('whitebeard', 'twin', 'Bisento de Duas Marés', 'rare', COL.frontier, 0x5c5461, 0xc0e0e2, 'Lâminas assimétricas sobrepostas e aros na haste.'),
   weapon('whitebeard', 'imperial', 'Lâmina do Imperador', 'epic', COL.royal, 0x642e3a, 0xf3c476, 'Lâmina larga com guarda ornamentada e contrapeso.'),
   weapon('whitebeard', 'anchor', 'Âncora do Abismo', 'mythic', COL.abyss, 0x433852, 0xb19bdf, 'Lâmina recurvada com gancho estrutural e anéis no despertar.'),

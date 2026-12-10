@@ -12,9 +12,12 @@ after(() => vite.close());
 const {
   acknowledgeLoot, equipGear, getFighterLoadout, grantCosmeticRewards, loadProgression,
   openMultiverseBox, restoreCosmeticPreset, sanitizeLoadout, saveCosmeticPreset, getGearById, GEAR_CATALOG, equipExpansionOutfit,
+  redeemPromoCode, getInheritedPalette,
 } = await vite.ssrLoadModule('/src/engine/progression.ts');
 const { LOOT_TABLES, MULTIVERSE_REWARDS, rollRewards } = await vite.ssrLoadModule('/src/cosmetics/multiverseLoot.ts');
-const { RECOLOR_MIGRATIONS } = await vite.ssrLoadModule('/src/cosmetics/legacyAppearance.ts');
+const { RECOLOR_MIGRATIONS, LEGACY_GEOMETRIC_GEAR } = await vite.ssrLoadModule('/src/cosmetics/legacyAppearance.ts');
+const { MULTIVERSE_PIECES, MULTIVERSE_PALETTES } = await vite.ssrLoadModule('/src/cosmetics/multiverseCatalog.ts');
+const { resolveCosmeticId, isActiveCosmetic } = await vite.ssrLoadModule('/src/cosmetics/curation.ts');
 const { applyFighterLoadout, buildFighterRig, getRigPower } = await vite.ssrLoadModule('/src/fighters/models.ts');
 const { disposeObject3D } = await vite.ssrLoadModule('/src/rendering/vfxShaders.ts');
 const { Fighter } = await vite.ssrLoadModule('/src/combat/fighter.ts');
@@ -35,6 +38,51 @@ function storageWith(data = {}) {
   globalThis.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
 }
 
+test('curation keeps 153 live entries and all 172 archived entries resolve to a compatible reward', () => {
+  const before = [...MULTIVERSE_PIECES, ...MULTIVERSE_PALETTES, ...POWER_PROFILES, ...LEGACY_GEOMETRIC_GEAR,
+    ...RECOLOR_MIGRATIONS.flatMap(({ model, palette }) => [model, palette])];
+  assert.equal(before.length, 325);
+  assert.deepEqual([GEAR_CATALOG.length, GEAR_CATALOG.filter(item => item.meshId).length,
+    GEAR_CATALOG.filter(item => item.slot === 'palette').length,
+    GEAR_CATALOG.filter(item => item.slot === 'powerStyle').length], [153, 115, 25, 13]);
+  assert.equal(MULTIVERSE_REWARDS.length, 150);
+  const retired = before.filter(item => !isActiveCosmetic(item));
+  assert.equal(retired.length, 172);
+  for (const item of retired) {
+    assert.equal(getGearById(item.id), undefined);
+    const target = getGearById(resolveCosmeticId(item.id));
+    assert.ok(target, item.id);
+    assert.ok(target.fighterId === item.fighterId || target.fighterId === 'universal', item.id);
+    assert.ok(target.slot === item.slot || item.id === 'mvx_itadori_delinquent_head' && target.slot === 'hair', item.id);
+  }
+  storageWith({ unlockedGearIds: before.map(item => item.id), multiverse: { version: 2 } });
+  assert.equal(loadProgression().unlockedGearIds.length, 153);
+  assert.ok(EXPANSION_OUTFITS.every(outfit => outfit.pieces.every(piece => getGearById(piece.id))));
+});
+
+test('V3 migration resolves presets, a cross-slot conflict, a pending receipt and the MAGAL unlock', () => {
+  const originalId = 'mvx_itadori_delinquent_head';
+  const outfit = { ...empty, head: originalId, torso: 'mvx_itadori_delinquent_torso' };
+  storageWith({ unlockedGearIds: [originalId, outfit.torso, 'mvx_itadori_hair_relaxed'], unlockedSkins: ['gojo_glb'],
+    equipped: { itadori: { ...outfit, hair: 'mvx_itadori_hair_relaxed' } }, multiverse: {
+      version: 2, credits: 15, boxes: { silver: 2 }, receipt: { id: 'open', boxId: 'bronze', rewards: [{ itemId: originalId, rarity: 'rare', credits: 0 }] },
+      activePreset: { itadori: 1 }, presets: { itadori: [null, { name: 'Antes', loadout: outfit }, { name: 'Com cabelo', loadout: { ...outfit, hair: 'mvx_itadori_hair_relaxed' } }] },
+    } });
+  const migrated = loadProgression();
+  assert.equal(migrated.equipped.itadori.head, null);
+  assert.equal(migrated.equipped.itadori.hair, 'mvx_itadori_hair_relaxed');
+  assert.equal(migrated.multiverse.presets.itadori[1].loadout.hair, 'mvx_itadori_hair_slick');
+  assert.equal(migrated.multiverse.presets.itadori[2].loadout.hair, 'mvx_itadori_hair_relaxed');
+  assert.equal(migrated.multiverse.activePreset.itadori, 1);
+  assert.deepEqual(migrated.multiverse.receipt, { id: 'open', boxId: 'bronze', rewards: [{ itemId: 'mvx_itadori_hair_slick', rarity: 'rare', credits: 0 }] });
+  assert.equal(migrated.multiverse.credits, 15);
+  assert.equal(migrated.multiverse.boxes.silver, 2);
+  assert.deepEqual(loadProgression(), migrated);
+  assert.equal(redeemPromoCode('MAGAL', migrated).ok, true);
+  assert.equal(sanitizeLoadout('whitebeard', loadProgression().equipped.whitebeard, 'magalhaes').weapon, 'wb_magal_weapon');
+  assert.deepEqual(loadProgression().unlockedSkins, ['gojo_glb']);
+});
+
 test('power cosmetics save independently, stay compatible with fixed skins and restore Classic', () => {
   const power = 'mvc_whitebeard_infernal';
   const palette = 'mv_palette_imperial';
@@ -53,10 +101,10 @@ test('power cosmetics save independently, stay compatible with fixed skins and r
   assert.equal(equipped.powerStyle, power);
   assert.equal(sanitizeLoadout('whitebeard', equipped, 'magalhaes').powerStyle, power);
   assert.equal(sanitizeLoadout('gojo', { ...empty, power: 'mv_gojo_orbit', powerStyle: 'mvc_gojo_astral' }).power, 'mv_gojo_orbit');
-  assert.equal(sanitizeLoadout('gojo', { ...empty, powerStyle: 'mvc_gojo_astral' }, 'gojo_glb').powerStyle, 'mvc_gojo_astral');
+  assert.equal(sanitizeLoadout('gojo', { ...empty, powerStyle: 'mvc_gojo_astral' }, 'gojo_glb').powerStyle, 'mvc_gojo_horizon');
   assert.equal(equipGear('whitebeard', 'powerStyle', null, save), true);
   assert.equal(getFighterLoadout('whitebeard', loadProgression()).powerStyle, null);
-  assert.ok(POWER_PROFILES.every(item => MULTIVERSE_REWARDS.some(reward => reward.id === item.id)));
+  assert.ok(POWER_PROFILES.filter(isActiveCosmetic).every(item => MULTIVERSE_REWARDS.some(reward => reward.id === item.id)));
 });
 
 test('each profile renders an owned effect with bounded geometry, classic fallback and cleanup', () => {
@@ -218,9 +266,8 @@ test('each catalog piece mounts renderable geometry on the existing fighter rig 
 });
 
 test('all expansion outfit recipes form distinct coats and never equip locked pieces', () => {
-  assert.equal(EXPANSION_OUTFITS.length, 44);
-  assert.equal(EXPANSION_PIECES.length, 186);
-  assert.ok(EXPANSION_PIECES.every(piece => MULTIVERSE_REWARDS.some(item => item.id === piece.id)));
+  assert.equal(EXPANSION_OUTFITS.length, 22);
+  assert.ok(EXPANSION_PIECES.filter(isActiveCosmetic).every(piece => MULTIVERSE_REWARDS.some(item => item.id === piece.id)));
   const signatures = new Set();
   for (const outfit of EXPANSION_OUTFITS) {
     const rig = buildFighterRig(outfit.fighterId);
@@ -296,9 +343,9 @@ test('Magalhães follows the animated weapon socket and restores the bisento on 
   disposeObject3D(rig.root);
 });
 
-test('eight Steel Ball silhouettes keep the reference radius and run the original phase presentation', () => {
+test('three retained Steel Ball silhouettes keep the reference radius and phase presentation', () => {
   const ids = GEAR_CATALOG.filter(item => item.slot === 'steelBall').map(item => item.id);
-  assert.equal(ids.length, 8);
+  assert.equal(ids.length, 3);
   const shapes = new Set();
   for (const id of ids) {
     const surface = createBallSurface(getSteelBallStyle(id).pattern, .33);
@@ -388,7 +435,7 @@ test('Gojo keeps the blindfold colors on the scarf and uses the palette Awakenin
 
 test('Sukuna keeps selected cloth, boots and tattoos while gauntlets open, then restores the fit', () => {
   const rig = buildFighterRig('itadori');
-  const outfit = { ...empty, head: 'itadori_heian_head', torso: 'itadori_heian_torso',
+  const outfit = { ...empty, head: 'mvx_itadori_imprisoned_head', torso: 'itadori_heian_torso',
     body: 'itadori_special_body', weapon: 'itadori_heian_weapon', palette: 'mv_palette_celestial' };
   applyFighterLoadout(rig, outfit);
   const [head, torso, boots, gloves] = ['head', 'torso', 'body', 'weapon'].map(slot => rig.mountedGear[slot]);
@@ -398,7 +445,7 @@ test('Sukuna keeps selected cloth, boots and tattoos while gauntlets open, then 
   const baseScale = gloves.roots[0].scale.toArray();
   rig.setAwakened(true);
   assert.equal(head.roots[0].visible, false);
-  assert.equal(head.awakening.roots[0].parent, rig.leftArm);
+  assert.equal(head.awakening.roots[0].parent, rig.head);
   assert.equal(head.awakening.roots[0].visible, true);
   assert.equal(torso.roots[0].visible, true);
   assert.equal(boots.roots[0].visible, true);
@@ -438,7 +485,7 @@ test('Gyro adds armillary geometry to replicated active projectiles and keeps ph
 });
 
 test('weapons preserve the animated sockets and a cosmetic Gyro keeps base combat resources', () => {
-  for (const [id, weapon] of [['simon', 'mv_simon_drill'], ['whitebeard', 'mv_wb_bisento'], ['gyro', 'mv_gyro_ball']]) {
+  for (const [id, weapon] of [['simon', 'mvx_simon_weapon_piston'], ['whitebeard', 'mvx_whitebeard_weapon_anchor'], ['gyro', 'mv_gyro_ball']]) {
     const scene = new Scene();
     const config = FIGHTER_CONFIGS[id];
     const original = new Fighter(0, config, scene, new Vector3());
@@ -505,8 +552,8 @@ test('a tower only grants a box on final clear and records it with existing rewa
   const saved = loadProgression();
   assert.equal(saved.multiverse.boxes.gold, 1);
   assert.ok(saved.xp > 240);
-  assert.ok(saved.unlockedGearIds.includes('gojo_cyber_torso'));
-  assert.ok(saved.unlockedGearIds.includes('mv_legacy_palette_gojo_cyber_torso'));
+  assert.ok(saved.unlockedGearIds.includes('mvx_gojo_prism_guard_torso'));
+  assert.ok(saved.unlockedGearIds.includes('mv_palette_neon'));
 });
 
 test('Hebi tower unlocks Crimson on final clear and its four pieces survive a save reload', () => {
@@ -575,15 +622,16 @@ test('old saves, wrong-character IDs and full skins use compatible appearance af
   assert.equal(sanitizeLoadout('gojo', { ...look, torso: 'missing', weapon: 'mv_wb_bisento' }).weapon, null);
 });
 
-test('each legacy reward gives one original-rarity palette and one model once, including saved combinations', () => {
+test('legacy recolors grant curated equivalents once while preserving inherited colors', () => {
   assert.equal(RECOLOR_MIGRATIONS.length, 33);
   for (const { old, model, palette } of RECOLOR_MIGRATIONS) {
     assert.equal(model.rarity, old.rarity);
     assert.equal(palette.rarity, old.rarity);
     assert.equal(palette.name, old.name);
     assert.equal(palette.colorHex, old.colorHex);
-    assert.equal(getGearById(old.id).meshId, model.meshId);
-    assert.ok(MULTIVERSE_REWARDS.some(reward => reward.id === palette.id));
+    assert.equal(getInheritedPalette(palette.id), palette);
+    assert.ok(getGearById(resolveCosmeticId(model.id))?.meshId);
+    assert.ok(MULTIVERSE_REWARDS.some(reward => reward.id === resolveCosmeticId(palette.id)));
   }
   const ids = RECOLOR_MIGRATIONS.map(({ old }) => old.id);
   storageWith({ totalWins: 14, unlockedGearIds: ids, unlockedSkins: ['gojo_glb'],
@@ -593,19 +641,20 @@ test('each legacy reward gives one original-rarity palette and one model once, i
     ] } },
   });
   const recovered = loadProgression();
-  assert.equal(recovered.multiverse.version, 2);
+  assert.equal(recovered.multiverse.version, 3);
   assert.equal(recovered.multiverse.credits, 80);
-  assert.equal(recovered.unlockedGearIds.length, 66);
+  const equivalents = [...new Set(RECOLOR_MIGRATIONS.flatMap(({model, palette}) => [resolveCosmeticId(model.id), resolveCosmeticId(palette.id)]))];
+  assert.deepEqual(recovered.unlockedGearIds, equivalents);
   assert.deepEqual(getFighterLoadout('gojo', recovered).inheritedPalettes,
     ['mv_legacy_palette_gojo_cyber_head', 'mv_legacy_palette_gojo_cyber_torso']);
   const preset = recovered.multiverse.presets.gojo[0];
   assert.deepEqual(preset.loadout.inheritedPalettes,
     ['mv_legacy_palette_gojo_crimson_torso', 'mv_legacy_palette_gojo_crimson_weapon']);
   assert.deepEqual(loadProgression(), recovered);
-  assert.equal(equipGear('gojo', 'palette', 'mv_legacy_palette_gojo_cyber_torso', recovered), true);
+  assert.equal(equipGear('gojo', 'palette', 'mv_palette_neon', recovered), true);
   assert.equal(getFighterLoadout('gojo', loadProgression()).inheritedPalettes, undefined);
   storageWith({ unlockedGearIds: ['gojo_cyber_torso'], multiverse: { version: 2 } });
-  assert.deepEqual(loadProgression().unlockedGearIds, ['gojo_cyber_torso']);
+  assert.deepEqual(loadProgression().unlockedGearIds, ['mvx_gojo_prism_guard_torso']);
 });
 
 test('semantic palette overrides target hair, eyes, lens, skin and mount separately without touching other rigs', () => {
@@ -632,7 +681,7 @@ test('semantic palette overrides target hair, eyes, lens, skin and mount separat
   const itadori = buildFighterRig('itadori');
   const face = itadori.head.children.find(part => part.userData.faceDecal);
   const originalDecal = face.material.map;
-  applyFighterLoadout(itadori, { ...empty, head: 'itadori_heian_head', body: 'itadori_heian_body', palette: 'mv_palette_abyss' });
+  applyFighterLoadout(itadori, { ...empty, head: 'mvx_itadori_imprisoned_head', body: 'itadori_heian_body', palette: 'mv_palette_abyss' });
   assert.notEqual(face.material.map, originalDecal);
   const iris = itadori.head.children.find(part => part.children.some(mesh => mesh.userData.paletteChannel === 'eyes.iris')).children[1];
   assert.equal(iris.material.color.getHex(), 0xa17be0);

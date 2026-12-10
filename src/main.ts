@@ -2,7 +2,10 @@ import './ui/styles/style.css';
 import './ui/styles/combatHud.css';
 import './ui/styles/shonenTheme.css';
 import './ui/styles/multiverse.css';
-import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearSlot, MatchMode, TowerModifierId } from './types';
+import './ui/styles/menuNavigation.css';
+import './ui/styles/menuPresentation.css';
+import './ui/styles/matchMenu.css';
+import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearItem, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
 import { BattleGame } from './engine/game';
@@ -17,9 +20,11 @@ import {
   resetSettings,
   saveSettings,
   TouchControlsMode,
+  resolveGraphicsProfile,
 } from './engine/settings';
 import { TouchControls } from './engine/touchControls';
 import { NetManager } from './engine/net';
+import { MatchLobby, RETURN_COOLDOWN_MS, type MatchLobbyAction, type MatchLobbyMessage } from './engine/matchLobby';
 import {
   addTournamentParticipant,
   assignParticipantSlot,
@@ -43,10 +48,11 @@ import { sound } from './engine/audio';
 import { PreviewPose, PreviewVfx, runModelPreview, runVfxPreview } from './dev/preview';
 import { getPortraitUrl } from './ui/portraits';
 import { bindMoveGuide } from './ui/moveGuide';
+import { bindMenuNavigation, bindMenuPages } from './ui/menuNavigation';
 import { bindBadgeTooltips, renderFighterBadge } from './ui/fighterBadge';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
 import { getAwakeningRule } from './cosmetics/awakeningAppearance';
-import { applyOutfitPieces, EXPANSION_OUTFITS, getExpansionCollection, getExpansionItem, type OutfitTheme } from './cosmetics/expansionCatalog';
+import { applyOutfitPieces, EXPANSION_OUTFITS, type OutfitTheme } from './cosmetics/expansionCatalog';
 import { GEAR_SLOT_LABELS, GEAR_SLOTS, RARITY_LABELS } from './cosmetics/multiverseCatalog';
 import { classicPowerName } from './cosmetics/powerCatalog';
 import { BOX_IDS, LOOT_TABLES } from './cosmetics/multiverseLoot';
@@ -72,6 +78,8 @@ import {
 import {
   equipGear,
   equipExpansionOutfit,
+  equipBaseAppearance,
+  baseAppearance,
   expandLegacyRewards,
   GEAR_CATALOG,
   getFighterLoadout,
@@ -129,16 +137,20 @@ function initFullGame() {
   const inspectedFighter = () => inspectedSide === 'p1' ? selectedP1 : selectedP2;
   let awakenPreview = false;
   let selectedDiff: Difficulty = 'normal';
+  type PickSlot = 'local' | 'rival' | 'localAssist' | 'rivalAssist';
+  let pickSlot: PickSlot | null = null;
+  let aiRivalChosen = false;
+  let aiRival: { fighter: FighterId; skin: FighterSkin; assist: FighterId | null } | undefined;
   let uiMode: 'ai' | 'training' | 'online' = 'ai';
   let tournamentState: TournamentState | null = null;
   let localTournamentPeerId = 'host';
   let guestReady = false;
   let armoryOpen = false;
   let activeMenuPanel: 'armory' | 'towers' | 'keybinds' | null = null;
+  let titlePanel: 'armory' | 'towers' | null = null;
   let armoryFighter: FighterId = 'gojo';
   let armorySlot: GearSlot = 'head';
   let armoryCategory: 'models' | 'equipment' | 'palettes' | 'powers' = 'models';
-  const armoryCuratedMode = !new URLSearchParams(window.location.search).has('armoryFull');
   let inspectedSkin: FighterSkin | undefined;
   let inspectedOutfit: OutfitTheme | undefined;
   let inspectedGear: string | null | undefined;
@@ -208,6 +220,20 @@ function initFullGame() {
   const p1SkinToggle = document.getElementById('p1-skin-toggle') as HTMLButtonElement | null;
   const p2SkinToggle = document.getElementById('p2-skin-toggle') as HTMLButtonElement | null;
   const rematchBtn = document.getElementById('btn-rematch') as HTMLButtonElement;
+  const inMatchDialog = document.querySelector<HTMLDialogElement>('#in-match-menu')!;
+  const matchMenuButton = document.querySelector<HTMLButtonElement>('#btn-menu-small')!;
+  const matchPropose = document.querySelector<HTMLButtonElement>('#in-match-propose')!;
+  const koLeaveRoom = document.querySelector<HTMLButtonElement>('#btn-ko-leave-room')!;
+  const networkNotice = document.getElementById('match-network-notice')!;
+  const networkText = document.getElementById('match-network-text')!;
+  const networkActions = document.getElementById('match-network-actions')!;
+  let onlineMatchId: string | undefined;
+  let lobbyMatch: MatchLobby | undefined;
+  let pendingReturn: { requestId: number; side: 0 | 1 } | undefined;
+  let rematchReady: [boolean, boolean] = [false, false];
+  let noticeTimeout: number | undefined;
+  let cooldownTimeout: number | undefined;
+  let leavingOnline = false;
   const rematchNotice = document.getElementById('ko-rematch-notice')!;
   const promoInput = document.getElementById('promo-input') as HTMLInputElement | null;
   const promoBtn = document.getElementById('promo-btn');
@@ -317,7 +343,9 @@ function initFullGame() {
   }
 
   function showMenu() {
-    sound.stopMatchAudio('off');
+    game.stopMatch();
+    closeMatchMenus();
+    resetOnlineMatch();
     document.getElementById('title-overlay')?.classList.add('hidden');
     game.setTitleStageMode(false);
     if (armoryOpen) setArmoryOpen(false);
@@ -331,10 +359,14 @@ function initFullGame() {
     renderProgressionAndScore();
     renderAllCards();
     updateLobbyUiState();
+    focusSelection();
   }
 
   function showHud() {
+    closeMatchMenus();
     badgeTooltips.hide();
+    pickSlot = null;
+    document.querySelector<HTMLDialogElement>('#match-options[open]')?.close();
     if (armoryOpen) setArmoryOpen(false);
     menuOverlay.classList.add('hidden');
     menuOverlay.classList.remove('active');
@@ -345,6 +377,22 @@ function initFullGame() {
   }
 
   function showKO(winner: string, subtitle: string, winnerSlot: 0 | 1) {
+    const showResult = () => {
+      closeMatchMenus();
+      pendingReturn = undefined;
+      clearNetworkNotice();
+      koOverlay.dataset.mode = towerModeActive ? 'tower' : uiMode;
+      koOverlay.classList.remove('hidden');
+      koLeaveRoom.hidden = uiMode !== 'online' || !net.connected;
+      if (uiMode === 'online') syncRematchUi();
+      else {
+        const select = document.querySelector<HTMLButtonElement>('#btn-charselect')!;
+        select.disabled = false;
+        select.textContent = 'Selecionar lutadores';
+      }
+      (rematchBtn.disabled ? document.getElementById('btn-charselect') : rematchBtn)?.focus({ preventScroll: true });
+      lobbyMatch?.showResult();
+    };
     const koSeriesBanner = document.getElementById('ko-series-banner');
     koSeriesBanner?.classList.add('hidden');
     const localTourSlot = getLocalTournamentSlot();
@@ -436,7 +484,7 @@ function initFullGame() {
       }
       rematchNotice.classList.add('hidden');
       renderProgressionAndScore();
-      koOverlay.classList.remove('hidden');
+      showResult();
       return;
     }
 
@@ -461,7 +509,7 @@ function initFullGame() {
       rematchNotice.classList.add('hidden');
       renderProgressionAndScore();
       renderTournamentLobby();
-      koOverlay.classList.remove('hidden');
+      showResult();
       return;
     }
 
@@ -474,10 +522,10 @@ function initFullGame() {
     }
     rematchNotice.classList.add('hidden');
     renderProgressionAndScore();
-    koOverlay.classList.remove('hidden');
+    showResult();
   }
 
-  const game = new BattleGame(canvas, showKO, showMenu, net);
+  const game = new BattleGame(canvas, showKO, openMatchMenu, net);
   let gameSettings = loadSettings();
   applySettingsToDocument(gameSettings);
   game.applySettings(gameSettings);
@@ -521,6 +569,7 @@ function initFullGame() {
   function renderKeybindsPanel() {
     const listEl = document.getElementById('keybinds-list');
     if (!listEl) return;
+    const selected = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.binding : undefined;
     listEl.replaceChildren();
 
     (Object.keys(ACTION_LABELS) as GameAction[]).forEach((action) => {
@@ -530,9 +579,11 @@ function initFullGame() {
       label.textContent = ACTION_LABELS[action];
       const button = document.createElement('button');
       button.type = 'button';
+      button.dataset.binding = action;
       const isListening = listeningAction === action;
       button.className = `keybind-btn ${isListening ? 'listening' : ''}`;
       button.textContent = isListening ? 'PRESSIONE UMA TECLA...' : formatBindLabel(keybinds[action]);
+      button.setAttribute('aria-label', `${ACTION_LABELS[action]} · ${button.textContent}`);
       button.addEventListener('click', () => {
         sound.select();
         listeningAction = action;
@@ -543,6 +594,7 @@ function initFullGame() {
       row.append(label, button);
       listEl.appendChild(row);
     });
+    if (selected) listEl.querySelector<HTMLElement>(`[data-binding="${selected}"]`)?.focus({ preventScroll: true });
   }
 
   function renderQuickControlsReference() {
@@ -613,12 +665,11 @@ function initFullGame() {
     'keydown',
     (e) => {
     if (!listeningAction) {
-        if (e.code === 'Escape' && document.querySelector('#mv-rewards[open]')) return;
+        if (e.code === 'Escape' && document.querySelector('dialog[open]')) return;
         if (e.code === 'Escape' && activeMenuPanel !== null) {
           e.preventDefault();
           e.stopPropagation();
-          if (activeMenuPanel === 'armory') setArmoryOpen(false);
-          else setFocusPanel(null);
+          closeActiveMenuPanel();
           listeningAction = null;
         }
         return;
@@ -649,7 +700,7 @@ function initFullGame() {
     (e) => {
       if (!listeningAction) return;
       const target = e.target;
-      if (target instanceof Element && target.closest('.keybinds-panel button')) return;
+      if (target instanceof Element && target.closest('#settings-bindings button, #btn-settings-close, .keybinds-panel button')) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -705,7 +756,8 @@ function initFullGame() {
       : null;
     if (preview && armorySlot === 'palette') delete preview.inheritedPalettes;
     const fitted = skinPreview && getFighterLoadout(armoryFighter, progression);
-    const localPreview = outfit && fitted ? applyOutfitPieces(fitted, outfit) : fitted || preview;
+    const localPreview = outfit && fitted ? applyOutfitPieces(fitted, outfit)
+      : fitted ? skinPreview === 'default' ? baseAppearance(fitted) : fitted : preview;
     const p1Loadout = localSide === 'p1' && localPreview ? localPreview : getSideLoadout('p1');
     const p2Loadout = localSide === 'p2' && localPreview ? localPreview : getSideLoadout('p2');
     const detail = armoryOpen && armoryCategory === 'equipment' && armoryFighter === 'itadori'
@@ -737,6 +789,10 @@ function initFullGame() {
     if (panel !== null) badgeTooltips.hide();
     activeMenuPanel = panel;
     menuOverlay.classList.toggle('panel-focus', panel !== null);
+    menuOverlay.dataset.panel = panel ?? '';
+    for (const element of menuOverlay.querySelectorAll<HTMLElement>('.menu-top-bar, .menu-choice-header, #menu-choices, #online-panel')) {
+      element.inert = panel !== null;
+    }
     armoryPanel?.classList.toggle('hidden', panel !== 'armory');
     towersPanel?.classList.toggle('hidden', panel !== 'towers');
     keybindsPanel?.classList.toggle('hidden', panel !== 'keybinds');
@@ -1039,8 +1095,11 @@ function initFullGame() {
     if (open) {
       const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
       armoryFighter = currentSelected;
-      armorySlot = armoryCuratedMode ? 'palette' : 'head';
-      armoryCategory = armoryCuratedMode ? 'models' : 'equipment';
+      armorySlot = 'head';
+      armoryCategory = 'models';
+      armorySearch.value = '';
+      armorySearch.hidden = true;
+      document.getElementById('mv-search-toggle')!.setAttribute('aria-expanded', 'false');
       presetChoice = progression.multiverse.activePreset[currentSelected] ?? 0;
       presetName.value = progression.multiverse.presets[currentSelected]?.[presetChoice]?.name ?? '';
       inspectedSide = uiMode === 'online' && net.role === 'guest' ? 'p2' : 'p1';
@@ -1056,9 +1115,9 @@ function initFullGame() {
     }
   }
 
-  const raritySelect = document.querySelector<HTMLSelectElement>('#mv-rarity')!;
-  const setSelect = document.querySelector<HTMLSelectElement>('#mv-set')!;
-  const ownedSelect = document.querySelector<HTMLSelectElement>('#mv-owned')!;
+  const armorySearch = document.querySelector<HTMLInputElement>('#mv-search')!;
+  const catalogModeButton = document.querySelector<HTMLButtonElement>('#mv-catalog-mode')!;
+  const searchKey = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').trim();
   const presetSelect = document.querySelector<HTMLSelectElement>('#mv-presets')!;
   const presetName = document.querySelector<HTMLInputElement>('#mv-preset-name')!;
   let presetChoice = 0;
@@ -1108,256 +1167,264 @@ function initFullGame() {
     compareEquipped = false;
   }
 
+
+  const signaturePalettes: Record<FighterId, readonly string[]> = {
+    gojo: ['celestial', 'inverse', 'abyss'], whitebeard: ['imperial', 'bloodmoon', 'ocean'],
+    simon: ['emerald', 'arcade', 'sunset'], itadori: ['crimson', 'bloodmoon', 'obsidian'],
+    gyro: ['forest', 'desert', 'emerald'], sasuke: ['obsidian', 'abyss', 'crimson'],
+  };
+
   function renderArmory() {
-    if (!armoryOpen) return;
-    if (armoryPanel) armoryPanel.dataset.category = armoryCategory;
+    if (!armoryOpen || !armoryPanel) return;
+    const editing = armoryCategory !== 'models';
+    armoryPanel.dataset.category = armoryCategory;
     const cfg = FIGHTER_CONFIGS[armoryFighter];
     const skin = currentArmorySkin();
     const loadout = getSideLoadout(armorySide());
-    const fighterItems = GEAR_CATALOG.filter((item) => item.fighterId === 'universal' || item.fighterId === armoryFighter);
-    const compatibleItems = fighterItems.filter(item => isGearCompatible(item, armoryFighter, skin)
-        && (skin === 'default' || item.slot === 'palette' || item.slot === 'powerStyle'));
-    const outfits = EXPANSION_OUTFITS.filter(outfit => outfit.fighterId === armoryFighter);
+    const items = document.getElementById('armory-items')!;
+    const details = document.getElementById('mv-detail')!;
+    const inspectText = document.getElementById('mv-inspection')!;
+    const equip = document.querySelector<HTMLButtonElement>('#mv-equip-selection')!;
+    const slots = document.querySelector<HTMLSelectElement>('#mv-slots')!;
+    const searchToggle = document.querySelector<HTMLButtonElement>('#mv-search-toggle')!;
     const owns = (id: string) => isGearUnlocked(id, progression);
-    const title = document.getElementById('armory-fighter-title')!;
-    title.textContent = cfg.name;
-    title.style.color = cfg.primaryColor;
+    const query = editing ? searchKey(armorySearch.value) : '';
+    const matches = (label: string) => searchKey(label).includes(query);
 
+    setText('armory-fighter-title', cfg.name);
     const tabs = document.getElementById('armory-fighter-tabs')!;
-    tabs.replaceChildren(...FIGHTER_LIST.map((fighter) => {
+    tabs.replaceChildren(...FIGHTER_LIST.map(fighter => {
+      const selected = fighter.id === armoryFighter;
       const tab = armoryButton(fighter.name, () => {
+        if (selected) return;
         sound.select();
-        if (fighter.id !== armoryFighter) {
-          if (armoryCategory === 'equipment') armorySlot = 'head';
-          setSelect.value = '';
-        }
+        armorySearch.value = '';
         chooseArmoryFighter(fighter.id);
         updateArmoryAppearance(true);
-      }, `armory-ftab ${fighter.id === armoryFighter ? 'active' : ''}`);
-      tab.style.setProperty('--accent', fighter.primaryColor);
+      }, 'armory-ftab');
+      tab.setAttribute('aria-pressed', String(selected));
       return tab;
     }));
 
-    const note = document.getElementById('mv-skin-note')!;
-    note.replaceChildren();
-    if (skin === 'gojo_glb') note.textContent = 'Gojo 3D · cores da roupa, cabelo, venda e sobrancelhas.';
-    else if (skin === 'magalhaes') note.textContent = 'Magalhães · conjunto fixo com paleta independente.';
-    else if (armoryCuratedMode) note.textContent = 'Curadoria ativa durante a reforma de rig: Padrão, Paletas, Gojo 3D e Magalhães (seus itens salvos continuam preservados).';
-    if (armoryCuratedMode && (armoryCategory === 'equipment' || armoryCategory === 'powers')) {
-      armoryCategory = 'models';
+    catalogModeButton.textContent = editing ? 'Ver trajes completos' : 'Personalizar';
+    catalogModeButton.setAttribute('aria-pressed', String(editing));
+    document.getElementById('mv-edit-tabs')!.hidden = !editing;
+    document.getElementById('mv-edit-controls')!.hidden = !editing;
+    document.getElementById('mv-saved-looks')!.hidden = !editing;
+    for (const category of ['equipment', 'palettes', 'powers'] as const) {
+      document.getElementById('mv-category-' + category)!.setAttribute('aria-pressed', String(armoryCategory === category));
     }
-    for (const category of ['models', 'equipment', 'palettes', 'powers'] as const) {
-      const btn = document.getElementById(`mv-category-${category}`)!;
-      btn.setAttribute('aria-pressed', String(armoryCategory === category));
-      btn.hidden = armoryCuratedMode && (category === 'equipment' || category === 'powers');
+    for (const [id, pressed] of [['mv-base', !armoryAwaken], ['mv-awaken', armoryAwaken], ['mv-zoom', armoryZoom], ['mv-compare', compareEquipped]] as const) {
+      document.getElementById(id)!.setAttribute('aria-pressed', String(pressed));
     }
-
-    document.getElementById('mv-power-demo')!.hidden = armoryCategory !== 'powers';
-    const slots = GEAR_SLOTS.filter(slot => slot !== 'palette' && slot !== 'powerStyle' && fighterItems.some(item => item.slot === slot));
-    const slotsElement = document.getElementById('armory-slots')!;
-    if (armoryCategory === 'equipment' && !slots.includes(armorySlot)) armorySlot = slots[0] ?? 'head';
-    slotsElement.replaceChildren(...(armoryCategory === 'equipment' && skin === 'default' ? slots : []).map((slot) => {
-      const equippedItem = getGearById(loadout[slot] ?? null);
-      const available = compatibleItems.some((item) => item.slot === slot);
-      const card = armoryButton(
-        `${GEAR_SLOT_LABELS[slot]} · ${available ? equippedItem?.name ?? 'Original' : 'Indisponível'}`,
-        () => {
-          armorySlot = slot;
-          inspectedGear = undefined;
-          compareEquipped = false;
-          updateArmoryAppearance();
-        }, `armory-slot-card ${armorySlot === slot ? 'active' : ''}`,
-      );
-      card.disabled = !available;
-      return card;
-    }));
-
-    const oldSet = setSelect.value;
-    const sets = [...new Set(fighterItems.map((item) => item.setName))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    setSelect.replaceChildren(new Option('Todos os conjuntos', ''), ...sets.map((name) => {
-      const pieces = fighterItems.filter((item) => item.setName === name);
-      return new Option(`${name} · ${pieces.filter((item) => owns(item.id)).length}/${pieces.length}`, name);
-    }));
-    const collections = [...new Set(fighterItems.filter(item => getExpansionItem(item.id)).map(getExpansionCollection))];
-    if (collections.length) {
-      const group = document.createElement('optgroup');
-      group.label = 'Coleções temáticas';
-      group.append(...collections.map(name => new Option(`Coleção ${name}`, `colecao:${name}`)));
-      setSelect.append(group);
-    }
-    setSelect.value = [...setSelect.options].some(option => option.value === oldSet) ? oldSet : '';
+    document.querySelector<HTMLButtonElement>('#mv-compare')!.disabled =
+      inspectedGear === undefined && inspectedSkin === undefined && inspectedOutfit === undefined;
 
     const active = progression.multiverse.activePreset[armoryFighter];
     const presets = progression.multiverse.presets[armoryFighter];
-    presetSelect.replaceChildren(...[0, 1, 2].map((i) => new Option(
-      `${presets?.[i]?.name ?? `Visual ${i + 1}`}${i === active ? ' · ativo' : ''}`, String(i),
+    presetSelect.replaceChildren(...[0, 1, 2].map(i => new Option(
+      (presets?.[i]?.name ?? 'Visual ' + (i + 1)) + (i === active ? ' · ativo' : ''), String(i),
     )));
     presetSelect.value = String(presetChoice);
     document.querySelector<HTMLButtonElement>('#mv-preset-restore')!.disabled = !presets?.[presetChoice];
-    document.querySelector<HTMLButtonElement>('#mv-compare')!.disabled = inspectedGear === undefined
-      && inspectedSkin === undefined && inspectedOutfit === undefined;
-    document.getElementById('mv-compare')!.setAttribute('aria-pressed', String(compareEquipped));
-    document.getElementById('mv-awaken')!.setAttribute('aria-pressed', String(armoryAwaken));
-    document.getElementById('mv-base')!.setAttribute('aria-pressed', String(!armoryAwaken));
-    document.getElementById('mv-zoom')!.setAttribute('aria-pressed', String(armoryZoom));
-
     const boxCount = BOX_IDS.reduce((sum, id) => sum + (progression.multiverse.boxes[id] ?? 0), 0);
-    setText('mv-boxes', `Caixas (${boxCount})${progression.multiverse.receipt ? ' · revelação' : ''}`);
-    setText('armory-unlock-counter', `${fighterItems.filter((item) => owns(item.id)).length}/${fighterItems.length} na coleção`);
-    setText('armory-current-slot-label', armoryCategory === 'models' ? 'Modelos e skins completas' : GEAR_SLOT_LABELS[armorySlot]);
-    document.getElementById('mv-rarity')!.parentElement!.hidden = armoryCategory === 'models' && outfits.length === 0;
-    const equipped = getGearById(loadout[armorySlot] ?? null);
-    const inspected = getGearById(inspectedGear ?? null);
-    const adaptation = inspected?.meshId && getAwakeningRule(armoryFighter, inspected.slot, inspected.id);
-    const setPieces = fighterItems.filter((item) => item.setName === (inspected ?? equipped)?.setName);
-    setText('armory-set-bonus', setPieces.length
-      ? `${setPieces[0].setName} ${setPieces.filter((item) => owns(item.id)).length}/${setPieces.length}` : '');
-    setText('mv-inspection', inspectedGear === undefined ? ''
-      : compareEquipped ? `Comparando com ${equipped?.name ?? 'o visual original'}`
-      : inspected ? [`${inspected.name}.`, inspected.description, adaptation ? adaptation.description : null]
-        .filter(Boolean).join(' ') : 'Prévia do visual original.');
+    setText('mv-boxes', boxCount || progression.multiverse.receipt ? 'Abrir caixas' : 'Caixas');
 
-    const items = document.getElementById('armory-items')!;
+    const compatible = GEAR_CATALOG.filter(item => isGearCompatible(item, armoryFighter, skin)
+      && (skin === 'default' || item.slot === 'palette' || item.slot === 'powerStyle'));
+    const editingSlots = armoryCategory === 'equipment'
+      ? GEAR_SLOTS.filter(slot => slot !== 'palette' && slot !== 'powerStyle' && slot !== 'power'
+        && compatible.some(item => item.slot === slot))
+      : armoryCategory === 'powers' ? ['powerStyle', ...GEAR_SLOTS.filter(slot => slot === 'power' && compatible.some(item => item.slot === slot))] as GearSlot[]
+        : ['palette'] as GearSlot[];
+    if (editing && !editingSlots.includes(armorySlot)) armorySlot = editingSlots[0] ?? 'head';
+    slots.replaceChildren(...editingSlots.map(slot => new Option(GEAR_SLOT_LABELS[slot], slot)));
+    slots.hidden = !editing || editingSlots.length < 2;
+    slots.value = armorySlot;
+    searchToggle.hidden = !editing;
+    const powerDemo = document.getElementById('mv-power-demo')!;
+    powerDemo.hidden = armoryCategory !== 'powers' || armorySlot !== 'powerStyle'
+      || !compatible.some(item => item.slot === 'powerStyle');
+    const note = document.getElementById('mv-skin-note')!;
+    note.textContent = editing && armoryCategory === 'equipment' && !editingSlots.length
+      ? 'Este visual completo permite personalizar cor e poder.' : '';
+    details.hidden = true;
+    equip.hidden = true;
+    equip.onclick = null;
+    inspectText.textContent = '';
     items.replaceChildren();
-    if (armoryCategory === 'models') {
-      const alternate = ALTERNATE_SKINS[armoryFighter];
-      const choices: FighterSkin[] = alternate ? ['default', alternate] : ['default'];
-      setText('armory-set-bonus', '');
-      setText('mv-inspection', inspectedOutfit ? compareEquipped ? 'Comparando com o visual equipado' : inspectedOutfit.description
-        : inspectedSkin ? compareEquipped ? `Comparando com ${SKIN_NAMES[skin]}`
-        : `Prévia de ${SKIN_NAMES[inspectedSkin]}` : '');
-      for (const choice of choices) {
-        if (outfits.length && (raritySelect.value || setSelect.value || ownedSelect.value)) continue;
-        const unlocked = choice === 'default' || isAlternateSkinUnlocked(choice);
-        const isInspected = choice === inspectedSkin;
-        const row = document.createElement('div');
-        row.className = `mv-gear-row${isInspected ? ' inspecting' : ''}`;
-        row.append(armoryButton(`${SKIN_NAMES[choice]} · ${choice === skin ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado'}`, () => {
-          inspectedSkin = choice;
-          inspectedOutfit = undefined;
-          compareEquipped = false;
-          updateArmoryAppearance();
-        }, 'gear-item-card'));
-        if (isInspected && unlocked && choice !== skin) row.append(armoryButton('Equipar', () => {
-          applyArmorySkin(choice);
-          updateArmoryAppearance(true);
-        }, 'mv-equip'));
-        items.append(row);
-      }
-      for (const outfit of armoryCuratedMode ? [] : outfits) {
-        const count = outfit.pieces.filter(piece => owns(piece.id)).length;
-        const complete = count === outfit.pieces.length;
-        if ((raritySelect.value && raritySelect.value !== outfit.rarity)
-          || (setSelect.value && setSelect.value !== outfit.name && setSelect.value !== `colecao:${outfit.collection}`)
-          || (ownedSelect.value && complete !== (ownedSelect.value === 'owned'))) continue;
-        const row = document.createElement('div');
-        const focused = outfit === inspectedOutfit;
-        row.className = `mv-gear-row rarity-${outfit.rarity}${focused ? ' inspecting' : ''}`;
-        row.append(armoryButton(`${outfit.name} · ${RARITY_LABELS[outfit.rarity]} · ${count}/${outfit.pieces.length}`, () => {
-          inspectedOutfit = outfit;
-          inspectedSkin = undefined;
-          inspectedGear = undefined;
-          compareEquipped = false;
-          updateArmoryAppearance();
-        }, 'gear-item-card'));
-        if (focused && complete) row.append(armoryButton('Equipar conjunto', () => {
-          if (!equipExpansionOutfit(armoryFighter, outfit.id, progression)) return;
-          applyArmorySkin('default');
-          updateArmoryAppearance(true);
-        }, 'mv-equip'));
-        items.append(row);
-      }
-      if (!items.childElementCount) items.textContent = 'Nenhum modelo com esses filtros.';
-      return;
-    }
-    const slotAvailable = compatibleItems.some((item) => item.slot === armorySlot);
-    if (!slotAvailable) {
-      items.textContent = 'Este slot usa a aparência da skin selecionada.';
-      return;
+
+    function inspect(description: string, equipAction?: () => void, label = 'Equipar') {
+      details.hidden = false;
+      inspectText.textContent = description;
+      equip.hidden = !equipAction;
+      equip.textContent = label;
+      equip.onclick = equipAction ?? null;
     }
 
-    function showItem(id: string | null, name: string, meta: string, colors: string[], rarity = '') {
-      const isInherited = armorySlot === 'palette' && id !== null && loadout.inheritedPalettes?.includes(id);
-      const isEquipped = isInherited || ((loadout[armorySlot] ?? null) === id
-        && !(armorySlot === 'palette' && loadout.inheritedPalettes?.length));
-      const isInspected = inspectedGear === id;
-      const unlocked = id === null || owns(id);
-      const row = document.createElement('div');
-      row.className = `mv-gear-row ${rarity}${isInspected ? ' inspecting' : ''}`;
-      const card = armoryButton('', () => {
-        inspectedGear = id;
-        compareEquipped = false;
-        updateArmoryAppearance();
-        items.querySelector<HTMLButtonElement>('.inspecting .gear-item-card')?.focus({ preventScroll: true });
-      }, `gear-item-card${isEquipped ? ' equipped' : ''}`);
-      card.setAttribute('aria-pressed', String(isInspected));
-      const swatch = document.createElement('span');
-      swatch.className = 'gear-swatch';
-      swatch.style.background = `linear-gradient(138deg, ${colors.join(', ')})`;
-      const details = document.createElement('div');
-      details.className = 'gear-info';
+    function card(name: string, state: string, focused: boolean, action: () => void, visual?: HTMLImageElement | HTMLElement) {
+      const button = armoryButton('', action, 'gear-item-card mv-cosmetic-card');
+      button.setAttribute('aria-pressed', String(focused));
+      if (visual) button.append(visual);
+      const info = document.createElement('span');
+      info.className = 'gear-info';
       const label = document.createElement('span');
       label.className = 'gear-name';
       label.textContent = name;
       const status = document.createElement('span');
       status.className = 'gear-meta';
-      status.textContent = [meta, isInherited ? 'Paleta migrada ativa' : isEquipped ? 'Equipado' : !unlocked ? 'Bloqueado' : 'Obtido']
-        .filter(Boolean).join(' · ');
-      details.append(label, status);
-      card.append(swatch, details);
-      row.append(card);
-      if (isInspected && unlocked && (!isEquipped || isInherited)
-        && (skin !== 'magalhaes' || armorySlot === 'palette' || armorySlot === 'powerStyle')) {
-        row.append(armoryButton('Equipar', () => {
-          if (equipGear(armoryFighter, armorySlot, id, progression)) {
-            sound.select();
-            inspectedGear = undefined;
-            compareEquipped = false;
-            updateArmoryAppearance(true);
-          }
-        }, 'mv-equip'));
-      }
-      items.append(row);
+      status.textContent = state;
+      info.append(label, status);
+      button.append(info);
+      items.append(button);
     }
 
-    if (!raritySelect.value && !setSelect.value && !ownedSelect.value) {
-      const name = armorySlot === 'powerStyle' ? classicPowerName(armoryFighter) : armorySlot === 'palette' ? 'Cores originais' : 'Original';
-      showItem(null, name, '', [cfg.primaryColor, cfg.secondaryColor]);
+    function thumbnail(key: string) {
+      const picture = new Image();
+      picture.className = 'mv-costume-thumb';
+      picture.alt = '';
+      picture.src = import.meta.env.BASE_URL + 'cosmetics/trajes/' + key + '.webp';
+      return picture;
     }
-    for (const item of compatibleItems) {
-      if (item.slot !== armorySlot || (raritySelect.value && item.rarity !== raritySelect.value)
-        || (setSelect.value && item.setName !== setSelect.value && `colecao:${getExpansionCollection(item)}` !== setSelect.value)
-        || (ownedSelect.value && owns(item.id) !== (ownedSelect.value === 'owned'))) continue;
-      const colors = [item.colorHex, item.secondaryHex, item.accentHex]
-        .filter((color): color is number => color !== undefined).map(hexToCss);
-      showItem(item.id, item.name, `${RARITY_LABELS[item.rarity]} · ${item.setName}`, colors, `rarity-${item.rarity}`);
+
+    if (!editing) {
+      const alternate = ALTERNATE_SKINS[armoryFighter];
+      const choices: FighterSkin[] = alternate ? ['default', alternate] : ['default'];
+      const outfits = EXPANSION_OUTFITS.filter(outfit => outfit.fighterId === armoryFighter);
+      const hasCustomClothes = GEAR_SLOTS.some(slot => slot !== 'palette' && slot !== 'powerStyle' && loadout[slot]);
+      for (const choice of choices) {
+        const unlocked = choice === 'default' || isAlternateSkinUnlocked(choice);
+        const selected = choice === skin && (choice !== 'default' || !hasCustomClothes);
+        const focused = choice === inspectedSkin;
+        card(SKIN_NAMES[choice], selected ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado', focused, () => {
+          inspectedSkin = choice;
+          inspectedOutfit = undefined;
+          inspectedGear = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance();
+        }, thumbnail(choice === 'default' ? armoryFighter + '_default' : choice));
+        if (focused) inspect('Prévia de ' + SKIN_NAMES[choice] + (choice === 'gojo_glb' ? ' · recompensa da Torre VALORANT.'
+          : choice === 'magalhaes' ? ' · resgate com o código MAGAL.' : ' · visual base do lutador.'),
+          unlocked && !selected ? () => {
+            if (choice === 'default') equipBaseAppearance(armoryFighter, progression);
+            applyArmorySkin(choice);
+            updateArmoryAppearance(true);
+          } : undefined);
+      }
+      for (const outfit of outfits) {
+        const unlocked = outfit.pieces.every(piece => owns(piece.id));
+        const selected = skin === 'default' && outfit.pieces.every(piece => loadout[piece.slot] === piece.id);
+        const focused = outfit === inspectedOutfit;
+        card(outfit.name, selected ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado', focused, () => {
+          inspectedOutfit = outfit;
+          inspectedSkin = undefined;
+          inspectedGear = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance();
+        }, thumbnail(outfit.id));
+        if (focused) inspect(RARITY_LABELS[outfit.rarity] + ' · ' + outfit.description
+          + (unlocked ? '' : ' Requer as peças do traje.'),
+          unlocked && !selected ? () => {
+            if (!equipExpansionOutfit(armoryFighter, outfit.id, progression)) return;
+            applyArmorySkin('default');
+            updateArmoryAppearance(true);
+          } : undefined, 'Equipar traje');
+      }
+      return;
     }
-    if (!items.childElementCount) items.textContent = 'Nenhuma peça com esses filtros.';
+
+    if (armoryCategory === 'equipment' && !editingSlots.length) return;
+    const list = compatible.filter(item => item.slot === armorySlot && matches(item.name));
+    if (armoryCategory === 'palettes') {
+      const priority = signaturePalettes[armoryFighter].map(key => 'mv_palette_' + key);
+      const rank = (id: string) => priority.includes(id) ? priority.indexOf(id) : priority.length;
+      list.sort((a, b) => rank(a.id) - rank(b.id));
+    }
+
+    function showItem(item?: GearItem) {
+      const id = item?.id ?? null;
+      const name = item?.name ?? (armorySlot === 'palette' ? 'Cores originais' : armorySlot === 'powerStyle'
+        ? classicPowerName(armoryFighter) : 'Original');
+      if (!matches(name)) return;
+      const selected = (loadout[armorySlot] ?? null) === id && (armorySlot !== 'palette' || !loadout.inheritedPalettes?.length);
+      const unlocked = !item || owns(item.id);
+      const focused = inspectedGear === id;
+      let swatch: HTMLElement | undefined;
+      if (item && armorySlot === 'palette') {
+        swatch = document.createElement('span');
+        swatch.className = 'gear-swatch';
+        const colors = [item.colorHex, item.secondaryHex, item.accentHex]
+          .filter((color): color is number => color !== undefined).map(hexToCss);
+        swatch.style.background = 'linear-gradient(128deg, ' + [...colors, colors.at(-1)].join(', ') + ')';
+      }
+      card(name, selected ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado', focused, () => {
+        inspectedGear = id;
+        compareEquipped = false;
+        updateArmoryAppearance();
+        document.querySelector<HTMLButtonElement>('#armory-items [aria-pressed=true]')?.focus({ preventScroll: true });
+      }, swatch);
+      if (focused) {
+        const adaptation = item?.meshId && getAwakeningRule(armoryFighter, item.slot, item.id);
+        const description = item ? [item.name, RARITY_LABELS[item.rarity], item.description, adaptation ? adaptation.description : '']
+          .filter(Boolean).join(' · ') : 'Aparência original do lutador.';
+        inspect(compareEquipped ? 'Comparando com o visual equipado.' : description, unlocked && !selected ? () => {
+          if (!equipGear(armoryFighter, armorySlot, id, progression)) return;
+          sound.select();
+          inspectedGear = undefined;
+          compareEquipped = false;
+          updateArmoryAppearance(true);
+        } : undefined);
+      }
+    }
+
+    showItem();
+    list.forEach(showItem);
+    if (!items.childElementCount) items.textContent = 'Nenhum item encontrado.';
   }
 
-  raritySelect.replaceChildren(new Option('Todas as raridades', ''), ...Object.entries(RARITY_LABELS)
-    .map(([id, label]) => new Option(label, id)));
   document.getElementById('mv-power-demo')!.addEventListener('click', () => game.playArmoryPowerPreview());
-  for (const category of ['models', 'equipment', 'palettes', 'powers'] as const) {
-    document.getElementById(`mv-category-${category}`)!.addEventListener('click', () => {
+  catalogModeButton.addEventListener('click', () => {
+    armoryCategory = armoryCategory === 'models' ? 'equipment' : 'models';
+    armorySlot = 'head';
+    armorySearch.value = '';
+    armorySearch.hidden = true;
+    document.getElementById('mv-search-toggle')!.setAttribute('aria-expanded', 'false');
+    applyArmorySkin(currentArmorySkin());
+    updateArmoryAppearance();
+  });
+  document.getElementById('mv-search-toggle')!.addEventListener('click', event => {
+    armorySearch.hidden = !armorySearch.hidden;
+    (event.currentTarget as HTMLElement).setAttribute('aria-expanded', String(!armorySearch.hidden));
+    if (!armorySearch.hidden) armorySearch.focus();
+    else {
+      armorySearch.value = '';
+      renderArmory();
+    }
+  });
+  armorySearch.addEventListener('input', () => {
+    if (inspectedGear === undefined) renderArmory();
+    else {
+      inspectedGear = undefined;
+      compareEquipped = false;
+      updateArmoryAppearance();
+    }
+  });
+  document.querySelector<HTMLSelectElement>('#mv-slots')!.addEventListener('change', event => {
+    armorySlot = (event.currentTarget as HTMLSelectElement).value as GearSlot;
+    inspectedGear = undefined;
+    compareEquipped = false;
+    updateArmoryAppearance();
+  });
+  for (const category of ['equipment', 'palettes', 'powers'] as const) {
+    document.getElementById('mv-category-' + category)!.addEventListener('click', () => {
       armoryCategory = category;
       armorySlot = category === 'palettes' ? 'palette' : category === 'powers' ? 'powerStyle' : 'head';
-      inspectedGear = undefined;
-      inspectedSkin = undefined;
-      inspectedOutfit = undefined;
-      compareEquipped = false;
-      setSelect.value = '';
+      armorySearch.value = '';
+      applyArmorySkin(currentArmorySkin());
       updateArmoryAppearance();
     });
   }
-  for (const filter of [raritySelect, setSelect, ownedSelect]) {
-    filter.addEventListener('change', () => {
-      inspectedGear = undefined;
-      inspectedOutfit = undefined;
-      compareEquipped = false;
-      updateArmoryAppearance();
-    });
-  }
+
   presetSelect.addEventListener('change', () => {
     presetChoice = Number(presetSelect.value);
     presetName.value = progression.multiverse.presets[armoryFighter]?.[presetChoice]?.name ?? '';
@@ -1405,11 +1472,12 @@ function initFullGame() {
   const openRewards = bindMultiverseRewards(progression, renderArmory, (item, awakened) => {
     chooseArmoryFighter(item.fighterId === 'universal' ? armoryFighter : item.fighterId,
       item.slot !== 'palette' && item.slot !== 'powerStyle');
-    armoryCategory = item.slot === 'palette' ? 'palettes' : item.slot === 'powerStyle' ? 'powers' : 'equipment';
+    armoryCategory = item.slot === 'palette' ? 'palettes'
+      : item.slot === 'powerStyle' || item.slot === 'power' ? 'powers' : 'equipment';
     armorySlot = item.slot;
     inspectedGear = item.id;
     armoryAwaken = awakened;
-    for (const filter of [raritySelect, setSelect, ownedSelect]) filter.value = '';
+    armorySearch.value = '';
     updateArmoryAppearance(true);
     if (item.slot === 'powerStyle') game.playArmoryPowerPreview();
   });
@@ -1425,7 +1493,7 @@ function initFullGame() {
 
   armoryCloseBtn?.addEventListener('click', () => {
     sound.select();
-    setArmoryOpen(false);
+    closeActiveMenuPanel();
   });
 
   armoryUnequipAllBtn?.addEventListener('click', () => {
@@ -1492,9 +1560,10 @@ function initFullGame() {
       p1ReadyPill.classList.add('hidden');
       p2ReadyPill.classList.add('hidden');
       fightBtn.disabled = false;
-      fightBtn.textContent = 'LUTA!';
+      fightBtn.textContent = 'Lutar';
       fightBtn.style.opacity = '1';
       renderStageStatus();
+      syncMenuSelection();
       return;
     }
 
@@ -1504,9 +1573,10 @@ function initFullGame() {
       p1ReadyPill.classList.add('hidden');
       p2ReadyPill.classList.add('hidden');
       fightBtn.disabled = false;
-      fightBtn.textContent = 'TREINAR!';
+      fightBtn.textContent = 'Começar treino';
       fightBtn.style.opacity = '1';
       renderStageStatus();
+      syncMenuSelection();
       return;
     }
 
@@ -1561,6 +1631,7 @@ function initFullGame() {
       renderTournamentLobby();
       renderProgressionAndScore();
       renderStageStatus();
+      syncMenuSelection();
       return;
     }
 
@@ -1596,9 +1667,11 @@ function initFullGame() {
       fightBtn.style.opacity = '0.5';
     }
     renderStageStatus();
+    syncMenuSelection();
   }
 
   net.onStatus = (text, isReady) => {
+    const hadRoster = !menuOverlay.classList.contains('menu-online-entry');
     onlineStatus.textContent = text;
     onlineStatus.style.color = isReady ? '#4ade80' : '#38bdf8';
     if (net.role === 'host' && net.roomCode) {
@@ -1608,6 +1681,8 @@ function initFullGame() {
       roomCodeBox.classList.add('hidden');
     }
     updateLobbyUiState();
+    if (uiMode === 'online' && hadRoster !== !menuOverlay.classList.contains('menu-online-entry') &&
+        !menuOverlay.classList.contains('hidden') && !activeMenuPanel && !document.querySelector('dialog[open]')) focusSelection();
     if (net.connected && !game.isOnlineMatchActive()) sendLocalLobbySelection();
   };
 
@@ -1723,9 +1798,8 @@ function initFullGame() {
       updateLobbyUiState();
       return;
     }
-    if (msg.type === 'lobby_rematch_request') {
-      rematchNotice.classList.remove('hidden');
-      sound.select();
+    if ('matchId' in msg && msg.type !== 'start_match') {
+      handleMatchLobbyMessage(msg, fromPeerId);
       return;
     }
     if (msg.type === 'start_match' && net.role === 'guest') {
@@ -1743,6 +1817,7 @@ function initFullGame() {
       const guestMode: MatchMode = myTourSlot === 'spectator' ? 'online_spectator' : 'online_guest';
       const localSlot: 0 | 1 | null =
         myTourSlot === 'spectator' ? null : myTourSlot === 'p1' ? 0 : 1;
+      beginOnlineMatch(msg.matchId);
       sound.awaken();
       showHud();
       game.startMatch({
@@ -1786,7 +1861,6 @@ function initFullGame() {
     remoteP1Loadout = null;
     remoteP2Loadout = null;
     net.disconnect();
-    game.stopMatch();
     showMenu();
   };
 
@@ -1809,6 +1883,8 @@ function initFullGame() {
       const randomTile = document.createElement('button');
       randomTile.type = 'button';
       randomTile.className = 'portrait-tile random-tile';
+      randomTile.dataset.menuKey = side + '-random';
+      randomTile.disabled = locked;
       randomTile.setAttribute('aria-label', `Escolher lutador aleatório para ${side.toUpperCase()}`);
       randomTile.title = 'Escolher lutador aleatório';
       randomTile.textContent = '?';
@@ -1819,7 +1895,10 @@ function initFullGame() {
         onPickFighter(chosen.id, 'default');
         inspectFighter(side);
         syncShowcase();
+        const slot = pickSlot;
+        pickSlot = null;
         renderAllCards();
+        focusPickSlot(slot);
       });
       container.appendChild(randomTile);
 
@@ -1839,6 +1918,10 @@ function initFullGame() {
           .filter(Boolean)
           .join(' ');
         tile.style.setProperty('--accent', f.primaryColor);
+        tile.dataset.menuKey = side + '-' + f.id;
+        tile.disabled = locked;
+        tile.setAttribute('aria-label', f.name);
+        tile.setAttribute('aria-pressed', String(isSelected));
         if (locked) tile.style.opacity = isSelected ? '1' : '0.5';
 
         tile.innerHTML = `
@@ -1866,10 +1949,13 @@ function initFullGame() {
         tile.addEventListener('click', () => {
           if (locked) return;
           sound.select();
-          onPickFighter(f.id, 'default');
+          onPickFighter(f.id, isSelected ? currentSkin : 'default');
           inspectFighter(side);
           syncShowcase();
+          const slot = pickSlot;
+          pickSlot = null;
           renderAllCards();
+          focusPickSlot(slot);
         });
 
         container.appendChild(tile);
@@ -1886,6 +1972,7 @@ function initFullGame() {
     });
 
     buildSideGrid('p2-roster-grid', 'p2', selectedP2, selectedP2Skin, p2Locked, (id, nextSkin) => {
+      if (uiMode === 'ai') aiRivalChosen = true;
       selectedP2 = id;
       selectedP2Skin = nextSkin;
       if (selectedP2Assist === id) selectedP2Assist = null;
@@ -1907,9 +1994,7 @@ function initFullGame() {
       const infoEl = document.getElementById(`${side}-assist-info`);
       if (!grid) continue;
 
-      const locked =
-        uiMode === 'online' &&
-        ((side === 'p1' && net.role === 'guest') || (side === 'p2' && net.role === 'host'));
+      const locked = isSideLockedForLocal(side);
       const activeId = selected && selected !== fighter ? selected : null;
       const activeCfg = activeId ? FIGHTER_CONFIGS[activeId] : null;
       if (infoEl) {
@@ -1921,11 +2006,12 @@ function initFullGame() {
 
       const autoBtn = document.createElement('button');
       autoBtn.type = 'button';
+      autoBtn.dataset.menuKey = side + '-assist-auto';
       autoBtn.className = `assist-chip assist-chip-auto${activeId === null ? ' is-selected' : ''}`;
       autoBtn.disabled = locked;
       autoBtn.setAttribute('aria-pressed', String(activeId === null));
       autoBtn.title = 'Escolher assistência automaticamente';
-      autoBtn.innerHTML = '<span class="assist-chip-auto-label">AUTO</span>';
+      autoBtn.innerHTML = '<span class="assist-chip-auto-label">Auto</span>';
       autoBtn.addEventListener('click', () => setSelectedAssist(side, null));
       nodes.push(autoBtn);
 
@@ -1934,12 +2020,13 @@ function initFullGame() {
         const isSelected = activeId === candidate.id;
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.dataset.menuKey = side + '-assist-' + candidate.id;
         btn.className = `assist-chip${isSelected ? ' is-selected' : ''}${isMain ? ' is-main-fighter' : ''}`;
         btn.disabled = locked || isMain;
         btn.setAttribute('aria-pressed', String(isSelected));
         btn.setAttribute('aria-label', isMain ? `${candidate.name} (lutador principal)` : `Assistência ${candidate.name}`);
         btn.title = isMain ? `${candidate.name} (já selecionado como principal)` : `${candidate.name} — ${candidate.title}`;
-        btn.innerHTML = `<img class="assist-chip-img" src="${getPortraitUrl(candidate.id)}" alt="${candidate.name}" loading="lazy" />`;
+        btn.innerHTML = `<img class="assist-chip-img" src="${getPortraitUrl(candidate.id)}" alt="" loading="lazy" /><span>${candidate.name}</span>`;
         if (!isMain) {
           btn.addEventListener('click', () => setSelectedAssist(side, candidate.id));
         }
@@ -1951,10 +2038,112 @@ function initFullGame() {
   }
 
   function renderAllCards() {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.menuKey : undefined;
     renderDualPortraitGrids();
     updateAssistSelectors();
     renderFighterBadges();
     renderStageStatus();
+    syncMenuSelection();
+    if (focused) {
+      const target = document.querySelector<HTMLElement>(`[data-menu-key="${focused}"]`);
+      if (target?.getClientRects().length) target.focus({ preventScroll: true });
+    }
+  }
+
+  function menuLocalSide() {
+    return uiMode === 'online' && (tournamentState?.enabled
+      ? getLocalTournamentSlot() === 'p2' : net.role === 'guest') ? 'p2' : 'p1';
+  }
+
+  function syncMenuSelection() {
+    const side = menuLocalSide();
+    const other = side === 'p1' ? 'p2' : 'p1';
+    const roster = document.getElementById('menu-local-roster')!;
+    const active = pickSlot ?? 'local';
+    const online = uiMode === 'online';
+    const spectator = online && getLocalTournamentSlot() === 'spectator';
+    const entry = online && !net.connected && !(net.role === 'host' && net.roomCode);
+    const editingAssist = active === 'localAssist' || active === 'rivalAssist';
+    for (const [key, id, role] of [
+      [side, 'local', spectator ? 'Lutador 1' : 'Seu lutador'],
+      [other, 'rival', spectator ? 'Lutador 2' : 'Oponente'],
+    ] as const) {
+      const fighter = key === 'p1' ? selectedP1 : selectedP2;
+      const assist = key === 'p1' ? selectedP1Assist : selectedP2Assist;
+      const peer = online && tournamentState?.enabled ? getParticipantBySlot(tournamentState, key) : null;
+      const waiting = online && (tournamentState?.enabled ? !peer : id === 'rival' && !net.connected);
+      const locked = isSideLockedForLocal(key) || waiting;
+      const suggested = FIGHTER_LIST[(FIGHTER_LIST.findIndex(entry => entry.id === fighter) + 1) % FIGHTER_LIST.length].id;
+      const partnerId = assist ?? suggested;
+      const partner = FIGHTER_CONFIGS[partnerId].name;
+      const fighterLabel = waiting ? 'Aguardando lutador' : FIGHTER_CONFIGS[fighter].name;
+      const assistLabel = waiting ? 'Aguardando escolha' : assist ? partner : `Auto · ${partner}`;
+      const ready = peer?.ready ?? (key === 'p1' ? net.connected : guestReady);
+      for (const [slot, label, name, gridId] of [
+        [id, role, fighterLabel, `${key}-roster-grid`],
+        [`${id}Assist`, `${role} · assistência`, assistLabel, `${key}-assist-picker`],
+      ] as const) {
+        const button = document.querySelector<HTMLButtonElement>(`[data-pick-slot="${slot}"]`)!;
+        const content = button.querySelector<HTMLElement>('[data-slot-value]')!;
+        button.querySelector<HTMLElement>('.menu-slot-label')!.textContent = slot === id ? role : 'Assistência';
+        const grid = document.getElementById(gridId)!;
+        if (grid.parentElement !== roster) roster.append(grid);
+        grid.hidden = slot !== active || locked;
+        button.disabled = locked;
+        const state = !waiting && slot === id && online && (id === 'rival' || spectator) ? ready ? ' · Pronto' : ' · Escolhendo' : '';
+        content.textContent = name + state;
+        const portrait = button.querySelector<HTMLImageElement>('[data-slot-portrait]');
+        if (portrait) {
+          portrait.hidden = waiting;
+          const url = getPortraitUrl(partnerId);
+          if (!waiting && portrait.getAttribute('src') !== url) portrait.src = url;
+        }
+        button.setAttribute('aria-label', `${label}: ${name}${state}`);
+        button.setAttribute('aria-expanded', String(pickSlot === slot && !locked));
+      }
+    }
+    const names: Record<PickSlot, string> = {
+      local: 'Escolha seu lutador', rival: 'Escolha o oponente',
+      localAssist: 'Escolha sua assistência', rivalAssist: 'Escolha a assistência do oponente',
+    };
+    const railVisible = [...roster.children].some(child => child instanceof HTMLElement && !child.hidden);
+    roster.hidden = !railVisible;
+    document.getElementById('menu-match-summary')!.hidden = !railVisible;
+    setText('menu-match-summary', names[active]);
+    const random = document.querySelector<HTMLButtonElement>('#menu-random-fighter')!;
+    random.disabled = !railVisible;
+    random.title = editingAssist ? 'Sortear a assistência deste lado' : 'Sortear o lutador deste lado';
+    const difficultyLabel = { easy: 'Fácil', normal: 'Normal', hard: 'Difícil', expert: 'Especialista' }[selectedDiff];
+    setText('menu-difficulty-label', uiMode === 'ai' ? difficultyLabel : '');
+    setText('menu-mode-heading', { ai: 'Contra a IA', training: 'Treino', online: 'Sala online' }[uiMode]);
+    menuOverlay.classList.toggle('menu-online-entry', entry);
+    menuOverlay.classList.toggle('menu-online-room', online && !entry);
+    const dock = document.getElementById(online && !entry ? 'online-room-dock' : 'online-entry-dock')!;
+    if (onlinePanel.parentElement !== dock) dock.append(onlinePanel);
+    menuOverlay.classList.toggle('menu-local-right', side === 'p2');
+    onlinePanel.dataset.phase = entry ? net.role === 'none' ? 'entry' : 'joining' : 'room';
+    document.getElementById('online-tournament-tools')!.hidden = !tournamentState?.enabled;
+    setText('menu-choice-heading', entry ? 'Jogue com amigos' : spectator ? 'Acompanhe o torneio' : online ? 'Prepare sua luta' : 'Escolha seu lutador');
+  }
+
+  function focusPickSlot(slot: PickSlot | null) {
+    if (slot) document.querySelector<HTMLButtonElement>(`[data-pick-slot="${slot}"]:not(:disabled)`)?.focus({ preventScroll: true });
+  }
+
+  function cancelPickSlot() {
+    const slot = pickSlot;
+    if (!slot) return false;
+    pickSlot = null;
+    syncMenuSelection();
+    focusPickSlot(slot);
+    return true;
+  }
+
+  function focusSelection() {
+    const target = menuOverlay.classList.contains('menu-online-entry') ? '#btn-create-room' :
+      '#btn-fight:not(:disabled), #menu-local-roster [aria-pressed="true"]:not(:disabled)';
+    const primary = fightBtn.disabled || menuOverlay.classList.contains('menu-online-entry') ? null : fightBtn;
+    (primary ?? document.querySelector<HTMLElement>(target) ?? document.getElementById('btn-back-title'))?.focus({ preventScroll: true });
   }
 
   function setSelectedAssist(side: 'p1' | 'p2', nextAssist: FighterId | null) {
@@ -1969,8 +2158,11 @@ function initFullGame() {
       sendLocalLobbySelection();
     }
     sound.select();
+    const slot = pickSlot;
+    pickSlot = null;
     renderAllCards();
     updateLobbyUiState();
+    focusPickSlot(slot);
   }
 
   function toggleFighterSkin(side: 'p1' | 'p2') {
@@ -1991,6 +2183,22 @@ function initFullGame() {
   p2SkinToggle?.addEventListener('click', () => toggleFighterSkin('p2'));
 
   function activateModeTab(mode: 'ai' | 'training' | 'online') {
+    if (uiMode === 'ai' && mode !== 'ai' && aiRivalChosen) {
+      aiRival = { fighter: selectedP2, skin: selectedP2Skin, assist: selectedP2Assist };
+    }
+    if (mode === 'ai' && uiMode !== 'ai' && aiRival) {
+      selectedP2 = aiRival.fighter;
+      selectedP2Skin = aiRival.skin;
+      selectedP2Assist = aiRival.assist;
+    }
+    if (mode === 'ai' && !aiRivalChosen) {
+      if (selectedP2Skin === 'default') {
+        selectedP2 = FIGHTER_LIST[Math.floor(Math.random() * FIGHTER_LIST.length)].id;
+        if (selectedP2Assist === selectedP2) selectedP2Assist = null;
+      }
+      aiRivalChosen = true;
+    }
+    pickSlot = null;
     uiMode = mode;
     document.querySelectorAll('.mode-tab').forEach((t) => {
       t.classList.toggle('active', (t as HTMLElement).dataset.mode === mode);
@@ -2004,6 +2212,7 @@ function initFullGame() {
     }
     renderAllCards();
     updateLobbyUiState();
+    syncShowcase();
   }
 
   // Mode Tabs (VS IA vs TREINO vs ONLINE P2P)
@@ -2104,6 +2313,7 @@ function initFullGame() {
     onlineStatus.style.color = '#38bdf8';
     renderAllCards();
     updateLobbyUiState();
+    focusSelection();
   });
 
   document.getElementById('btn-copy-code')?.addEventListener('click', () => {
@@ -2128,6 +2338,7 @@ function initFullGame() {
       selectedDiff = btn.dataset.diff as Difficulty;
       document.querySelectorAll('.diff-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
+      syncMenuSelection();
     });
   });
 
@@ -2163,8 +2374,10 @@ function initFullGame() {
         const hostSlot = getLocalTournamentSlot();
         const hostLocalSlot: 0 | 1 | null =
           hostSlot === 'p1' ? 0 : hostSlot === 'p2' ? 1 : null;
+        const matchId = startHostMatchSession();
         net.broadcastControl({
           type: 'start_match',
+          matchId,
           p1: selectedP1,
           p2: selectedP2,
           p1Skin: selectedP1Skin,
@@ -2194,8 +2407,10 @@ function initFullGame() {
       }
       if (!net.connected) return;
       guestReady = false;
+      const matchId = startHostMatchSession();
       net.send({
         type: 'start_match',
+        matchId,
         p1: selectedP1,
         p2: selectedP2,
         p1Skin: selectedP1Skin,
@@ -2267,6 +2482,7 @@ function initFullGame() {
       p2Loadout: getFighterLoadout(stageCfg.p2, progression),
       difficulty: stageCfg.difficulty,
       mode: 'ai',
+      p1AssistId: selectedP1Assist ?? undefined,
       towerRules: {
         towerId: tower.id,
         stageNumber: stage.stageNumber,
@@ -2291,6 +2507,237 @@ function initFullGame() {
         magnetism: modifier.magnetism,
       },
     });
+  }
+
+  function localMatchSide(): 0 | 1 | null {
+    if (!tournamentState?.enabled) return net.role === 'host' ? 0 : net.role === 'guest' ? 1 : null;
+    const slot = getLocalTournamentSlot();
+    return slot === 'p1' ? 0 : slot === 'p2' ? 1 : null;
+  }
+
+  function remoteMatchSide(peerId?: string): 0 | 1 | null {
+    if (!tournamentState?.enabled) return 1;
+    const slot = tournamentState.participants.find(participant => participant.id === peerId)?.slot;
+    return slot === 'p1' ? 0 : slot === 'p2' ? 1 : null;
+  }
+
+  function clearNetworkNotice() {
+    window.clearTimeout(noticeTimeout);
+    networkNotice.hidden = networkActions.hidden = true;
+  }
+
+  function showNetworkNotice(message: string, canAnswer = false, persistent = false) {
+    clearNetworkNotice();
+    networkText.textContent = message;
+    networkNotice.hidden = false;
+    networkActions.hidden = !canAnswer;
+    if (!persistent) noticeTimeout = window.setTimeout(clearNetworkNotice, 4000);
+  }
+
+  function resetOnlineMatch() {
+    lobbyMatch?.close();
+    lobbyMatch = undefined;
+    onlineMatchId = undefined;
+    pendingReturn = undefined;
+    rematchReady = [false, false];
+    window.clearTimeout(cooldownTimeout);
+    cooldownTimeout = undefined;
+    matchPropose.disabled = false;
+    clearNetworkNotice();
+  }
+
+  function beginOnlineMatch(matchId?: string) {
+    resetOnlineMatch();
+    onlineMatchId = matchId;
+  }
+
+  function startHostMatchSession(): string {
+    const matchId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    beginOnlineMatch(matchId);
+    lobbyMatch = new MatchLobby({
+      publish: publishMatchLobbyAction,
+      cooldown: (side, remainingMs) => {
+        const payload = { type: 'lobby_return_cooldown', matchId, remainingMs } as const;
+        if (side === localMatchSide()) applyMatchLobbyMessage(payload);
+        else if (tournamentState?.enabled) {
+          const peer = getParticipantBySlot(tournamentState, side === 0 ? 'p1' : 'p2');
+          if (peer) net.sendToPeer(peer.id, payload);
+        } else net.send(payload);
+      },
+      rematch: launchMatch,
+    });
+    return matchId;
+  }
+
+  function publishMatchLobbyAction(action: MatchLobbyAction) {
+    if (!onlineMatchId) return;
+    const message = { ...action, matchId: onlineMatchId };
+    net.broadcastControl(message);
+    applyMatchLobbyMessage(message);
+  }
+
+  function sendMatchLobbyAction(action: MatchLobbyAction) {
+    const side = localMatchSide();
+    if (!onlineMatchId || side === null || !net.connected || leavingOnline) return;
+    if (net.role === 'host') receiveMatchLobbyAction(side, action);
+    else net.send({ ...action, matchId: onlineMatchId });
+  }
+
+  function receiveMatchLobbyAction(side: 0 | 1, action: MatchLobbyAction) {
+    if (!game.isOnlineMatchActive()) lobbyMatch?.endFight();
+    if (action.type === 'lobby_forfeit') {
+      publishMatchLobbyAction({ type: 'lobby_forfeit_notice', side });
+      return;
+    }
+    lobbyMatch?.receive(side, action);
+  }
+
+  function handleMatchLobbyMessage(message: MatchLobbyMessage, peerId?: string) {
+    if (!onlineMatchId || message.matchId !== onlineMatchId || leavingOnline) return;
+    if (net.role === 'host') {
+      const side = remoteMatchSide(peerId);
+      if (side !== null) receiveMatchLobbyAction(side, message);
+    } else if (net.role === 'guest') applyMatchLobbyMessage(message);
+  }
+
+  function syncRematchUi() {
+    const side = localMatchSide();
+    rematchBtn.textContent = side !== null && rematchReady[side] ? 'Aguardando oponente' : 'Revanche';
+    rematchBtn.disabled = !onlineMatchId || !net.connected || side === null || rematchReady[side];
+    const select = document.querySelector<HTMLButtonElement>('#btn-charselect')!;
+    select.disabled = net.connected && side === null;
+    select.textContent = 'Trocar personagem';
+    rematchNotice.textContent = `P1 ${rematchReady[0] ? 'pronto' : 'aguardando'} · P2 ${rematchReady[1] ? 'pronto' : 'aguardando'}`;
+    rematchNotice.classList.toggle('hidden', !onlineMatchId);
+  }
+
+  function setProposalCooldown(remainingMs: number) {
+    matchPropose.disabled = true;
+    window.clearTimeout(cooldownTimeout);
+    cooldownTimeout = window.setTimeout(() => {
+      cooldownTimeout = undefined;
+      matchPropose.disabled = !!pendingReturn;
+    }, remainingMs);
+  }
+
+  function applyMatchLobbyMessage(message: MatchLobbyMessage) {
+    switch (message.type) {
+      case 'lobby_return_pending': {
+        const side = localMatchSide();
+        pendingReturn = message;
+        matchPropose.disabled = true;
+        if (side !== null) {
+          const canAnswer = message.side !== side;
+          const name = message.side === 0 ? 'P1' : 'P2';
+          showNetworkNotice(canAnswer ? `${name} quer voltar à seleção.` : 'Aguardando resposta do oponente.', canAnswer, true);
+        }
+        break;
+      }
+      case 'lobby_return_result': {
+        const own = pendingReturn?.side === localMatchSide();
+        pendingReturn = undefined;
+        if (own) setProposalCooldown(RETURN_COOLDOWN_MS);
+        else matchPropose.disabled = cooldownTimeout !== undefined;
+        if (localMatchSide() !== null) {
+          showNetworkNotice(message.outcome === 'declined' ? 'Pedido recusado.' : 'O pedido expirou.');
+        }
+        break;
+      }
+      case 'lobby_return_cooldown':
+        setProposalCooldown(message.remainingMs);
+        showNetworkNotice(`Aguarde ${Math.ceil(message.remainingMs / 1000)} s antes de propor novamente.`);
+        break;
+      case 'lobby_return_commit':
+        if (net.role === 'host' && tournamentState?.enabled) {
+          const state = tournamentState;
+          tournamentState = {
+            ...state, inMatch: false, characterLock: null,
+            participants: state.participants.map(participant =>
+              participant.slot === 'spectator' ? participant : { ...participant, ready: participant.isHost }),
+          };
+          broadcastTournamentState();
+        }
+        guestReady = false;
+        showMenu();
+        renderTournamentLobby();
+        break;
+      case 'lobby_rematch_state':
+        rematchReady = message.ready;
+        syncRematchUi();
+        break;
+      case 'lobby_forfeit_notice': {
+        const messageText = message.side === null ? 'O anfitrião encerrou a sala.'
+          : game.isOnlineMatchActive() ? `P${message.side + 1} desistiu. Partida encerrada por W.O.`
+            : `P${message.side + 1} saiu da sala.`;
+        if (net.role === 'host') {
+          leavingOnline = true;
+          game.stopMatch();
+          window.setTimeout(() => {
+            if (leavingOnline) exitOnlineRoom(messageText);
+          }, 250);
+        } else exitOnlineRoom(messageText);
+        break;
+      }
+    }
+  }
+
+  function answerReturn(accept: boolean) {
+    if (!pendingReturn || networkActions.hidden) return;
+    networkActions.hidden = true;
+    sendMatchLobbyAction({
+      type: accept ? 'lobby_return_accept' : 'lobby_return_decline',
+      requestId: pendingReturn.requestId,
+    });
+  }
+
+  function exitOfflineMatch() {
+    towerModeActive = false;
+    towerPendingAction = null;
+    towerManager.clearRun();
+    showMenu();
+  }
+
+  function exitOnlineRoom(notice?: string) {
+    net.disconnect();
+    leavingOnline = false;
+    guestReady = false;
+    tournamentState = null;
+    remoteP1Loadout = remoteP2Loadout = null;
+    updateLobbyUiState();
+    exitOfflineMatch();
+    openTitleScreen();
+    if (notice) showNetworkNotice(notice);
+  }
+
+  function leaveOnlineMatch() {
+    if (leavingOnline) return;
+    const matchId = onlineMatchId;
+    const side = localMatchSide();
+    if (!matchId || !net.connected || (net.role === 'guest' && side === null)) {
+      exitOnlineRoom();
+      return;
+    }
+    leavingOnline = true;
+    game.stopMatch();
+    if (net.role === 'host') net.broadcastControl({ type: 'lobby_forfeit_notice', matchId, side });
+    else net.send({ type: 'lobby_forfeit', matchId });
+    // Let the reliable channel deliver the departure before closing it locally.
+    window.setTimeout(() => {
+      if (leavingOnline) exitOnlineRoom();
+    }, 250);
+  }
+
+  function closeMatchMenus() {
+    if (!inMatchDialog.open) return;
+    if (listeningAction) {
+      listeningAction = null;
+      renderKeybindsPanel();
+    }
+    const child = document.querySelector<HTMLDialogElement>('#settings-panel[data-in-match][open], #move-guide[open]');
+    child?.close();
+    inMatchDialog.close();
+    game.setTrainingOptionsVisible(false);
+    game.setMatchMenuOpen(false);
   }
 
   function renderTowersPanel() {
@@ -2409,8 +2856,7 @@ function initFullGame() {
   });
 
   document.getElementById('btn-towers-close')?.addEventListener('click', () => {
-    setFocusPanel(null);
-    document.getElementById('btn-towers-toggle')?.focus({ preventScroll: true });
+    closeActiveMenuPanel();
     sound.select();
   });
 
@@ -2439,26 +2885,8 @@ function initFullGame() {
       }
       return;
     }
-    if (uiMode === 'online' && tournamentState?.enabled) {
-      if (net.role !== 'host') return;
-      if (tournamentState.seriesWinnerSlot !== null) {
-        tournamentState = resetTournamentSeries(tournamentState);
-        broadcastTournamentState();
-        net.broadcastControl({ type: 'tournament_return_lobby', state: tournamentState });
-        game.stopMatch();
-        showMenu();
-        return;
-      }
-      launchMatch();
-      return;
-    }
-    if (uiMode === 'online' && net.role === 'guest') {
-      if (net.connected) {
-        net.send({ type: 'lobby_rematch_request' });
-        rematchBtn.textContent = 'PEDIDO ENVIADO ✓';
-        rematchBtn.disabled = true;
-        sound.select();
-      }
+    if (uiMode === 'online') {
+      sendMatchLobbyAction({ type: 'lobby_rematch_request' });
       return;
     }
     launchMatch();
@@ -2466,26 +2894,14 @@ function initFullGame() {
 
   document.getElementById('btn-charselect')?.addEventListener('click', () => {
     sound.select();
-    towerModeActive = false;
-    towerPendingAction = null;
-    towerManager.clearRun();
-    if (uiMode === 'online' && tournamentState?.enabled && net.role === 'host') {
-      tournamentState = { ...tournamentState, inMatch: false };
-      broadcastTournamentState();
-      net.broadcastControl({ type: 'tournament_return_lobby', state: tournamentState });
+    if (uiMode === 'online' && net.connected && onlineMatchId) {
+      sendMatchLobbyAction({ type: 'lobby_select_request' });
+      return;
     }
-    game.stopMatch();
-    showMenu();
+    exitOfflineMatch();
   });
-
-  document.getElementById('btn-menu-small')?.addEventListener('click', () => {
-    sound.select();
-    towerModeActive = false;
-    towerPendingAction = null;
-    towerManager.clearRun();
-    game.stopMatch();
-    showMenu();
-  });
+  matchMenuButton.addEventListener('click', () => openMatchMenu());
+  koLeaveRoom.addEventListener('click', leaveOnlineMatch);
 
   // Initial boot: render live 3D Showcase, Kit Inspector & Progression!
   syncShowcase();
@@ -2514,17 +2930,16 @@ function initFullGame() {
     badgeTooltips.hide();
     if (armoryOpen) setArmoryOpen(false);
     if (activeMenuPanel) setFocusPanel(null);
-    audioPopover?.classList.add('hidden');
-    audioToggleBtn?.setAttribute('aria-expanded', 'false');
+    titlePanel = null;
     menuOverlay.classList.add('hidden');
     menuOverlay.classList.remove('active');
     titleOverlay.classList.remove('hidden');
     game.setTitleStageMode(true);
-    const firstBtn = titleOverlay.querySelector<HTMLButtonElement>('.title-cta');
-    firstBtn?.focus({ preventScroll: true });
+    (titleOverlay.querySelector<HTMLButtonElement>('.title-cta.is-active') ??
+      titleOverlay.querySelector<HTMLButtonElement>('.title-cta'))?.focus({ preventScroll: true });
   };
 
-  const dismissTitle = (targetMode?: 'ai' | 'training' | 'online', openTowers = false) => {
+  const dismissTitle = (targetMode?: 'ai' | 'training' | 'online') => {
     if (!titleOverlay || titleOverlay.classList.contains('hidden')) return;
     sound.select();
     sound.stopMatchAudio('off');
@@ -2533,19 +2948,30 @@ function initFullGame() {
     menuOverlay.classList.add('active');
     game.setTitleStageMode(false);
     if (targetMode) activateModeTab(targetMode);
-    if (openTowers) {
-      renderTowersPanel();
-      setFocusPanel('towers');
-    }
+    if (targetMode) focusSelection();
   };
 
+  function closeActiveMenuPanel() {
+    const panel = activeMenuPanel;
+    const returnToTitle = titlePanel === panel;
+    if (panel === 'armory') setArmoryOpen(false);
+    else if (panel === 'keybinds') closeKeybindsPanel();
+    else setFocusPanel(null);
+    if (returnToTitle) {
+      openTitleScreen();
+      document.getElementById(`title-btn-${panel}`)?.focus({ preventScroll: true });
+    } else {
+      focusSelection();
+    }
+  }
+
   document.getElementById('btn-back-title')?.addEventListener('click', () => {
+    if (cancelPickSlot()) return;
     sound.select();
     openTitleScreen();
   });
 
   // Mixer de Áudio (3 canais independentes: Música, SFX, Voz/Locutor)
-  const audioToggleBtn = document.getElementById('btn-audio-toggle');
   const audioPopover = document.getElementById('audio-mixer-popover');
   const musicSlider = document.getElementById('audio-music-slider') as HTMLInputElement | null;
   const sfxSlider = document.getElementById('audio-sfx-slider') as HTMLInputElement | null;
@@ -2564,11 +2990,6 @@ function initFullGame() {
     if (muteBtn) muteBtn.textContent = sound.muted ? 'ATIVAR ÁUDIO' : 'SILENCIAR TUDO';
   };
   syncAudioUi();
-  audioToggleBtn?.addEventListener('click', () => {
-    const open = audioPopover?.classList.toggle('hidden') === false;
-    audioToggleBtn.setAttribute('aria-expanded', String(open));
-    sound.select();
-  });
   musicSlider?.addEventListener('input', () => {
     sound.setVolumes({ music: Number(musicSlider.value) / 100, muted: false });
     syncAudioUi();
@@ -2588,8 +3009,98 @@ function initFullGame() {
   });
 
   // Painel Acessibilidade & Gráficos + sincronização com botão da Tela de Título
-  const settingsPanel = document.getElementById('settings-panel');
-  const settingsToggleBtn = document.getElementById('btn-settings-toggle');
+  const settingsRoot = document.getElementById('settings-root')!;
+  const settings = bindMenuPages('#settings-panel', 'settings', document.getElementById('settings-title')!,
+    document.getElementById('btn-settings-close')!, settingsRoot);
+  const inMatch = bindMenuPages('#in-match-menu', 'in-match', document.getElementById('in-match-title')!,
+    document.getElementById('in-match-back')!, document.getElementById('in-match-root')!);
+  const options = bindMenuPages('#match-options', 'match', document.getElementById('match-options-title')!,
+    document.getElementById('match-options-back')!, document.getElementById('match-options-root')!);
+  const mount = (parent: string, ...children: string[]) => {
+    const section = document.querySelector(parent)!;
+    for (const child of children) {
+      const node = document.querySelector(child);
+      if (node) section.append(node);
+    }
+  };
+  mount('#menu-start-action', '#btn-fight');
+  mount('#match-options-difficulty', '#difficulty-box');
+  mount('#match-options-fighter', '#btn-awaken-preview', '#p1-skin-toggle', '#p2-skin-toggle');
+  mount('#match-options-series', '.scoreboard-card');
+  setText('btn-reset-score', 'Zerar série da sessão');
+  mount('#settings-root', '#btn-move-guide');
+  mount('#settings-audio', '#audio-mixer-popover');
+  mount('#in-match-training-page', '#training-panel');
+  document.getElementById('lab-step')?.addEventListener('click', closeMatchMenus);
+  audioPopover?.classList.remove('hidden');
+  const bindings = document.getElementById('settings-bindings')!;
+  mount('#settings-bindings', '.keybinds-hint', '#keybinds-status', '#keybinds-list', '#btn-keybinds-reset');
+  const settingsReset = document.getElementById('btn-settings-reset')!;
+  setText('btn-move-guide', 'Guia de golpes');
+
+  const showSettings = (page: HTMLElement, name: string, source: HTMLElement) => {
+    source.setAttribute('aria-controls', page.id);
+    page.dataset.menuTitle = name;
+    settings.show(page, name, source);
+    const canReset = ['settings-access', 'settings-graphics', 'settings-controls'].includes(page.id);
+    settingsReset.hidden = !canReset;
+    if (canReset) page.append(settingsReset);
+  };
+  document.querySelector('[data-settings-page="guide"]')?.remove();
+  settingsRoot.querySelectorAll<HTMLButtonElement>('button').forEach(button => {
+    button.classList.add('menu-option');
+    if (button.id === 'btn-move-guide') return;
+    button.addEventListener('click', () => {
+      const page = document.getElementById(`settings-${button.dataset.settingsPage}`)!;
+      showSettings(page, button.textContent!.trim(), button);
+    });
+  });
+  document.getElementById('settings-bindings-link')?.addEventListener('click', event => {
+    renderKeybindsPanel();
+    showSettings(bindings, 'Atalhos', event.currentTarget as HTMLElement);
+  });
+  document.getElementById('btn-settings-close')?.addEventListener('click', () => {
+    if (listeningAction) {
+      listeningAction = null;
+      renderKeybindsPanel();
+    }
+  }, { capture: true });
+  document.querySelectorAll<HTMLButtonElement>('[data-match-page]').forEach(button => {
+    button.addEventListener('click', () => options.show(document.getElementById(`match-options-${button.dataset.matchPage}`)!,
+      button.textContent!.trim(), button));
+  });
+  document.getElementById('btn-match-options')?.addEventListener('click', event => {
+    const online = uiMode === 'online';
+    const side = menuLocalSide();
+    if (p1SkinToggle) p1SkinToggle.hidden = online && side !== 'p1';
+    if (p2SkinToggle) p2SkinToggle.hidden = online && side !== 'p2';
+    options.open(event.currentTarget as HTMLElement);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-pick-slot]').forEach(button => {
+    button.addEventListener('click', () => {
+      pickSlot = button.dataset.pickSlot as PickSlot;
+      syncMenuSelection();
+      const visible = '#menu-local-roster > :not([hidden])';
+      (document.querySelector<HTMLElement>(`${visible} [aria-pressed="true"]:not(:disabled)`) ??
+        document.querySelector<HTMLElement>(`${visible} button:not(:disabled):not(.random-tile)`))?.focus();
+    });
+  });
+  document.getElementById('menu-random-fighter')?.addEventListener('click', () => {
+    if (pickSlot === 'localAssist' || pickSlot === 'rivalAssist') {
+      const local = menuLocalSide();
+      const side = pickSlot === 'localAssist' ? local : local === 'p1' ? 'p2' : 'p1';
+      const fighter = side === 'p1' ? selectedP1 : selectedP2;
+      const current = side === 'p1' ? selectedP1Assist : selectedP2Assist;
+      const eligible = FIGHTER_LIST.filter(candidate => candidate.id !== fighter && candidate.id !== current);
+      const chosen = eligible[Math.floor(Math.random() * eligible.length)];
+      if (chosen) setSelectedAssist(side, chosen.id);
+      return;
+    }
+    document.querySelector<HTMLButtonElement>('#menu-local-roster > :not([hidden]) .random-tile:not(:disabled)')?.click();
+  });
+  document.getElementById('menu-fighter-guide')?.addEventListener('click', () => {
+    openMoveGuide(menuLocalSide() === 'p1' ? selectedP1 : selectedP2, awakenPreview);
+  });
   const reducedEffectsBtn = document.getElementById('btn-reduced-effects') as HTMLButtonElement | null;
   const tierLabels: Record<'high' | 'medium' | 'low', string> = {
     high: 'Alto',
@@ -2644,26 +3155,91 @@ function initFullGame() {
     game.applySettings(next);
     touchControls.applySettings(next);
     syncSettingsUi(next);
+    document.body.classList.toggle('match-menu-low', resolveGraphicsProfile(next.graphics).tier === 'low');
   });
   syncSettingsUi(gameSettings);
+  document.body.classList.toggle('match-menu-low', resolveGraphicsProfile(gameSettings.graphics).tier === 'low');
 
-  const openSettingsPanel = (open: boolean) => {
-    settingsPanel?.classList.toggle('hidden', !open);
-    settingsToggleBtn?.classList.toggle('active', open);
-    if (open) syncSettingsUi(gameSettings);
+  const openSettingsPanel = (open: boolean, source?: HTMLElement) => {
+    if (!open) {
+      settings.dialog.close();
+      return;
+    }
+    syncSettingsUi(gameSettings);
+    const fromMatch = inMatchDialog.open;
+    settings.dialog.toggleAttribute('data-in-match', fromMatch);
+    settings.dialog.toggleAttribute('data-live-match', fromMatch && uiMode === 'online');
+    settings.open(source, !fromMatch || uiMode !== 'online');
   };
 
-  settingsToggleBtn?.addEventListener('click', () => {
-    const isClosed = settingsPanel?.classList.contains('hidden') ?? true;
-    openSettingsPanel(isClosed);
-    sound.select();
+  const matchRestart = document.querySelector<HTMLButtonElement>('#in-match-restart')!;
+  const matchTraining = document.querySelector<HTMLButtonElement>('#in-match-training')!;
+  const matchSettings = document.querySelector<HTMLButtonElement>('#in-match-settings')!;
+  const matchGuide = document.querySelector<HTMLButtonElement>('#in-match-guide')!;
+  const matchExit = document.querySelector<HTMLButtonElement>('#in-match-exit')!;
+  const matchTrainingPage = document.getElementById('in-match-training-page')!;
+  function openMatchMenu(trainingOptions = false) {
+    if (!game.canOpenMatchMenu() || inMatchDialog.open || leavingOnline) return;
+    const online = uiMode === 'online';
+    const training = uiMode === 'training' && !towerModeActive;
+    inMatchDialog.toggleAttribute('data-live-match', online);
+    matchRestart.hidden = matchGuide.hidden = online;
+    matchTraining.hidden = !training;
+    matchPropose.hidden = !online || !onlineMatchId || localMatchSide() === null;
+    matchExit.textContent = online ? (localMatchSide() === null ? 'Sair da sala' : 'Desistir e sair da sala') : 'Voltar à seleção';
+    matchRestart.textContent = training ? 'Resetar posições' : 'Reiniciar luta';
+    matchSettings.textContent = online ? 'Configurações locais' : 'Configurações';
+    setText('in-match-status', online ? 'Partida online em andamento' : 'Partida pausada');
+    game.setMatchMenuOpen(true);
+    inMatch.open(matchMenuButton, !online);
+    if (training && trainingOptions) openTrainingOptions();
+  }
+
+  function openTrainingOptions() {
+    game.setTrainingOptionsVisible(true);
+    inMatch.show(matchTrainingPage, 'Opções de treino', matchTraining);
+  }
+
+  inMatchDialog.addEventListener('close', () => {
+    if (inMatchDialog.open) return;
+    game.setTrainingOptionsVisible(false);
+    game.setMatchMenuOpen(false);
   });
-  document.getElementById('btn-settings-close')?.addEventListener('click', () => {
-    openSettingsPanel(false);
-    sound.select();
+  document.getElementById('in-match-resume')?.addEventListener('click', closeMatchMenus);
+  matchTraining.addEventListener('click', openTrainingOptions);
+  matchRestart.addEventListener('click', () => {
+    if (uiMode === 'training' && !towerModeActive) {
+      game.resetTrainingFromMenu();
+      closeMatchMenus();
+      return;
+    }
+    game.stopMatch();
+    closeMatchMenus();
+    if (towerModeActive) {
+      towerManager.retryCurrentStage();
+      launchCurrentTowerStage();
+    } else launchMatch();
   });
-  document.getElementById('btn-settings-done')?.addEventListener('click', () => {
-    openSettingsPanel(false);
+  matchSettings.addEventListener('click', () => openSettingsPanel(true, matchSettings));
+  matchGuide.addEventListener('click', () => {
+    const fighter = game.getMatchMenuFighter();
+    if (fighter) openMoveGuide(fighter.id, fighter.awakened);
+  });
+  matchExit.addEventListener('click', () => {
+    if (uiMode === 'online') leaveOnlineMatch();
+    else exitOfflineMatch();
+  });
+  matchPropose.addEventListener('click', () => sendMatchLobbyAction({ type: 'lobby_return_request' }));
+  document.getElementById('match-network-accept')?.addEventListener('click', () => answerReturn(true));
+  document.getElementById('match-network-decline')?.addEventListener('click', () => answerReturn(false));
+  window.addEventListener('keydown', event => {
+    if (networkActions.hidden || listeningAction || (event.code !== 'F9' && event.code !== 'F10')) return;
+    event.preventDefault();
+    if (!event.repeat) answerReturn(event.code === 'F9');
+  }, { capture: true });
+
+  document.getElementById('title-btn-settings')?.addEventListener('click', event => {
+    openSettingsPanel(true, event.currentTarget as HTMLElement);
     sound.select();
   });
   document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
@@ -2728,6 +3304,9 @@ function initFullGame() {
       titleButtons.forEach((btn, idx) => {
         btn.classList.toggle('is-active', idx === activeTitleIdx);
       });
+      const active = titleButtons[activeTitleIdx];
+      setText('title-focus-name', active.querySelector('.title-cta-main')?.textContent ?? '');
+      setText('title-focus-description', active.querySelector('.title-cta-sub')?.textContent ?? '');
       if (moveFocus) titleButtons[activeTitleIdx]?.focus({ preventScroll: true });
       if (playSfx) sound.select();
     };
@@ -2737,98 +3316,63 @@ function initFullGame() {
       btn.addEventListener('focus', () => setActiveTitleIndex(idx, false, false));
     });
 
-    const activateTitleButton = (idx: number) => {
-      titleButtons[idx]?.click();
-    };
 
     document.getElementById('title-btn-ai')?.addEventListener('click', () => dismissTitle('ai'));
     document.getElementById('title-btn-online')?.addEventListener('click', () => dismissTitle('online'));
     document.getElementById('title-btn-training')?.addEventListener('click', () => dismissTitle('training'));
-    document.getElementById('title-btn-towers')?.addEventListener('click', () => dismissTitle('ai', true));
-
-    window.addEventListener('keydown', (e) => {
-      const titleVisible = !titleOverlay.classList.contains('hidden');
-      if (titleVisible) {
-        if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-          e.preventDefault();
-          setActiveTitleIndex(activeTitleIdx + 1, true, true);
-          return;
-        }
-        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-          e.preventDefault();
-          setActiveTitleIndex(activeTitleIdx - 1, true, true);
-          return;
-        }
-        if (e.key === 'Enter' || e.key === ' ') {
-          if (document.activeElement === reducedEffectsBtn) return;
-          e.preventDefault();
-          activateTitleButton(activeTitleIdx);
-        }
-        return;
-      }
-
-      // ESC na Seleção de Campeões fecha Acessibilidade/Gráficos primeiro, senão volta ao Título
-      if (e.key === 'Escape' && !menuOverlay.classList.contains('hidden')) {
-        if (settingsPanel && !settingsPanel.classList.contains('hidden')) {
-          e.preventDefault();
-          openSettingsPanel(false);
-          sound.select();
-          return;
-        }
-        const moveGuideEl = document.getElementById('move-guide') as HTMLDialogElement | null;
-        const popoverOpen = audioPopover && !audioPopover.classList.contains('hidden');
-        const activeTag = document.activeElement?.tagName;
-        if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
-        if (activeMenuPanel || armoryOpen || popoverOpen || moveGuideEl?.open) return;
-        e.preventDefault();
-        sound.select();
-        openTitleScreen();
-        setActiveTitleIndex(activeTitleIdx, true, false);
-      }
+    document.getElementById('title-btn-towers')?.addEventListener('click', () => {
+      dismissTitle();
+      titlePanel = 'towers';
+      renderTowersPanel();
+      setFocusPanel('towers');
+      document.getElementById('btn-towers-close')?.focus({ preventScroll: true });
+    });
+    document.getElementById('title-btn-armory')?.addEventListener('click', () => {
+      dismissTitle();
+      titlePanel = 'armory';
+      setArmoryOpen(true);
+      armoryCloseBtn?.focus({ preventScroll: true });
     });
 
-    // Suporte leve a controle (Gamepad API) para navegação na Tela de Título e voltar da Seleção
-    let gpLastMove = 0;
-    let gpPrevConfirm = false;
-    let gpPrevBack = false;
-    const pollMenuGamepad = (now: number) => {
-      const titleVisible = !titleOverlay.classList.contains('hidden');
-      const selectVisible = !menuOverlay.classList.contains('hidden');
-      if ((titleVisible || selectVisible) && typeof navigator.getGamepads === 'function') {
-        const pads = navigator.getGamepads();
-        const pad = pads ? Array.from(pads).find((p) => p && p.connected) : null;
-        if (pad) {
-          const up = Boolean(pad.buttons[12]?.pressed) || (pad.axes[1] ?? 0) < -0.55;
-          const down = Boolean(pad.buttons[13]?.pressed) || (pad.axes[1] ?? 0) > 0.55;
-          const confirm = Boolean(pad.buttons[0]?.pressed);
-          const back = Boolean(pad.buttons[1]?.pressed);
-
-          if (titleVisible) {
-            if ((up || down) && now - gpLastMove > 210) {
-              gpLastMove = now;
-              setActiveTitleIndex(activeTitleIdx + (down ? 1 : -1), true, true);
-            }
-            if (confirm && !gpPrevConfirm) {
-              activateTitleButton(activeTitleIdx);
-            }
-          } else if (selectVisible && back && !gpPrevBack) {
-            const moveGuideEl = document.getElementById('move-guide') as HTMLDialogElement | null;
-            const popoverOpen = audioPopover && !audioPopover.classList.contains('hidden');
-            if (!activeMenuPanel && !armoryOpen && !popoverOpen && !moveGuideEl?.open) {
-              sound.select();
-              openTitleScreen();
-              setActiveTitleIndex(activeTitleIdx, true, false);
-            }
-          }
-          gpPrevConfirm = confirm;
-          gpPrevBack = back;
-        }
-      }
-      requestAnimationFrame(pollMenuGamepad);
+    const topDialog = () => document.querySelector<HTMLDialogElement>('#mv-rewards[open], #move-guide[open]')
+      ?? (settings.dialog.open ? settings.dialog : options.dialog.open ? options.dialog : inMatchDialog.open ? inMatchDialog : null);
+    const getMenuScope = () => {
+      const dialog = topDialog();
+      if (dialog) return dialog;
+      if (!titleOverlay.classList.contains('hidden')) return titleOverlay;
+      if (!koOverlay.classList.contains('hidden')) return koOverlay;
+      if (menuOverlay.classList.contains('hidden')) return null;
+      if (activeMenuPanel === 'armory') return armoryPanel;
+      if (activeMenuPanel === 'towers') return towersPanel;
+      if (activeMenuPanel === 'keybinds') return keybindsPanel;
+      return menuOverlay;
     };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(pollMenuGamepad);
-    }
+    bindMenuNavigation(getMenuScope, () => {
+      if (listeningAction) {
+        listeningAction = null;
+        renderKeybindsPanel();
+        return;
+      }
+      const dialog = topDialog();
+      if (dialog === settings.dialog) settings.close();
+      else if (dialog === options.dialog) options.close();
+      else if (dialog === inMatchDialog) {
+        if (matchTrainingPage.hidden) closeMatchMenus();
+        else inMatch.close();
+      }
+      else if (dialog) dialog.close();
+      else if (activeMenuPanel) closeActiveMenuPanel();
+      else if (!koOverlay.classList.contains('hidden')) document.getElementById('btn-charselect')?.click();
+      else if (cancelPickSlot()) return;
+      else if (!menuOverlay.classList.contains('hidden')) openTitleScreen();
+    }, () => listeningAction !== null, (scope, action) => {
+      if (scope !== menuOverlay || menuOverlay.classList.contains('menu-online-entry')) return false;
+      const id = action === 'random' ? 'menu-random-fighter' : 'btn-match-options';
+      const control = document.querySelector<HTMLButtonElement>(`#${id}`)!;
+      if (control.disabled || !control.getClientRects().length) return false;
+      control.click();
+      return true;
+    }, () => openMatchMenu());
 
     if (!skipTitle) {
       openTitleScreen();

@@ -93,7 +93,38 @@ function addTwo(pivots: THREE.Object3D[], socket: Socket, build: (add: Add, side
   pivots.forEach((pivot, i) => build(socket(pivot), i === 0 ? -1 : 1));
 }
 
-function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: THREE.Object3D[]) {
+const coatCuts: Record<string, 'prism' | 'workshop' | 'executioner'> = {
+  mvx_gojo_prism_guard_torso: 'prism',
+  mvx_simon_engineer_torso: 'workshop',
+  mvx_gyro_executioner_torso: 'executioner',
+};
+
+// Authored dimensions separate outfits with related construction techniques at match distance.
+const tailoredCoats: Record<string, typeof COATS[CoatPattern]> = {
+  mvx_gojo_astral_regent_torso: [-.82, .44, .34, .48, .31, .15],
+  mvx_gyro_infinite_torso: [-1.01, .64, .37, .49, .23, .17],
+  mvx_gyro_surgeon_torso: [-.78, .34, .31, .39, .18, .142],
+  mvx_simon_miner_torso: [-.61, .43, .35, .44, .09, .15],
+  mvx_whitebeard_leviathan_torso: [-.90, .57, .41, .53, .19, .182],
+  mvx_gyro_specter_torso: [-1.04, .46, .32, .45, .23, .146],
+};
+
+const tailoredLegs: Record<string, typeof LEGS[LegPattern]> = {
+  mvx_gyro_executioner_body: [.193,.14,.119,.18,.242,.357],
+  mvx_gojo_astral_regent_body: [.157,.117,.103,.30,.209,.332],
+  mvx_gyro_specter_body: [.165,.148,.111,.18,.218,.330],
+  mvx_whitebeard_leviathan_body: [.196,.153,.142,.31,.261,.379],
+  mvx_itadori_imprisoned_body: [.182,.155,.119,.165,.244,.348],
+  mvx_sasuke_crimson_body: [.171,.132,.096,.24,.211,.326],
+  mvx_itadori_paradise_body: [.165,.127,.103,.11,.246,.354],
+  mvx_gojo_teacher_body: [.174,.141,.115,.09,.211,.304],
+  mvx_gojo_prism_guard_body: [.151,.122,.110,.30,.213,.328],
+  mvx_simon_engineer_body: [.191,.153,.131,.16,.265,.356],
+  mvx_whitebeard_deckhand_body: [.181,.142,.113,.25,.253,.369],
+  mvx_simon_miner_body: [.167,.131,.116,.13,.243,.340],
+};
+
+function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: THREE.Object3D[], itemId: string) {
   const original = rig.body.getObjectByName(`${rig.fighterId}-base-torso`);
   if (original) replaced.push(original);
   else rig.body.traverse(part => {
@@ -111,15 +142,17 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
   }
   const add = socket(rig.body);
   const y = rig.leftArm.position.y;
-  const [hem, waistEdge, waist, chest, neck, sleeve] = COATS[pattern];
+  const cut = coatCuts[itemId];
+  const [hem, waistEdge, waist, chest, neck, sleeve] = tailoredCoats[itemId] ?? COATS[pattern];
+  const silhouetteHem = cut === 'executioner' ? -.96 : cut === 'workshop' ? -.60 : hem;
   const gyro = rig.fighterId === 'gyro';
   const depth = rig.fighterId === 'sasuke' ? .255 : gyro ? .267 : .308;
-  const long = hem < -.84;
+  const long = silhouetteHem < -.84;
   const damaged = ['shibuya', 'tattered', 'racing', 'hebi_dark'].includes(pattern);
   const parted = ['duster', 'gakuran', 'oversized', 'zipper', 'asymmetric', 'hebi_disciple', 'hebi_dark'].includes(pattern);
   const bodyChannel: PaletteChannel = pattern === 'ring' ? 'skin.base' : 'upperBody.primary';
   const profile: Band[] = [
-    [Math.max(-.62, hem), long ? waist + .034 : waistEdge, depth * .83],
+    [Math.max(-.62, silhouetteHem), long ? waist + .034 : waistEdge, depth * .83],
     [-.39, waist, depth * .89], [-.12, chest, depth], [.047, chest * .92, depth * .87],
     [.145, .173 + neck * .19, depth * .53],
   ];
@@ -136,7 +169,7 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
       'collar.primary', 0, y + .103, -.025, pattern === 'parka');
   }
   const hip = rig.leftLeg.position.y;
-  const insetTop = y + Math.max(-.62, hem) + .092;
+  const insetTop = y + Math.max(-.62, silhouetteHem) + .092;
   const hipWidth = Math.abs(rig.leftLeg.position.x) + .097;
   add(shell([
     [hip - .128, hipWidth * .84, depth * .62],
@@ -146,7 +179,7 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
   ], 12), bodyChannel, 0, 0, -.006);
 
   if (long) {
-    const tails: Band[] = [[hem - .013, waistEdge, depth * .98], [-.68, waist + .077, depth * .92], [-.48, waist + .017, depth * .88]];
+    const tails: Band[] = [[silhouetteHem - .013, waistEdge, depth * .98], [-.68, waist + .077, depth * .92], [-.48, waist + .017, depth * .88]];
     for (const side of [-1, 1]) {
       const angle = side > 0 ? .47 : Math.PI + .074;
       const delta = (pattern === 'asymmetric' || pattern === 'hebi_dark') && side < 0 ? .16 : 0;
@@ -163,7 +196,16 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
     arm(shell([[lower, sleeve * 1.04, sleeve], [Math.max(lower + .026, -.145), sleeve * 1.03, sleeve * .95],
       [.051, sleeve * .96, sleeve * .94], [.116, sleeve * .42, sleeve * .38]],
     8, 0, TAU, damaged ? .065 : 0, side * (pattern === 'yukata' ? .028 : 0)), 'sleeves.primary', 0, 0, 0);
-    if (['plate', 'panels', 'ceremony', 'oni', 'sunburst'].includes(pattern)) {
+    if (cut === 'prism') {
+      arm(plate([[-.16,.035],[-.05,.102],[.13,.075],[.22,-.018],[.072,-.060],[-.108,-.03]], .10, .016),
+        'armor.primary', 0, .046, .041).rotation.z = side * .2;
+    } else if (cut === 'workshop') {
+      for (const tier of [0, 1]) {
+        arm(plate([[-.112,.021],[.087,.041],[.123,-.042],[-.081,-.056]], .052, .01),
+          tier ? 'armor.primary' : 'armor.details', side * .04, -.055 - tier * .093, sleeve * .80, tier === 0)
+          .rotation.y = side * .42;
+      }
+    } else if (cut !== 'executioner' && ['plate', 'panels', 'ceremony', 'oni', 'sunburst'].includes(pattern)) {
       const shoulder = arm(new THREE.DodecahedronGeometry(sleeve * (pattern === 'ceremony' ? 1.19 : 1.35)),
         'armor.primary', side * .035, .025, 0);
       shoulder.scale.set(1.14, pattern === 'ceremony' ? .81 : .56, 1.03);
@@ -178,6 +220,17 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
   });
 
   const front = depth - .008;
+  if (itemId === 'mvx_simon_miner_torso') {
+    add(plate([[-.20,.05],[.20,.05],[.17,-.13],[-.19,-.13]], .068),
+      'equipment.primary', 0, y - .395, front + .006, true);
+    add(plate([[-.023,.12],[.019,.12],[.028,-.075],[-.023,-.08]], .028),
+      'equipment.details', .121, y - .366, front + .073).rotation.z = -.29;
+  } else if (itemId === 'mvx_whitebeard_leviathan_torso') {
+    for (const side of [-1, 1]) {
+      add(plate([[-.17,.028],[-.06,.083],[.163,.045],[.098,-.071],[-.142,-.089]], .090),
+        'armor.primary', side * .37, y - .026, -.018).rotation.set(.32, 0, side * -.42);
+    }
+  }
   if (['apron', 'asymmetric', 'duster', 'yukata', 'heian', 'oni', 'gakuran', 'hebi_disciple', 'hebi_crimson'].includes(pattern)) {
     const length = pattern === 'gakuran' ? .55 : pattern === 'yukata' || pattern === 'heian' ? .49 : .39;
     for (const side of [-1, 1]) {
@@ -217,7 +270,20 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
     add(box(.018, .438, .021), 'upperBody.details', 0, y - .196, front + .026, true).userData.expansionClosure = true;
     add(box(.045, .065, .033), 'upperBody.details', 0, y -.020, front + .04, true).userData.expansionClosure = true;
   }
-  if (['plate', 'panels', 'tactical', 'racing', 'oni', 'bound', 'sunburst', 'jersey', 'ceremony'].includes(pattern)) {
+  if (cut === 'prism') {
+    add(plate([[-.26,.082],[-.116,.04],[0,-.025],[.116,.04],[.26,.082],[.105,-.095],[0,-.151],[-.105,-.095]], .037),
+      'armor.details', 0, y - .153, front + .015, true);
+  } else if (cut === 'workshop') {
+    for (const side of [-1, 1]) {
+      add(plate([[-.105,.116],[.104,.116],[.105,-.12],[-.103,-.12]], .046),
+        'armor.primary', side * .133, y - .246, front + .007);
+      add(plate([[-.034,.092],[.036,.092],[.036,-.077],[-.034,-.077]], .045),
+        'equipment.details', side * .133, y - .238, front + .048, true);
+    }
+  } else if (cut === 'executioner') {
+    add(plate([[-.085,.193],[.085,.193],[.157,-.235],[.01,-.288],[-.157,-.235]], .031),
+      'upperBody.details', 0, y - .328, front + .026, true);
+  } else if (['plate', 'panels', 'tactical', 'racing', 'oni', 'bound', 'sunburst', 'jersey', 'ceremony'].includes(pattern)) {
     const panels = pattern === 'panels' || pattern === 'bound' ? 3 : 1;
     for (let i = 0; i < panels; i++) {
       const width = .249 - i * .021;
@@ -237,7 +303,7 @@ function coat(rig: FighterRig, socket: Socket, pattern: CoatPattern, replaced: T
     if (pattern === 'bound') add(plate([[-.08, .097], [.074, .086], [.075, -.093], [-.073, -.111]]),
       'armor.details', 0, y - .244, front + .095, true).userData.expansionClosure = true;
   }
-  if (pattern === 'sunburst' || pattern === 'ceremony') for (const side of [-1, 1]) {
+  if (cut !== 'executioner' && (pattern === 'sunburst' || pattern === 'ceremony')) for (const side of [-1, 1]) {
       add(ring(.078, .017, 8), 'upperBody.details', side * .218, y - .069, front + .043, true);
     add(gem(.051), 'upperBody.details', side * .218, y - .069, front + .052, true);
   }
@@ -253,8 +319,8 @@ function footwear(add: Add, floor: number, channel: PaletteChannel, w: number, l
   add(vamp, channel, 0, floor + .045, 0);
 }
 
-function legs(rig: FighterRig, socket: Socket, pattern: LegPattern, replaced: THREE.Object3D[]) {
-  const [hip, knee, ankle, boot, sole, toe] = LEGS[pattern];
+function legs(rig: FighterRig, socket: Socket, pattern: LegPattern, replaced: THREE.Object3D[], itemId: string) {
+  const [hip, knee, ankle, boot, sole, toe] = tailoredLegs[itemId] ?? LEGS[pattern];
   const shorts = pattern === 'shorts' || pattern === 'track';
   const torn = pattern === 'torn' || pattern === 'ragged';
   const greave = ['plate', 'servo', 'tactical', 'ceremony', 'winter', 'golden'].includes(pattern);
@@ -297,6 +363,8 @@ function legs(rig: FighterRig, socket: Socket, pattern: LegPattern, replaced: TH
     }
     if (pattern === 'chaps') add(plate([[-.038, .12], [.065, .12], [.064, -.211], [.025, -.235], [-.067, -.159]]),
       'lowerBody.details', side * .112, -.25, hip * .60, true).rotation.y = side * .69;
+    if (itemId === 'mvx_gyro_executioner_body') add(plate([[-.082,.097],[.078,.076],[.062,-.121],[-.043,-.145]], .046),
+      'equipment.primary', side * .167, -.15, .04).rotation.y = side * .58;
   });
   addTwo([rig.leftShin, rig.rightShin], socket, (add, side) => {
     const shin = side < 0 ? rig.leftShin : rig.rightShin;
@@ -312,8 +380,12 @@ function legs(rig: FighterRig, socket: Socket, pattern: LegPattern, replaced: TH
       add(shell([[floor + .045, ankle * 1.06, ankle * 1.03], [floor + boot, ankle * (greave ? 1.24 : 1.13), ankle * 1.06]], 9),
         'footwear.primary', 0, 0, 0);
       if (greave || ['race', 'torn', 'ragged', 'wrap'].includes(pattern)) {
-        add(plate([[-ankle * .83, .122], [0, .168], [ankle * .83, .122], [ankle * .63, -.105],
-          [0, -.133], [-ankle * .63, -.105]], .037),
+        const silhouette: Point[] = itemId === 'mvx_gojo_prism_guard_body' || itemId === 'mvx_gojo_astral_regent_body'
+          ? [[-ankle * .66,.186],[ankle * .66,.186],[ankle * .85,-.022],[0,-.165],[-ankle * .78,-.051]]
+          : itemId === 'mvx_simon_engineer_body' || itemId === 'mvx_whitebeard_leviathan_body'
+            ? [[-ankle,.071],[ankle,.112],[ankle,.002],[ankle * .70,-.112],[-ankle,-.104]]
+            : [[-ankle * .83,.122],[0,.168],[ankle * .83,.122],[ankle * .63,-.105],[0,-.133],[-ankle * .63,-.105]];
+        add(plate(silhouette, .037),
         'footwear.details', 0, -len * .476, ankle * .94, true);
       }
       if (pattern === 'chaps') add(gem(.061), 'equipment.details', .022 * side, -len * .82, -.096, true).scale.z = 1.49;
@@ -433,12 +505,26 @@ function hair(rig: FighterRig, socket: Socket, pattern: string, replaced: THREE.
   }
 }
 
-function head(rig: FighterRig, socket: Socket, pattern: HeadPattern | AccessoryPattern, replaced: THREE.Object3D[]) {
+function head(rig: FighterRig, socket: Socket, pattern: HeadPattern | AccessoryPattern, replaced: THREE.Object3D[], itemId: string) {
   if (pattern === 'slick') return hair(rig, socket, pattern, replaced);
   const gyro = rig.fighterId === 'gyro';
   const fit = faceOutfitFit(rig);
   const { eyes: faceY, front: faceZ, brim: hatHeight } = fit;
   const add = socket(rig.head);
+  if (itemId === 'mvx_gojo_astral_regent_head') {
+    const crescent = add(new THREE.TorusGeometry(.283,.027,5,18,Math.PI * 1.44), 'headAccessory.details', 0, hatHeight + .009, -.11, true);
+    crescent.rotation.set(-.29, .11, -.75);
+    add(gem(.072), 'headAccessory.primary', .206, hatHeight + .17, -.057).scale.y = 1.55;
+    return;
+  }
+  if (itemId === 'mvx_whitebeard_imperial_head' || itemId === 'mvx_sasuke_crimson_head') {
+    const crest: Point[] = itemId === 'mvx_whitebeard_imperial_head'
+      ? [[-.194,-.026],[-.179,.038],[-.104,.074],[0,.131],[.104,.074],[.179,.038],[.194,-.026]]
+      : [[-.143,.026],[.101,.042],[.145,.014],[.087,-.031],[-.12,-.025]];
+    add(shell([[faceY+.075,.273,.237],[faceY+.132,.264,.234]],10), 'headAccessory.primary',0,0,.015);
+    add(plate(crest,.023), 'headAccessory.details',0,faceY+.119,faceZ-.005,true);
+    return;
+  }
   const hats = ['desert', 'winter', 'racer', 'tricorn', 'tracker', 'knight', 'orbit', 'sheriff', 'cowboy', 'longbrim', 'worn', 'topper'];
   if (gyro && (hats.includes(pattern) || ['scrub', 'hood', 'visor', 'specter'].includes(pattern))) {
     const original = rig.head.getObjectByName('gyro-base-hat');
@@ -540,8 +626,16 @@ function buildWeapon(rig: FighterRig, socket: Socket, pattern: WeaponPattern, re
   }
 }
 
-function fists(rig: FighterRig, socket: Socket, pattern: FistPattern) {
+function fists(rig: FighterRig, socket: Socket, pattern: FistPattern, itemId: string) {
   addTwo([rig.leftForearm, rig.rightForearm], socket, (add, side) => {
+    if (itemId === 'mvx_gojo_seals_astral') {
+      for (const [y, radius] of [[-.41,.14],[-.24,.12]]) {
+        const orbit = add(new THREE.TorusGeometry(radius,.021,5,13,Math.PI*1.62), 'gloves.details',0,y,0,true);
+        orbit.rotation.set(Math.PI/2,.22*side,side*.8);
+      }
+      add(gem(.074), 'equipment.details', side*.092,-.32,.098,true).scale.y = 1.48;
+      return;
+    }
     const cloth = pattern === 'training' || pattern === 'exorcist' || pattern === 'talismans';
     const light = pattern === 'mma' || pattern === 'training';
     const fore = cloth ? .111 : .129;
@@ -649,12 +743,12 @@ function mountPiece(rig: FighterRig, item: ExpansionItem): MountedGearHandle {
 
   const style = item.appearance;
   switch (style.kind) {
-    case 'coat': coat(rig, socket, style.pattern, replaced); break;
-    case 'legs': legs(rig, socket, style.pattern, replaced); break;
+    case 'coat': coat(rig, socket, style.pattern, replaced, item.id); break;
+    case 'legs': legs(rig, socket, style.pattern, replaced, item.id); break;
     case 'head':
-    case 'accessory': head(rig, socket, style.pattern, replaced); break;
+    case 'accessory': head(rig, socket, style.pattern, replaced, item.id); break;
     case 'hair': hair(rig, socket, style.pattern, replaced); break;
-    case 'fists': fists(rig, socket, style.pattern); break;
+    case 'fists': fists(rig, socket, style.pattern, item.id); break;
     case 'weapon': buildWeapon(rig, socket, style.pattern, replaced); break;
     case 'mount': ride(rig, socket, style.pattern, replaced); break;
   }

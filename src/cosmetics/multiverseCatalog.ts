@@ -23,6 +23,26 @@ function piece(
   return { id, fighterId, slot, name, setName, rarity, colorHex, secondaryHex, description, meshId: id };
 }
 
+const paletteThemes: Record<string, string> = {
+  obsidian: 'Grafite e aço nas áreas de roupa e armadura.',
+  crimson: 'Vermelho escuro aplicado ao tronco, com detalhes quentes e ferragens escuras.',
+  arctic: 'Azul-gelo em áreas amplas e índigo nas partes de tecido secundárias.',
+  emerald: 'Verde profundo, menta e dourado nos detalhes.',
+  amethyst: 'Violeta de tom médio com faixas em lavanda e acentos claros.',
+  celestial: 'Marfim e pervinca na roupa, cabelo azul-claro e ornamentos frios no Despertar.',
+  abyss: 'Carvão violeta, máscara escura e acentos roxos em pele, marcas e lâmina compatíveis.',
+  sakura: 'Rosa claro nas áreas amplas, ameixa nas secundárias.',
+  desert: 'Ocre, cinza mineral e areia nos detalhes.',
+  neon: 'Verde luminoso e magenta sobre tecido escuro.',
+  imperial: 'Preto e ouro com canais próprios para venda, arma e montaria.',
+  bloodmoon: 'Vinho nas áreas amplas e vermelho vivo nas faixas e acentos.',
+  ocean: 'Azul-petróleo, água-marinha e espuma clara.',
+  sunset: 'Coral e laranja com acentos de luz dourada.',
+  arcade: 'Azul, rosa e amarelo em faixas de contraste.',
+  inverse: 'Uniforme claro, cabelo escuro e venda marfim quando compatível.',
+  forest: 'Oliva, terra e couro, com cor própria para a pelagem de Valkyrie.',
+};
+
 function palette(
   key: string, name: string, rarity: GearRarity, colorHex: number, secondaryHex: number, accentHex: number,
   channels: PaletteChannels = {
@@ -35,7 +55,7 @@ function palette(
   awakeningChannels?: PaletteChannels,
 ): GearItem {
   return { id: `mv_palette_${key}`, fighterId: 'universal', slot: 'palette', name, setName: 'Paletas', rarity,
-    colorHex, secondaryHex, accentHex, channels, awakeningChannels, description: 'Aplica cores somente aos canais visuais definidos.' };
+    colorHex, secondaryHex, accentHex, channels, awakeningChannels, description: paletteThemes[key] };
 }
 
 export const MULTIVERSE_PIECES: readonly GearItem[] = [

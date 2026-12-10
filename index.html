@@ -22,66 +22,74 @@
           <header class="title-brand">
             <img class="title-hero-logo" src="%BASE_URL%brand/logo-pelea.svg" alt="Pelea De Animes" />
           </header>
+          <div class="title-menu-feature" aria-hidden="true">
+            <span>Menu principal</span>
+            <strong id="title-focus-name">Jogar</strong>
+          </div>
 
-          <nav class="title-menu" aria-label="Modos de jogo">
+          <nav class="title-menu" aria-label="Menu principal">
             <button id="title-btn-ai" class="title-cta is-active" type="button" data-title-index="0">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">JOGAR CONTRA A IA</span>
-                <span class="title-cta-sub">Duelo melhor de 3 • Seleção 3D</span>
+                <span class="title-cta-main">Jogar</span>
+                <span class="title-cta-sub">Lute contra a IA</span>
               </span>
             </button>
             <button id="title-btn-online" class="title-cta" type="button" data-title-index="1">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">SALA ONLINE</span>
-                <span class="title-cta-sub">Crie ou entre por código ou link</span>
+                <span class="title-cta-main">Online</span>
+                <span class="title-cta-sub">Jogue com amigos</span>
               </span>
             </button>
             <button id="title-btn-training" class="title-cta" type="button" data-title-index="2">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">MODO TREINO</span>
-                <span class="title-cta-sub">Dados de quadros, boneco de treino e combos</span>
+                <span class="title-cta-main">Treino</span>
+                <span class="title-cta-sub">Pratique seus golpes</span>
               </span>
             </button>
             <button id="title-btn-towers" class="title-cta" type="button" data-title-index="3">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">TORRES DO TEMPO</span>
-                <span class="title-cta-sub">Desafios e recompensas exclusivas</span>
+                <span class="title-cta-main">Torres</span>
+                <span class="title-cta-sub">Encare desafios e ganhe recompensas</span>
+              </span>
+            </button>
+            <button id="title-btn-armory" class="title-cta" type="button">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">Armário</span>
+                <span class="title-cta-sub">Escolha o visual do seu lutador</span>
+              </span>
+            </button>
+            <button id="title-btn-settings" class="title-cta" type="button">
+              <span class="title-cta-marker" aria-hidden="true"></span>
+              <span class="title-cta-copy">
+                <span class="title-cta-main">Configurações</span>
+                <span class="title-cta-sub">Ajuste áudio, controles e acessibilidade</span>
               </span>
             </button>
           </nav>
 
-          <footer class="title-footer">
-            <div class="title-prog-strip" aria-label="Progresso do jogador">
-              <div class="title-prog-head">
-                <span class="title-prog-lvl" id="title-prog-level">NV. 1</span>
-                <span class="title-prog-rank" id="title-prog-rank">Novato da Arena</span>
-              </div>
-              <div class="title-prog-bar" aria-hidden="true">
-                <div class="title-prog-fill" id="title-prog-xp-fill"></div>
-              </div>
-              <div class="title-prog-meta" id="title-prog-meta">0 / 250 XP • 0 Vitórias</div>
-            </div>
-
-            <div class="title-meta-row">
-              <div class="title-press-hint">
-                <kbd>↑</kbd><kbd>↓</kbd> Navegar · <kbd>ENTER</kbd> Confirmar
-              </div>
-              <button id="btn-reduced-effects" class="title-effects-toggle" type="button" aria-pressed="false">
-                Reduzir efeitos: OFF
-              </button>
-            </div>
-          </footer>
         </div>
+        <footer class="title-menu-help" aria-hidden="true">
+          <p id="title-focus-description">Lute contra a IA</p>
+          <div><kbd data-key-label="↑ ↓" data-pad-label="Direcional"></kbd> Navegar <kbd data-key-label="Enter" data-pad-label="A"></kbd> Confirmar</div>
+        </footer>
       </div>
     </div>
 
     <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
     <div id="menu-overlay" class="overlay menu-3d-stage active">
       <div class="menu-container">
+        <header class="menu-choice-header">
+          <button id="btn-back-title" class="menu-back" type="button">Voltar</button>
+          <div>
+            <p id="menu-mode-heading" class="menu-context">Contra a IA</p>
+            <h2 id="menu-choice-heading">Escolha seu lutador</h2>
+          </div>
+        </header>
         <!-- TOP BAR: MODE, QUICK PANELS, PROGRESSION AND SCORE -->
         <div class="menu-top-bar">
           <div class="prog-card">
@@ -119,7 +127,6 @@
               <div class="sb-streak" id="menu-streak">Sem sequência ativa</div>
             </div>
             <div class="menu-quick-actions">
-              <button id="btn-back-title" class="back-title-btn" type="button" title="Voltar para a tela inicial (ESC)">← TÍTULO</button>
               <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
               <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
               <button id="btn-move-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">GUIA DE GOLPES</button>
@@ -138,31 +145,40 @@
         </div>
 
         <!-- ONLINE ROOM BAR (hidden unless ONLINE mode) -->
+        <div id="online-entry-dock">
         <div id="online-panel" class="online-panel hidden">
           <div class="online-actions">
+            <div class="online-create-actions">
             <button id="btn-create-room" class="online-btn primary" type="button">CRIAR SALA 1V1</button>
             <button id="btn-create-tournament" class="online-btn tournament-btn" type="button">CRIAR TORNEIO</button>
-            <div class="room-code-display hidden" id="room-code-box">
-              <span>SALA:</span>
-              <strong id="room-code-value">-----</strong>
-              <button id="btn-copy-code" class="copy-btn" type="button">CÓDIGO</button>
-              <button id="btn-copy-link" class="copy-btn link-btn" type="button">LINK CONVITE</button>
             </div>
-            <span class="online-sep">OU</span>
-            <input id="input-room-code" class="room-input" type="text" maxlength="64" placeholder="CÓDIGO OU LINK" />
-            <button id="btn-join-room" class="online-btn" type="button">ENTRAR</button>
+            <div class="online-join-actions">
+              <label for="input-room-code">Código ou link</label>
+              <input id="input-room-code" class="room-input" type="text" maxlength="64" placeholder="Cole o convite" />
+              <button id="btn-join-room" class="online-btn" type="button">ENTRAR</button>
+            </div>
+            <div class="online-room-actions">
+            <div class="room-code-display hidden" id="room-code-box">
+              <span>Sala</span>
+              <strong id="room-code-value">-----</strong>
+              <button id="btn-copy-code" class="copy-btn" type="button">Copiar código</button>
+              <button id="btn-copy-link" class="copy-btn link-btn" type="button">Copiar convite</button>
+            </div>
             <button id="btn-leave-room" class="online-btn danger hidden" type="button">SAIR</button>
+            </div>
             <button id="btn-quick-controls-toggle" class="online-btn quick-controls-toggle" type="button" aria-expanded="false" aria-controls="lobby-quick-controls-body">
               <svg class="ui-svg-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6.5h1.5M7.25 6.5h1.5M10 6.5h1.5M4.5 9.5h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
               <span>CONTROLES RÁPIDOS</span>
             </button>
           </div>
           <div class="online-meta-row">
-            <span id="online-status" class="online-status">Crie uma sala ou cole o código/link do amigo para lutar P2P!</span>
+            <span id="online-status" class="online-status" role="status">Crie uma sala ou entre com um convite.</span>
             <span id="lobby-ping-badge" class="lobby-ping hidden">PING: --ms</span>
           </div>
 
           <!-- TOURNAMENT LOBBY BAR (hidden unless in Tournament room) -->
+          <details id="online-tournament-tools" hidden>
+          <summary>Torneio</summary>
           <div id="tournament-lobby-bar" class="tournament-lobby-bar hidden" aria-label="Configuração e slots do Torneio">
             <div class="tournament-header-row">
               <div class="tournament-format-group" role="group" aria-label="Formato da série">
@@ -177,11 +193,13 @@
             </div>
             <div id="tournament-slots-grid" class="tournament-slots-grid"></div>
           </div>
+          </details>
 
           <!-- COLLAPSIBLE QUICK CONTROLS REFERENCE -->
           <div id="lobby-quick-controls-body" class="lobby-quick-controls hidden" role="region" aria-label="Referência rápida de controles">
             <div id="lobby-quick-controls-grid" class="quick-controls-grid"></div>
           </div>
+        </div>
         </div>
 
         <!-- OPEN SHOWCASE STAGE -->
@@ -251,67 +269,56 @@
             <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
             <button id="btn-armory-close" class="armory-close-btn" type="button">Voltar</button>
           </div>
-          <div class="mv-row">
+          <div class="mv-row mv-armory-actions">
+            <button id="mv-catalog-mode" class="mv-customize" type="button" aria-pressed="false">Personalizar</button>
             <button id="mv-boxes" type="button">Caixas</button>
             <button id="mv-base" type="button" aria-pressed="true">Forma base</button>
             <button id="mv-awaken" type="button" aria-pressed="false">Despertar</button>
-            <button id="mv-play-awakening" type="button">Animar transformação</button>
-            <button id="mv-turn" type="button">Girar</button>
-            <button id="mv-zoom" type="button" aria-pressed="false">Zoom</button>
-            <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
           </div>
-          <div class="mv-row">
-            <select id="mv-presets" aria-label="Conjunto"></select>
-            <input id="mv-preset-name" type="text" maxlength="28" placeholder="Nome do conjunto" aria-label="Nome do conjunto" />
-            <button id="mv-preset-save" type="button">Salvar</button>
-            <button id="mv-preset-restore" type="button">Carregar</button>
+          <nav id="mv-edit-tabs" class="mv-row" aria-label="Categoria do Armário" hidden>
+            <button id="mv-category-equipment" type="button" aria-pressed="true">Traje</button>
+            <button id="mv-category-palettes" type="button" aria-pressed="false">Cor</button>
+            <button id="mv-category-powers" type="button" aria-pressed="false">Poder</button>
+          </nav>
+          <div id="mv-edit-controls" class="mv-row" hidden>
+            <select id="mv-slots" aria-label="Parte do traje"></select>
+            <button id="mv-search-toggle" type="button" aria-expanded="false" aria-controls="mv-search">Buscar</button>
+            <input id="mv-search" type="search" placeholder="Nome do cosmético" aria-label="Buscar cosméticos" hidden>
+            <button id="mv-power-demo" type="button" hidden>Reproduzir efeito</button>
           </div>
           <p id="mv-skin-note" class="mv-status"></p>
-          <nav class="mv-row" aria-label="Categoria do Armário">
-            <button id="mv-category-models" type="button" aria-pressed="false">Modelos</button>
-            <button id="mv-category-equipment" type="button" aria-pressed="true">Equipamentos</button>
-            <button id="mv-category-palettes" type="button" aria-pressed="false">Paletas</button>
-            <button id="mv-category-powers" type="button" aria-pressed="false">Poderes</button>
-          </nav>
-
-          <div class="armory-body">
-            <!-- Coluna Esquerda: 4 Slots Equipáveis -->
-            <div class="armory-left">
-              <div id="armory-slots" class="armory-slots"></div>
-              <div class="armory-footer-bar">
-                <span id="armory-unlock-counter">0 / 20 PEÇAS DESBLOQUEADAS</span>
-                <button id="btn-armory-unequip-all" class="armory-reset-btn" type="button">RESTAURAR PADRÃO</button>
-              </div>
-            </div>
-
-            <!-- Coluna Direita: Peças do Slot Selecionado -->
-            <div class="armory-right">
-              <div class="armory-slot-heading">
-                <span id="armory-current-slot-label">SLOT: CABEÇA</span>
-                <span id="armory-set-bonus" class="armory-set-bonus">Visual Padrão</span>
-              </div>
-              <div class="mv-row">
-                <select id="mv-rarity" aria-label="Raridade"></select>
-                <select id="mv-set" aria-label="Conjunto"></select>
-                <select id="mv-owned" aria-label="Estado da coleção">
-                  <option value="">Coleção</option>
-                  <option value="owned">Obtidos</option>
-                  <option value="locked">Bloqueados</option>
-                </select>
-                <button id="mv-power-demo" type="button" hidden>Reproduzir efeito</button>
-              </div>
-              <p id="mv-inspection" class="mv-status" role="status"></p>
-              <div id="armory-items" class="armory-items"></div>
-            </div>
+          <div id="armory-items" class="armory-items"></div>
+          <div id="mv-detail" class="mv-detail" hidden>
+            <p id="mv-inspection" class="mv-status" role="status"></p>
+            <button id="mv-equip-selection" type="button" class="mv-equip" hidden>Equipar</button>
           </div>
-          <div id="promo-box" class="promo-box">
-            <label for="promo-input">CÓDIGO PROMOCIONAL</label>
-            <div class="promo-row">
-              <input id="promo-input" type="text" placeholder="Ex: MAGAL" maxlength="24" autocomplete="off" />
-              <button id="promo-btn" type="button">RESGATAR</button>
+          <details id="mv-saved-looks" hidden>
+            <summary>Visuais salvos</summary>
+            <div class="mv-row">
+              <select id="mv-presets" aria-label="Visual salvo"></select>
+              <input id="mv-preset-name" type="text" maxlength="28" placeholder="Nome do visual" aria-label="Nome do visual">
+              <button id="mv-preset-save" type="button">Salvar</button>
+              <button id="mv-preset-restore" type="button">Carregar</button>
             </div>
-            <span id="promo-feedback" class="promo-feedback"></span>
-          </div>
+            <div class="mv-row">
+              <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
+              <button id="mv-play-awakening" type="button">Animar transformação</button>
+              <button id="mv-turn" type="button">Girar</button>
+              <button id="mv-zoom" type="button" aria-pressed="false">Aproximar</button>
+              <button id="btn-armory-unequip-all" type="button">Restaurar padrão</button>
+            </div>
+          </details>
+          <details id="mv-redeem">
+            <summary>Resgatar código</summary>
+            <div id="promo-box" class="promo-box">
+              <label for="promo-input">CÓDIGO PROMOCIONAL</label>
+              <div class="promo-row">
+                <input id="promo-input" type="text" placeholder="Ex: MAGAL" maxlength="24" autocomplete="off" />
+                <button id="promo-btn" type="button">RESGATAR</button>
+              </div>
+              <span id="promo-feedback" class="promo-feedback"></span>
+            </div>
+          </details>
         </section>
 
         <dialog id="mv-rewards" class="mv-rewards" aria-labelledby="mv-rewards-title"></dialog>
@@ -386,8 +393,59 @@
           </div>
         </div>
 
+        <section id="menu-choices" class="menu-choices" aria-label="Seleção de lutador">
+          <div id="online-room-dock"></div>
+          <div class="menu-duel-slots">
+            <div class="menu-duel-side">
+              <button class="menu-slot menu-slot-fighter" type="button" data-pick-slot="local" aria-controls="menu-local-roster" aria-expanded="false">
+                <span class="menu-slot-label">Seu lutador</span><strong data-slot-value></strong>
+              </button>
+              <button class="menu-slot menu-slot-assist" type="button" data-pick-slot="localAssist" aria-label="Sua assistência" aria-controls="menu-local-roster" aria-expanded="false">
+                <img data-slot-portrait alt="" hidden><span class="menu-slot-label">Assistência</span><strong data-slot-value></strong>
+              </button>
+            </div>
+            <div class="menu-duel-side">
+              <small id="menu-difficulty-label"></small>
+              <button class="menu-slot menu-slot-fighter" type="button" data-pick-slot="rival" aria-controls="menu-local-roster" aria-describedby="menu-difficulty-label" aria-expanded="false">
+                <span class="menu-slot-label">Oponente</span><strong data-slot-value></strong>
+              </button>
+              <button class="menu-slot menu-slot-assist" type="button" data-pick-slot="rivalAssist" aria-label="Assistência do oponente" aria-controls="menu-local-roster" aria-expanded="false">
+                <img data-slot-portrait alt="" hidden><span class="menu-slot-label">Assistência</span><strong data-slot-value></strong>
+              </button>
+            </div>
+          </div>
+          <p id="menu-match-summary" class="menu-rail-label" aria-live="polite"></p>
+          <div id="menu-local-roster" role="group" aria-labelledby="menu-match-summary"></div>
+          <div class="menu-choice-actions">
+            <button id="menu-random-fighter" class="menu-option" aria-keyshortcuts="R" type="button"><kbd data-key-label="R" data-pad-label="Y" aria-hidden="true"></kbd> Aleatório</button>
+            <button id="btn-match-options" class="menu-option" aria-haspopup="dialog" aria-keyshortcuts="O" type="button">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16M7 2v6m6-1v6m-8-1v6"/></svg>
+              <span>Ajustes da luta</span><kbd data-key-label="O" data-pad-label="Menu" aria-hidden="true"></kbd>
+            </button>
+            <div id="menu-start-action"></div>
+          </div>
+        </section>
+
       </div>
     </div>
+
+    <dialog id="match-options" class="menu-dialog" aria-labelledby="match-options-title">
+      <header class="menu-dialog-header">
+        <button id="match-options-back" class="menu-back" type="button">Voltar</button>
+        <h2 id="match-options-title">Ajustes da luta</h2>
+      </header>
+      <div class="menu-dialog-body">
+        <div class="menu-choice-list" id="match-options-root">
+          <div id="match-options-difficulty"></div>
+          <button class="menu-option" data-match-page="fighter" type="button">Visual e golpes</button>
+          <button class="menu-option" data-match-page="series" type="button">Série</button>
+        </div>
+        <section id="match-options-fighter" data-match-section hidden>
+          <button id="menu-fighter-guide" class="menu-option" aria-haspopup="dialog" type="button">Guia de golpes</button>
+        </section>
+        <section id="match-options-series" data-match-section hidden></section>
+      </div>
+    </dialog>
 
     <dialog id="move-guide" class="move-guide" aria-labelledby="move-guide-title">
       <header class="move-guide-header">
@@ -404,18 +462,49 @@
       <div class="move-guide-list" id="move-guide-list"></div>
     </dialog>
 
-    <section id="settings-panel" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="settings-dialog">
-        <div class="settings-header">
-          <div>
-            <span class="settings-kicker">DESEMPENHO • ACESSIBILIDADE • MOBILE</span>
-            <h2 id="settings-title">ACESSIBILIDADE &amp; GRÁFICOS</h2>
-          </div>
-          <button id="btn-settings-close" class="armory-close-btn" type="button">✕ FECHAR</button>
+    <dialog id="in-match-menu" class="menu-dialog" aria-labelledby="in-match-title">
+      <header class="menu-dialog-header">
+        <button id="in-match-back" class="menu-back" type="button">Voltar</button>
+        <h2 id="in-match-title">Menu de partida</h2>
+      </header>
+      <div class="menu-dialog-body">
+        <p id="in-match-status" class="match-menu-status"></p>
+        <div id="in-match-root" class="menu-choice-list">
+          <button id="in-match-resume" class="menu-option" type="button">Continuar</button>
+          <button id="in-match-restart" class="menu-option" type="button">Reiniciar luta</button>
+          <button id="in-match-training" class="menu-option" type="button" aria-controls="in-match-training-page">Opções de treino</button>
+          <button id="in-match-settings" class="menu-option" type="button" aria-haspopup="dialog">Configurações</button>
+          <button id="in-match-guide" class="menu-option" type="button" aria-haspopup="dialog">Guia de golpes</button>
+          <button id="in-match-propose" class="menu-option" type="button">Propor volta à seleção</button>
+          <button id="in-match-exit" class="menu-option" type="button">Voltar à seleção</button>
+        </div>
+        <section id="in-match-training-page" data-in-match-section data-menu-title="Opções de treino" hidden></section>
+      </div>
+    </dialog>
+    <div id="match-network-notice" class="match-network-notice" hidden>
+      <p id="match-network-text" role="status"></p>
+      <div id="match-network-actions" hidden>
+        <button id="match-network-accept" type="button" aria-keyshortcuts="F9">Aceitar <kbd>F9</kbd></button>
+        <button id="match-network-decline" type="button" aria-keyshortcuts="F10">Recusar <kbd>F10</kbd></button>
+      </div>
+    </div>
+
+    <dialog id="settings-panel" class="menu-dialog" aria-labelledby="settings-title">
+      <header class="menu-dialog-header">
+        <button id="btn-settings-close" class="menu-back" type="button">Voltar</button>
+        <h2 id="settings-title">Configurações</h2>
+      </header>
+      <div class="menu-dialog-body">
+        <div id="settings-root" class="menu-choice-list">
+          <button class="menu-option" data-settings-page="access" type="button">Acessibilidade</button>
+          <button class="menu-option" data-settings-page="audio" type="button">Áudio</button>
+          <button class="menu-option" data-settings-page="controls" type="button">Controles</button>
+          <button class="menu-option" data-settings-page="graphics" type="button">Gráficos</button>
+          <button class="menu-option" data-settings-page="guide" aria-haspopup="dialog" type="button">Guia de golpes</button>
         </div>
 
         <div class="settings-grid">
-          <div class="settings-card">
+          <div id="settings-graphics" class="settings-card" data-settings-section hidden>
             <h3>Desempenho Gráfico</h3>
             <p class="settings-desc" id="settings-graphics-detected">Perfil automático ativo.</p>
             <div class="settings-seg-group" role="group" aria-label="Perfil gráfico">
@@ -427,7 +516,7 @@
             <p class="settings-note">Aplicado em tempo real sem recarregar a partida.</p>
           </div>
 
-          <div class="settings-card">
+          <div id="settings-access" class="settings-card" data-settings-section hidden>
             <h3>Acessibilidade &amp; Conforto</h3>
             <label class="settings-toggle-row">
               <span><strong>Reduzir Flashes</strong><small>Desativa flashes P&amp;B bruscos (fotossensibilidade)</small></span>
@@ -447,8 +536,9 @@
             </label>
           </div>
 
-          <div class="settings-card">
-            <h3>Controles Touch (Paisagem)</h3>
+          <div id="settings-controls" class="settings-card" data-settings-section hidden>
+            <button id="settings-bindings-link" class="menu-option" type="button">Editar atalhos</button>
+            <h3>Controles de toque</h3>
             <div class="settings-seg-group" role="group" aria-label="Modo de controles touch">
               <button type="button" class="settings-seg-btn" data-touch-mode="auto">AUTO</button>
               <button type="button" class="settings-seg-btn" data-touch-mode="on">LIGADO</button>
@@ -472,12 +562,11 @@
           </div>
         </div>
 
-        <div class="settings-footer">
-          <button id="btn-settings-reset" class="secondary-btn" type="button">RESTAURAR PADRÕES</button>
-          <button id="btn-settings-done" class="fight-btn" type="button">CONCLUIR</button>
-        </div>
+        <section id="settings-audio" data-settings-section hidden></section>
+        <section id="settings-bindings" data-settings-section hidden></section>
+        <button id="btn-settings-reset" class="menu-option" type="button" hidden>Restaurar padrões</button>
       </div>
-    </section>
+    </dialog>
 
     <section id="keybinds-panel" class="keybinds-panel hidden" role="dialog" aria-modal="true" aria-labelledby="keybinds-title">
       <div class="keybinds-dialog">
@@ -560,7 +649,7 @@
           <div class="spectator-live-badge hidden" id="spectator-live-badge"><span class="spec-dot" aria-hidden="true"></span>MODO ESPECTADOR • AO VIVO</div>
           <div class="lockon-pill" id="lockon-indicator">TRAVAR MIRA: LIGADO</div>
           <div class="ping-pill hidden" id="net-ping-pill">PING: --ms</div>
-          <button id="btn-menu-small" class="mini-btn" title="Voltar ao Menu (ESC)">MENU</button>
+          <button id="btn-menu-small" class="mini-btn" type="button" aria-haspopup="dialog" aria-keyshortcuts="Escape" title="Menu de partida (Esc)">MENU</button>
         </div>
 
         <!-- Player 2 (CPU) Bar -->
@@ -636,13 +725,8 @@
         </details>
       </section>
 
-      <!-- Training Mode Control Panel (visible only in Training Mode) -->
-      <button type="button" id="training-toggle" class="training-toggle hidden" aria-controls="training-panel" aria-expanded="false">Treino <kbd>T</kbd></button>
+      <!-- Controles montados na página de Treino do menu de partida -->
       <div id="training-panel" class="training-panel hidden">
-        <div class="tp-header">
-          <span>Laboratório de Combate</span>
-          <span class="tp-hint">[T] Ocultar</span>
-        </div>
         <div class="lab-scenario">
           <label class="tp-distance">Preset <select id="lab-preset">
             <option value="free">Treino livre</option><option value="combo">Combos</option>
@@ -973,6 +1057,7 @@
         <div class="ko-actions">
           <button id="btn-rematch" class="fight-btn">REVANCHE</button>
           <button id="btn-charselect" class="secondary-btn">SELECIONAR LUTADORES</button>
+          <button id="btn-ko-leave-room" class="secondary-btn" type="button" hidden>Sair da sala</button>
         </div>
       </div>
     </div>

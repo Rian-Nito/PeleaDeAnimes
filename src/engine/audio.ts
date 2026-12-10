@@ -30,6 +30,7 @@ class SoundEngine {
   private bgmMode: BgmMode = 'off';
   private bgmTimer: number | null = null;
   private bgmStep = 0;
+  private matchPaused = false;
   private lastAnnounceAt = 0;
 
   public muted = false;
@@ -44,7 +45,7 @@ class SoundEngine {
         if (!this.ctx) return;
         if (document.hidden) {
           if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
-        } else if (!this.muted && this.bgmMode !== 'off' && this.ctx.state === 'suspended') {
+        } else if (!this.matchPaused && !this.muted && this.bgmMode !== 'off' && this.ctx.state === 'suspended') {
           this.ctx.resume().catch(() => {});
         }
       });
@@ -126,7 +127,7 @@ class SoundEngine {
   }
 
   private ensure(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+    if (this.matchPaused || this.muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -934,6 +935,14 @@ class SoundEngine {
         });
       }
     }, stepMs);
+  }
+
+  public setMatchPaused(paused: boolean) {
+    if (this.matchPaused === paused) return;
+    this.matchPaused = paused;
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend().catch(() => {});
+    else if (typeof document === 'undefined' || !document.hidden) void this.ctx.resume().catch(() => {});
   }
 
   /** Interrompe BGM/loops de partida imediatamente ao voltar ao lobby, KO ou troca de tela. */

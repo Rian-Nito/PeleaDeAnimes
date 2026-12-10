@@ -25,6 +25,7 @@ const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
+const { MatchLobby, RETURN_TIMEOUT_MS, RETURN_COOLDOWN_MS } = await vite.ssrLoadModule('/src/engine/matchLobby.ts');
 const { ACADEMY_TOWER_ID } = await vite.ssrLoadModule('/src/towers/academy.ts');
 const { TIME_TOWERS, getTowerFighterModifier } = await vite.ssrLoadModule('/src/towers/catalog.ts');
 const { TowerManager } = await vite.ssrLoadModule('/src/towers/TowerManager.ts');
@@ -35,6 +36,58 @@ const { SKILL_SLOT_CATEGORY } = await vite.ssrLoadModule('/src/types.ts');
 const { loadKeybinds, saveKeybinds } = await vite.ssrLoadModule('/src/engine/keybinds.ts');
 const { fireHebiDragon } = await vite.ssrLoadModule('/src/fighters/sasuke/skills.ts');
 
+test('match lobby rejects stale and self answers, expires requests and enforces requester cooldown', () => {
+  const published = [];
+  const denied = [];
+  let now = 0;
+  const lobby = new MatchLobby({
+    publish: event => published.push(event),
+    cooldown: (side, remaining) => denied.push([side, remaining]),
+    rematch: () => assert.fail('unexpected rematch'),
+  }, () => now);
+  try {
+    lobby.receive(0, { type: 'lobby_return_request' });
+    const { requestId } = published.at(-1);
+    lobby.receive(0, { type: 'lobby_return_accept', requestId });
+    lobby.receive(1, { type: 'lobby_return_accept', requestId: requestId + 1 });
+    assert.equal(published.length, 1);
+    now += RETURN_TIMEOUT_MS;
+    lobby.receive(1, { type: 'lobby_return_accept', requestId });
+    assert.equal(published.at(-1).outcome, 'expired');
+    lobby.receive(0, { type: 'lobby_return_request' });
+    assert.deepEqual(denied, [[0, RETURN_COOLDOWN_MS]]);
+    lobby.receive(1, { type: 'lobby_return_request' });
+    const second = published.at(-1);
+    assert.equal(second.side, 1);
+    lobby.receive(0, { type: 'lobby_return_accept', requestId: second.requestId });
+    assert.equal(published.at(-1).type, 'lobby_return_commit');
+  } finally {
+    lobby.close();
+  }
+});
+
+test('match lobby waits for both rematch votes and accepts either fighter selecting after KO', () => {
+  const published = [];
+  let starts = 0;
+  const host = { publish: event => published.push(event), cooldown: () => {}, rematch: () => starts++ };
+  const lobby = new MatchLobby(host);
+  const ready = { type: 'lobby_rematch_request' };
+  lobby.receive(0, ready);
+  assert.equal(published.length, 0);
+  lobby.endFight();
+  lobby.receive(1, ready);
+  lobby.receive(1, ready);
+  assert.deepEqual(published.at(-1).ready, [false, true]);
+  lobby.receive(0, ready);
+  assert.equal(starts, 0);
+  lobby.showResult();
+  lobby.receive(0, ready);
+  assert.equal(starts, 1);
+  const other = new MatchLobby(host);
+  other.showResult();
+  other.receive(1, { type: 'lobby_select_request' });
+  assert.equal(published.at(-1).type, 'lobby_return_commit');
+});
 const tick = 1 / 60;
 const strikes = [
   { id: 'jab', at: 0, activeFor: 0.05, weight: 1 },

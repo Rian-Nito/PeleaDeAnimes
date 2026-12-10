@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node tests/multiverse.browser.mjs",
+    "test:menus": "node tests/menu.browser.mjs",
+    "test:match-menu": "node tests/matchMenu.browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

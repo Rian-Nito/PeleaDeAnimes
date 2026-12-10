@@ -2,17 +2,68 @@
 .menu-3d-stage:has(#armory-panel:not(.hidden)) .mode-tabs { display: none; }
 #armory-panel .armory-header > div:first-child { flex: 1; }
 #armory-panel .armory-header .armory-fighter-tabs { order: 1; flex-basis: 100%; }
-#armory-panel .armory-body { grid-template-columns: minmax(110px, .7fr) minmax(0, 1.4fr); gap: 12px; }
-#armory-panel[data-category="models"] .armory-body,
-#armory-panel[data-category="powers"] .armory-body,
-#armory-panel[data-category="palettes"] .armory-body { grid-template-columns: minmax(0, 1fr); }
 #armory-panel [hidden] { display: none; }
 #armory-panel .armory-header { flex-wrap: wrap; }
-#armory-panel .armory-slot-card { text-align: left; padding: 9px; font-size: .73rem; letter-spacing: 0; }
-#armory-panel .armory-slot-card:disabled { opacity: .48; cursor: default; }
-#armory-panel .armory-items { max-height: 40vh; color: #a8b5c7; }
-#armory-panel .armory-slot-heading { flex-wrap: wrap; gap: 4px; }
-#armory-panel .armory-footer-bar { align-items: flex-start; gap: 7px; flex-direction: column; }
+#menu-overlay #armory-panel {
+  background: #181719;
+  border: 2px solid #08080a;
+  box-shadow: 5px 5px 0 #08080a;
+  border-radius: 0;
+}
+#armory-panel h2 { color: #f5eee3; margin: 2px 0 8px; }
+#armory-panel .armory-ftab[aria-pressed="true"], #armory-panel .mv-row button[aria-pressed="true"] {
+  background: #eec768;
+  border-color: #08080a;
+  color: #211a14;
+}
+#armory-panel .mv-row :is(button, select, input), #armory-panel .armory-ftab {
+  background-color: #282426;
+  border: 1px solid #625451;
+  border-radius: 0;
+  color: #f5eee3;
+}
+#armory-panel .mv-armory-actions { margin: 12px 0 18px; }
+#armory-panel .mv-row .mv-customize { background: #eec768; border-color: #08080a; color: #211a14; font-weight: 800; }
+#armory-panel .armory-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 56vh;
+  padding: 2px;
+  overflow: auto;
+}
+#armory-panel .mv-cosmetic-card {
+  width: 100%;
+  min-width: 0;
+  min-height: 55px;
+  border: 2px solid #08080a;
+  border-radius: 0;
+  background: #2b2527;
+  color: #fcf3e8;
+  padding: 9px 10px;
+  box-shadow: 2px 2px 0 #08080a;
+}
+#armory-panel .mv-cosmetic-card[aria-pressed="true"] { outline: 2px solid #eec768; outline-offset: -2px; }
+#armory-panel .mv-cosmetic-card:hover { background: #3b2e2d; }
+#armory-panel .mv-cosmetic-card .gear-meta { color: #d3c4be; }
+#armory-panel[data-category="models"] .mv-cosmetic-card { display: block; padding: 0; }
+#armory-panel[data-category="models"] .mv-cosmetic-card .gear-info { padding: 7px 10px 10px; }
+#armory-panel .mv-costume-thumb {
+  width: 100%;
+  height: clamp(82px, 12.4vh, 132px);
+  display: block;
+  object-fit: contain;
+  background: #35282a;
+}
+#armory-panel .mv-detail { margin: 12px 0; padding: 10px; border-left: 3px solid #eec768; background: #292426; }
+#armory-panel .mv-detail .mv-status { margin: 0 0 5px; color: #f5eee3; }
+#armory-panel .mv-detail .mv-equip { padding: 6px 12px; border: 0; border-radius: 0; background: #eec768; color: #211a14; font-weight: 800; }
+#armory-panel :is(#mv-saved-looks, #mv-redeem) { margin-top: 14px; }
+#armory-panel details summary { cursor: pointer; color: #f5eee3; font-size: .85rem; }
+@media (max-width: 760px) {
+  #armory-panel .mv-costume-thumb { height: 98px; }
+  #armory-panel .armory-items { max-height: none; }
+}
 .mv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .mv-row button, .mv-row input, .mv-row select, .mv-rewards button, .mv-status button {
   min-height: 31px;
@@ -153,6 +204,5 @@
 @media (max-width: 620px) {
   .menu-3d-stage:has(#armory-panel:not(.hidden)) .menu-top-bar { display: none; }
   .menu-3d-stage.panel-focus #armory-panel { top: 44dvh; max-height: none; }
-  #armory-panel .armory-body { grid-template-columns: minmax(88px, .64fr) minmax(0, 1fr); }
   #armory-panel .armory-items { max-height: none; }
 }

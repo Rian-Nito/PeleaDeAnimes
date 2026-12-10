@@ -754,9 +754,10 @@ export class Fighter {
     return true;
   }
 
-  public attachAcademyWeight(weight: THREE.Group) {
+  public attachAcademyWeight(weight: THREE.Group | null) {
+    this.academyWeight?.removeFromParent();
     this.academyWeight = weight;
-    this.rig.root.add(weight);
+    if (weight) this.rig.root.add(weight);
   }
 
   public updateAcademyWeight(progress: number, visible: boolean) {

@@ -20,4 +20,28 @@ A troca de paleta reaproveita as peças montadas. Ao desequipar um conjunto de r
 
 ## Cobertura
 
-A suíte exercita a montagem e desmontagem dos 233 itens com geometria e as receitas dos 40 conjuntos de expansão. O catálogo tem 309 itens no total. Também foram exercitados saves antigos, desbloqueios, lootboxes, presets, paletas, acessórios no Awakening e Power Cosmetics. As capturas de Chrome são uma amostra visual de oito combinações, incluindo os dois modelos alternativos e Gyro com Valkyrie. A cobertura de combinações arbitrárias em movimento e o custo em GPU física ficam fora dessa amostra.
+A suíte exercita a montagem e desmontagem das peças com geometria e as receitas dos conjuntos de expansão, incluindo Sasuke. Também são verificados saves antigos, desbloqueios, caixas, conjuntos salvos, paletas, acessórios no Despertar e poderes cosméticos. As capturas de Chrome são uma amostra visual de combinações, incluindo os dois modelos alternativos e Gyro com Valkyrie. A cobertura de combinações arbitrárias em movimento e o custo em GPU física ficam fora dessa amostra.
+
+## Inventário atual do Armário
+
+A curadoria reduziu o catálogo de **325 para 153 itens**. São 115 peças equipáveis com geometria, 25 paletas (17 universais e oito exclusivas) e 13 estilos de poder. As 22 receitas de traje referenciam as próprias peças e ficam fora da soma de itens. Os seis modelos padrão, Gojo 3D e Magalhães continuam na seleção.
+
+| Lutador | Geometrias | Trajes na curadoria | Paletas exclusivas | Estilos de poder |
+| --- | ---: | ---: | ---: | ---: |
+| Gojo | 35 → 17 | 5 → 3 | 8 → 2 | 5 → 3 |
+| Barba Branca | 34 → 18 | 5 → 3 | 9 → 3 | 6 → 3 |
+| Simon | 30 → 17 | 5 → 3 | 8 → 2 | 4 → 2 |
+| Itadori | 68 → 25 | 14 → 5 | 8 → 1 | 5 → 3 |
+| Gyro | 66 → 26 | 11 → 5 | 0 → 0 | 3 → 2 |
+| Sasuke | 16 → 12 | 4 → 3 | 0 → 0 | 0 → 0 |
+| Universais | — | — | 20 → 17 | — |
+
+Os trajes completos aparecem com miniaturas renderizadas dos rigs do jogo. Selecionar um cartão abre os detalhes e atualiza a prévia ao lado. **Personalizar** abre **Traje**, **Cor** e **Poder**. A busca sem acentos fica recolhida. Os três visuais salvos ficam em **Visuais salvos**. A forma base e o Despertar podem ser conferidos na mesma prévia.
+
+As roupas pertencem ao lutador para o qual foram feitas. Guardião Prismático e Engenheiro Espiral usam recortes próprios de placas e calçados. Carrasco de Nápoles ganhou painel comprido e coldres, enquanto Imperador da Maré conserva suas ombreiras. Regente Astral usa um crescente e o Mestre da Rotação Infinita usa a copa dos Meridianos. Comprimento, volume, caneleiras, faixas e adornos distinguem outras peças que partiam da mesma técnica de construção. A aba Cor mostra primeiro as paletas mais ligadas ao tema de cada lutador e explica suas cores e regiões ao inspecioná-las.
+
+### Progressão e compatibilidade
+
+A versão 3 do save aplica as 172 equivalências antes de validar os IDs. A coleção, o visual ativo, os três visuais salvos e a caixa pendente usam os destinos ativos. As cores regionais antigas ficam em receitas de compatibilidade. Quando Penteado Delinquente migra de Cabeça para Cabelo, um cabelo já selecionado tem prioridade e o destino permanece desbloqueado.
+
+As caixas sorteiam 150 itens a partir do catálogo ativo e abrem a prévia na aba correspondente. O código `MAGAL` e o prêmio de Gojo 3D na Torre VALORANT mantêm seus fluxos. As três peças promocionais exclusivas de Magalhães continuam fora das caixas.

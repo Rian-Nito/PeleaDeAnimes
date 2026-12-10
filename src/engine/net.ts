@@ -175,10 +175,12 @@ export type FxEventPayload = {
   power?: PowerVisualSelection;
 };
 
+import type { MatchLobbyMessage } from './matchLobby';
+
 export type NetMessage =
   | { type: 'lobby_select'; fighter: FighterId; skin?: FighterSkin; assistId?: FighterId; loadout?: FighterLoadout; side?: 'p1' | 'p2' }
   | { type: 'lobby_ready'; ready: boolean }
-  | { type: 'lobby_rematch_request' }
+  | MatchLobbyMessage
   | {
       type: 'tournament_state';
       state: TournamentState;
@@ -194,6 +196,7 @@ export type NetMessage =
   | { type: 'room_rejected'; reason: string }
   | {
       type: 'start_match';
+      matchId?: string;
       p1: FighterId;
       p2: FighterId;
       p1Skin?: FighterSkin;

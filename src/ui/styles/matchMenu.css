@@ -1,0 +1,124 @@
+#in-match-menu,
+#settings-panel[data-in-match] {
+  --hud-font: var(--font-ui, system-ui);
+  --hud-muted: #dad9de;
+  --hud-line: #ffffff35;
+  width: min(32rem, calc(100vw - 2 * max(12px, env(safe-area-inset-left))));
+  height: fit-content;
+  max-height: calc(100dvh - 2 * max(10px, env(safe-area-inset-bottom)));
+  margin: auto;
+  background: #17171bec;
+  color: #fff;
+  border-inline-start-color: #fff;
+}
+
+#in-match-menu::backdrop,
+#settings-panel[data-in-match]::backdrop { background: #08080ba8; }
+
+body:not(.match-menu-low) :is(#in-match-menu, #settings-panel[data-in-match])::backdrop {
+  backdrop-filter: blur(4px);
+}
+
+:is(#in-match-menu, #settings-panel[data-in-match])[data-live-match] {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+}
+
+#settings-panel[data-live-match] { z-index: 121; }
+#in-match-menu:has(~ #settings-panel[data-live-match][open]) { visibility: hidden; }
+body:not(.match-menu-low) :is(#in-match-menu, #settings-panel[data-in-match])[data-live-match] {
+  backdrop-filter: blur(4px);
+}
+
+:is(#in-match-menu, #settings-panel[data-in-match]) .menu-option {
+  min-height: 2.55rem;
+  color: #fff;
+}
+
+:is(#in-match-menu, #settings-panel[data-in-match]) .menu-option:is(:hover, :focus-visible) {
+  background: #ffffff18;
+}
+
+#in-match-resume { background: #fff !important; color: #16161a !important; }
+#in-match-exit, #in-match-propose { border-top: 1px solid #ffffff31; }
+#in-match-menu :disabled { opacity: .45; }
+.match-menu-status { margin: 0 0 .8rem; color: #dedde3; font-size: .88rem; }
+#settings-panel[data-in-match] :is(#btn-move-guide, #btn-touch-hud-editor) { display: none; }
+
+#in-match-menu .training-panel {
+  position: static;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: inherit;
+}
+
+#in-match-menu .lab-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+#in-match-menu :is(.lab-tabs button, .tp-btn, .tp-toggle, select, input[type="number"]),
+.match-network-notice button {
+  min-height: 2.1rem;
+  color: #fff;
+  background: #26262b;
+  border: 1px solid #ffffff40;
+  font: inherit;
+  font-size: .84rem;
+}
+
+#in-match-menu :is(.lab-tabs button[aria-selected="true"], .tp-btn.active, .tp-toggle.active) {
+  color: #19191c;
+  background: #f5f5f5;
+}
+
+#in-match-menu :is(.lab-scenario, .tp-distance, .lab-check) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#in-match-menu .tp-distance { justify-content: space-between; font-size: .84rem; }
+#in-match-menu .tp-distance select { min-width: 0; max-width: 63%; }
+#in-match-menu input[type="number"] { width: 4.2rem; }
+#in-match-menu :is(.tp-label, .tp-note, .lab-check) { color: #dad9de; }
+#in-match-menu .lab-metrics { display: grid; gap: 3px; }
+#in-match-menu #lab-combat-data { white-space: pre-wrap; }
+
+.match-network-notice {
+  position: fixed;
+  z-index: 140;
+  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 24px));
+  background: #17171bf5;
+  color: #fff;
+  border-inline-start: 3px solid #fff;
+  padding: 10px 14px;
+  font: 650 .88rem var(--font-ui, system-ui);
+  box-shadow: 0 6px 20px #0005;
+}
+.match-network-notice p { margin: 0; }
+#match-network-actions:not([hidden]) { display: flex; gap: 6px; margin-top: 8px; }
+.match-network-notice button { padding-inline: .65rem; cursor: pointer; }
+.match-network-notice kbd { opacity: .76; margin-inline-start: 4px; }
+#ko-overlay #btn-ko-leave-room { align-self: center; }
+
+@media (pointer: coarse) {
+  #btn-menu-small { min-width: 44px; min-height: 44px; }
+  :is(#in-match-menu, #settings-panel[data-in-match]) :is(button, select),
+  .match-network-notice button { min-height: 44px; }
+}
+
+@media (max-height: 550px) {
+  :is(#in-match-menu, #settings-panel[data-in-match]) .menu-dialog-header { padding: 6px 12px; }
+  :is(#in-match-menu, #settings-panel[data-in-match]) .menu-dialog-body { padding: 10px 12px; }
+  #in-match-root { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 9px; }
+  #in-match-resume { grid-column: 1 / -1; }
+  .match-network-notice { inset-block: auto max(10px, env(safe-area-inset-bottom)); }
+}

@@ -11,7 +11,6 @@ const CATEGORY_LABELS: Record<SkillCategory, string> = {
 };
 
 const SKILL_ACTIONS = ['skill1', 'skill2', 'skill3', 'skill4'] as const;
-const NUMBER = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 
 export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => KeybindMap): OpenMoveGuide {
   const dialog = document.querySelector<HTMLDialogElement>('#move-guide');
@@ -27,10 +26,10 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
     const fighter = FIGHTER_CONFIGS[id];
     const cards = document.createDocumentFragment();
     const bind = (action: GameAction) => formatBindLabel(keybinds[action]);
-    const seconds = (value: number) => NUMBER.format(value) + ' s';
-    const add = (input: string, category: string, title: string, description: string, stats?: string) => {
-      const card = document.createElement('article');
+    const add = (input: string, category: string, title: string, description: string) => {
+      const card = document.createElement('details');
       card.className = 'move-guide-card';
+      const summary = document.createElement('summary');
       const meta = document.createElement('div');
       meta.className = 'move-guide-card-meta';
       const key = document.createElement('kbd');
@@ -38,16 +37,12 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
       const role = document.createElement('span');
       role.textContent = category;
       meta.append(key, role);
-      const heading = document.createElement('h3');
+      const heading = document.createElement('strong');
       heading.textContent = title;
       const body = document.createElement('p');
       body.textContent = description;
-      card.append(meta, heading, body);
-      if (stats) {
-        const detail = document.createElement('small');
-        detail.textContent = stats;
-        card.append(detail);
-      }
+      summary.append(meta, heading);
+      card.append(summary, body);
       cards.append(card);
     };
 
@@ -70,23 +65,17 @@ export function bindMoveGuide(getFighter: () => FighterId, getKeybinds: () => Ke
     form.disabled = !!fighter.formsPending;
     const skills = awakened && !fighter.formsPending ? fighter.awakenedSkills ?? fighter.skills : fighter.skills;
     skills.forEach((skill, index) => {
-      const damage = skill.damage > 0 ? skill.damage + ' de dano nominal base • ' : '';
-      add(bind(SKILL_ACTIONS[index]), CATEGORY_LABELS[skill.category], skill.name, skill.description,
-        damage + seconds(skill.cooldown) + ' de recarga base');
+      add(bind(SKILL_ACTIONS[index]), CATEGORY_LABELS[skill.category], skill.name, skill.description);
     });
     if (fighter.formsPending) {
       list.replaceChildren(cards);
       return;
     }
     add(bind('awaken'), 'Transformação', fighter.awakening.name,
-      fighter.splitStormUltimates ? 'Com 100 Storm, troque temporariamente o M1 e as quatro habilidades.'
-        : 'Encha a barra Storm para trocar temporariamente as quatro habilidades e acessar a Ultimate desperta.',
-      seconds(fighter.awakening.duration) + ' de duração');
+      'Encha a barra Storm para acessar a forma desperta e trocar de técnicas temporariamente.');
     const ultimate = awakened ? fighter.awakenedUltimate ?? fighter.ultimate : fighter.ultimate;
     if (!fighter.ultimatesPending) {
-      add(bind('ultimate'), 'Ultimate', ultimate.name, ultimate.description,
-        awakened ? 'Encerra o Awakening • A abertura pode ser defendida'
-          : '50 Storm • A abertura pode ser defendida');
+      add(bind('ultimate'), 'Golpe Supremo', ultimate.name, ultimate.description);
     }
     list?.replaceChildren(cards);
   };
