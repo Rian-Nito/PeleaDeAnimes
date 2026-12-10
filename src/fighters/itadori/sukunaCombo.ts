@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 import { applyChoreography, groundedMotionTracking, pose } from './comboAuthoring';
 
@@ -98,7 +99,8 @@ const sukunaLauncher: Partial<ComboStepData> = {
   motionTracking: groundedMotionTracking,
   totalMultiplier: 1.36,
   hitstunMultiplier: 1.08,
-  cancelWindow: { afterStartup: 0.12, duration: 0.17, toDash: true, requiresHit: true },
+  bufferTime: 0.46,
+  cancelWindow: confirmedLauncherDash('risingCleave', 0.12, 0.17),
   hits: [{
     id: 'risingCleave', at: 0, weight: 1, swingScale: 2.3, swingTilt: 0.25, impactSparks: 11, hitstop: 0.095,
     hitbox: { shape: 'capsule', range: 3.75, radius: 1.0, lateralScale: 1.25, offsetY: 1.58 },

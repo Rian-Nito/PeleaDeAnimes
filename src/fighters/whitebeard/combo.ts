@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboPose, ComboPoseKey, ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 
 type Motion = NonNullable<ComboStepData['motion']>;
@@ -102,6 +103,8 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   },
   up: {
     finisherName: 'Ruptura Ascendente',
+    bufferTime: 0.48,
+    cancelWindow: confirmedLauncherDash('skyQuake'),
     hits: [{ id: 'skyQuake', at: 0, weight: 1, reachBonus: 0.4, swingScale: 3.25, hitstop: 0.121, impactEffect: 'seismic' }],
     motion: [step(0.18, 0.12, 0.09), step(0.52, 1.49, 0.18), step(0.72, 1.65, 0.17)],
     poseKeys: [pose(-1, releasedQuake), pose(-0.32, { ...overhead, lift: -0.26, rightArm: -0.92, weaponPitch: 1.8 }),

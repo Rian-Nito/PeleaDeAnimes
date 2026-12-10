@@ -5,6 +5,7 @@ import { ComboRoute, ComboRouteData, ComboStepData, FighterConfig, FighterId } f
 import { choreographItadoriNeutral } from './itadori/neutralCombo';
 import { choreographItadoriLauncher, choreographItadoriSlam } from './itadori/directionalCombos';
 import { itadoriAerialCombo } from './itadori/aerialCombo';
+import { createAerialFollowup } from './aerialFollowup';
 import { itadoriGrab } from './itadori/grab';
 import { rosterGrabs } from './grabChoreography';
 import { SKILL_BEATS } from './itadori/skillChoreography';
@@ -166,6 +167,9 @@ const createAttackRoutes = (
     },
   };
 };
+
+const whitebeardRoutes = createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05));
+const simonRoutes = createSimonComboRoutes(createAttackRoutes(1.05, 0.85, 0.68));
 
 export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   sasuke: { ...sasukeConfig, grab: rosterGrabs.sasuke },
@@ -405,7 +409,6 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   whitebeard: {
     grab: rosterGrabs.whitebeard,
     id: 'whitebeard',
-    aerialSlamName: 'Bisento Descendente',
     finisherTone: { startHz: 112, endHz: 37, seconds: 0.27, wave: 'triangle' },
     name: 'BARBA BRANCA',
     anime: 'One Piece',
@@ -431,7 +434,8 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       meleeRange: 3.65,
       heavyBrawler: true,
     },
-    attackRoutes: createWhitebeardComboRoutes(createAttackRoutes(1, 0.9, 1.05)),
+    attackRoutes: whitebeardRoutes,
+    aerialCombo: createAerialFollowup(whitebeardRoutes, 'Bisento Descendente'),
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'air_shatter',
@@ -638,7 +642,6 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
   simon: {
     grab: rosterGrabs.simon,
     id: 'simon',
-    aerialSlamName: 'Mergulho Espiral',
     finisherTone: { startHz: 164, endHz: 590, seconds: 0.19, wave: 'sawtooth' },
     name: 'SIMON',
     anime: 'Tengen Toppa Gurren Lagann',
@@ -663,7 +666,10 @@ export const FIGHTER_CONFIGS: Record<FighterId, FighterConfig> = {
       guardDamageHeavy: 22,
       meleeRange: 3.6,
     },
-    attackRoutes: createSimonComboRoutes(createAttackRoutes(1.05, 0.85, 0.68)),
+    attackRoutes: simonRoutes,
+    aerialCombo: createAerialFollowup(simonRoutes, 'Mergulho Espiral', {
+      totalMultiplier: 1.38, hitstunMultiplier: 1.45, cancelDuration: 0.27,
+    }),
     m1ComboMode: 'finisherInput',
     assistConfig: {
       action: 'drill_barrage',

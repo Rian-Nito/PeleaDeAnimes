@@ -1,4 +1,5 @@
 import { createGyroCombo } from './combo';
+import { createAerialFollowup } from '../aerialFollowup';
 import type { FighterConfig, SkillDef } from '../../types';
 
 const green = 0x56d69a;
@@ -68,7 +69,6 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
   const [first, second, third, slam] = attackRoutes.down.steps;
   return {
     id: 'gyro', name: 'GYRO ZEPPELI', anime: 'Steel Ball Run', title: 'Mestre da Rotação',
-    aerialSlamName: 'Spin Descendente',
     finisherTone: { startHz: 325, endHz: 740, seconds: 0.21, wave: 'triangle' },
     tagline: 'Prepare a arena com Steel Balls e avance com Valkyrie.',
     primaryColor: '#56d69a', secondaryColor: '#412b57', accentHex: green, secondaryHex: 0x412b57,
@@ -76,6 +76,7 @@ export function createGyroConfig(baseRoutes: FighterConfig['attackRoutes']): Fig
     frameData: { lightStartup: 0.14, lightTotal: 0.37, heavyStartup: 0.24, heavyTotal: 0.57,
       hitstunLight: 0.42, guardDamageLight: 12, guardDamageHeavy: 24, meleeRange: 3.2 },
     attackRoutes: { ...attackRoutes, down: { steps: [first, second, third, { ...slam, hitRecoveryCap: gyroTuning.downHitRecovery }] } },
+    aerialCombo: createAerialFollowup(attackRoutes, 'Spin Descendente'),
     m1ComboMode: 'finisherInput', skills,
     awakenedSkills: [golden(skills[0], 'Rotação Guiada Áurea'), golden(skills[1], 'Retorno Ressonante Áureo'),
       skills[2], golden(skills[3], 'Ball Breaker')],

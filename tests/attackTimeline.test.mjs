@@ -2793,6 +2793,46 @@ test('Gojo buffers Shift after the rising kick and links an aerial M1 without pa
   assert.ok(target.velocity.y < 0 || target.onGround);
 });
 
+test('every roster launcher accepts buffered Shift and two airborne M1 inputs', () => {
+  for (const config of Object.values(FIGHTER_CONFIGS)) {
+    for (const awakened of [false, ...(config.awakenedAttackRoutes ? [true] : [])]) {
+      const match = makeMatch(undefined, 'up', true, config.id);
+      const { attacker, target, vfx, cb, contacts } = match;
+      const names = [];
+      cb.onMeleeFinisher = (_fighter, name) => names.push(name);
+      attacker.stormGauge = 60;
+      attacker.awakened = awakened;
+      attacker.attackM1(target, vfx, cb);
+      for (let frame = 0; frame < 225 && attacker.comboStep < 4; frame++) {
+        match.step();
+        if (attacker.canComboCancel('m1')) attacker.attackM1(target, vfx, cb, 'up');
+      }
+      assert.equal(attacker.comboStep, 4, config.id);
+      attacker.dash(new Vector3(), target, vfx, cb);
+      assert.equal(attacker.pendingCancelKind, 'dash', config.id);
+      for (let frame = 0; frame < 65 && attacker.state !== 'dash'; frame++) match.step();
+      assert.equal(attacker.state, 'dash', JSON.stringify({ id: config.id, awakened, names, contacts: contacts.length }));
+      assert.equal(attacker.dashChasesAir, true, config.id);
+      const hitsBefore = contacts.length;
+      const stock = attacker.gyro?.stock;
+      attacker.attackM1(target, vfx, cb);
+      for (let frame = 0; frame < 40 && !attacker.canComboCancel('m1'); frame++) match.step();
+      assert.equal(attacker.comboAerial, true, config.id);
+      assert.equal(contacts.length, hitsBefore + 1, config.id);
+      if (config.id === 'simon') {
+        // Simulate an aerial follow-up arriving late, after the shorter window would close.
+        while (attacker.attackElapsed < 0.32 && attacker.state === 'attack') match.step();
+      }
+      assert.equal(attacker.canComboCancel('m1'), true, config.id);
+      attacker.attackM1(target, vfx, cb);
+      for (let frame = 0; frame < 35 && names.length < 2; frame++) match.step();
+      assert.equal(names.length, 2, config.id);
+      assert.equal(contacts.length, hitsBefore + 2, config.id);
+      assert.equal(attacker.gyro?.stock, stock, config.id);
+    }
+  }
+});
+
 test('each roster route names its finisher and the confirmed name reaches the Guest', () => {
   for (const config of Object.values(FIGHTER_CONFIGS)) {
     for (const routes of [config.attackRoutes, config.awakenedAttackRoutes].filter(Boolean)) {

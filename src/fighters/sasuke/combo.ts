@@ -106,6 +106,7 @@ const finishers: Record<ComboRoute, ComboStepData> = {
   }),
   up: step({
     finisherName: 'Senbon Ascendente',
+    bufferTime: 0.66,
     totalMultiplier: 1.05 / 0.95, hitstunMultiplier: 1.44, damageMultiplier: 0.74, knockbackX: 4, knockbackY: 18,
     hits: [hit('risingKick', 0, 0.35, { hitbox: capsule(1.85, 0.68, 1.44), swingScale: 0, impactEffect: 'hebiKick', knockbackScale: 0.12 }),
       hit('senbon', 0.31, 0.65, { impactEffect: 'senbon', impactSparks: 14,

@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboPose, ComboPoseKey, ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 
 const guard: ComboPose = {
@@ -115,6 +116,8 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   },
   up: {
     finisherName: 'Espiral Ascendente',
+    bufferTime: 0.48,
+    cancelWindow: confirmedLauncherDash('risingSpiral'),
     startupMultiplier: 1.28, totalMultiplier: 1.25,
     hits: [{ id: 'risingSpiral', at: 0, weight: 1, swingScale: 2.15, hitstop: 0.098, impactEffect: 'spiralDrive' }],
     motion: [move(0.17, 0.18), move(0.30, 0.44), move(0.43, 1.57), move(0.67, 1.90)],

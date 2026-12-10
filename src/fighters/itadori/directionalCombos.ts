@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboHitEvent, ComboStepData } from '../../types';
 import { groundedMotionTracking, kickLanding, pose } from './comboAuthoring';
 
@@ -10,7 +11,8 @@ const launcher: Partial<ComboStepData> = {
   motionTracking: groundedMotionTracking,
   totalMultiplier: 1.39,
   hitstunMultiplier: 1.05,
-  cancelWindow: { afterStartup: 0.13, duration: 0.16, toDash: true, requiresHit: true },
+  bufferTime: 0.46,
+  cancelWindow: confirmedLauncherDash('launchUppercut', 0.13, 0.16),
   hits: [{ ...contact('launchUppercut', 3.67, 1.0, 1.58, 0.86), impactSparks: 9, impactEffect: 'cursedPulse', hitstop: 0.095 }],
   motion: [{ at: 0.17, forward: 0.24, side: 0 }, { at: 0.37, forward: 1.34, side: 0 },
     { at: 0.56, forward: 1.49, side: 0 }],

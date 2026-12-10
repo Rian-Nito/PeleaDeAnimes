@@ -1764,7 +1764,7 @@ export class Fighter {
     const fd = this.config.frameData;
     const finisherStep = this.comboStep === this.comboLength;
     const isFinisher = finisherStep && event.dominant;
-    if (isFinisher && firstSample) this.gyro?.finish(this.comboRoute);
+    if (isFinisher && firstSample && !this.comboAerial) this.gyro?.finish(this.comboRoute);
     const toOpp = opponent.position.clone().sub(this.position);
     const flatDist = Math.hypot(toOpp.x, toOpp.z);
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));

@@ -1,3 +1,4 @@
+import { confirmedLauncherDash } from '../aerialFollowup';
 import type { ComboPose, ComboPoseKey, ComboRoute, ComboRouteData, ComboStepData } from '../../types';
 
 const stance: ComboPose = {
@@ -159,8 +160,8 @@ const finishers: Record<ComboRoute, Partial<ComboStepData>> = {
   },
   up: {
     finisherName: 'Chute Ascendente',
-    cancelWindow: { afterEvent: 'risingKick', afterStartup: 0.13, duration: 0.16,
-      toDash: true, requiresHit: true, afterConfirmedEvent: true, dashRequiresAirborneTarget: true },
+    bufferTime: 0.46,
+    cancelWindow: confirmedLauncherDash('risingKick', 0.13, 0.16),
     hitstunMultiplier: 1.12,
     hits: [{ ...strike('risingKick', 3.35, 0.86, 1.75, 0.79, 9), hitstop: 0.104, impactEffect: 'repulsion' }],
     motion: [
