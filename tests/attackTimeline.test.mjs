@@ -2367,6 +2367,37 @@ test('M1 antecipado no dash aéreo sai uma vez ao alcançar o alvo e usa seu pr�
   assert.equal(contacts[0].blocked, false);
 });
 
+test('the air dash relays one arrival before the M1 resolves and cleans up its presentation', () => {
+  const match = makeAirApproach();
+  const { attacker, target, vfx, cb, contacts } = match;
+  const guest = new VfxManager(new Scene());
+  guest.setParticleScale(0.5);
+  guest.setReduceMovement(true);
+  const received = [];
+  vfx.onFxSpawn = packet => {
+    if (packet.fx !== 'afterimage' || packet.pattern === undefined) return;
+    guest.replayAfterimage(new Vector3(packet.x, packet.y, packet.z), packet);
+    received.push(guest.items.at(-1).mesh);
+  };
+  attacker.attackM1(target, vfx, cb);
+  for (let frame = 0; frame < 9 && attacker.state === 'dash'; frame++) match.step();
+  assert.equal(attacker.state, 'attack');
+  assert.equal(contacts.length, 0);
+  const arrivals = received.filter(mesh => mesh.name === 'airArrival');
+  assert.equal(arrivals.length, 1);
+  assert.equal(arrivals[0].children.length, 1);
+  assert.ok(arrivals[0].position.distanceTo(attacker.position) < 1.4);
+  target.setBlocking(true, false);
+  run(match, 35);
+  assert.equal(contacts.length, 1);
+  assert.equal(contacts[0].blocked, true);
+  assert.equal(received.filter(mesh => mesh.name === 'airArrival').length, 1);
+  guest.updateEffects(0.3);
+  assert.equal(guest.items.length, 0);
+  vfx.dispose();
+  guest.dispose();
+});
+
 test('reações de contato distinguem lado, projeção aérea, slam e guarda', () => {
   const pose = (x, y, heavy, guard = false) => {
     const { attacker, target, vfx, cb } = makeMatch();

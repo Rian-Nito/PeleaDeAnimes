@@ -66,6 +66,13 @@ export const MOVEMENT_TUNING = {
   },
 } as const;
 
+export const DASH_FEEL_TUNING = {
+  trailDistance: 1.65,
+  trailLimit: 4,
+  minTrailSpeed: 12,
+  fov: { ground: 4, air: 6, opponentWeight: 0.4, rise: 15, release: 9, fullSpeed: 30 },
+} as const;
+
 export const PUSHBLOCK_TUNING = {
   guardCost: 20,
   cooldown: 1.2,

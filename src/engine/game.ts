@@ -4,7 +4,7 @@ import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { ARENA_RADIUS, buildArena } from '../rendering/arena';
-import { CAMERA_FLANK_TUNING, GRAB_CAMERA_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { CAMERA_FLANK_TUNING, DASH_FEEL_TUNING, GRAB_CAMERA_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
 import { GRAB_RECOVERY, isGroundedGrabPair } from '../combat/grapple';
 import { Fighter, CombatCallbacks } from '../combat/fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
@@ -180,6 +180,7 @@ export class BattleGame {
   // HUD dirty-check cache
   private lastTimerText = '';
   private lastSpeedlinesVisible = false;
+  private dashCameraFov = 0;
   private lastSkillNames = ['', '', '', ''];
   private lastSkillCdTexts = ['', '', '', ''];
   private lastUltSlotName = '';
@@ -626,6 +627,7 @@ export class BattleGame {
   public setReducedEffects(reduced: boolean) {
     this.reducedEffects = reduced;
     this.reduceMotion = reduced;
+    this.vfx?.setReduceMovement(reduced);
   }
 
   public applySettings(settings: GameSettings) {
@@ -638,6 +640,7 @@ export class BattleGame {
     this.hapticsEnabled = settings.haptics;
     this.vfx?.setParticleScale(profile.particleScale);
     this.vfx?.setReduceContactFlashes(this.reduceFlashes);
+    this.vfx?.setReduceMovement(this.reduceMotion);
 
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -1403,6 +1406,7 @@ export class BattleGame {
     this.dismissAssists();
     this.debugFrames = new LabAnalysis();
     this.grabCamera = undefined;
+    this.dashCameraFov = 0;
     this.p1.resetForTraining(new THREE.Vector3(-half, 0, half), this.p2);
     this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
@@ -1919,33 +1923,16 @@ export class BattleGame {
     this.refreshTeamHud(side);
 
     if (emitEffects) {
-      this.vfx.spawnAfterimage(partner.position, partner.yaw, partner.config.accentHex);
-      this.vfx.spawnShockwave(partner.position, partner.config.accentHex, 3.8, 0.32);
-      sound.dash();
+      if (!isComboTag) {
+        this.vfx.spawnAfterimage(partner.position, partner.yaw, partner.config.accentHex);
+        this.vfx.spawnShockwave(partner.position, partner.config.accentHex, 3.8, 0.32);
+        sound.dash();
+      }
       const toastText = isComboTag ? `TROCA EM COMBO: ${partner.config.name}` : `TROCA: ${partner.config.name}`;
       if (side === 0 || this.matchMode === 'online_host') {
         this.showToast(toastText, partner.config.primaryColor);
       }
       if (this.matchMode === 'online_host' && this.net) {
-        this.sendHostRelay({
-          type: 'event_fx',
-          fx: 'afterimage',
-          x: partner.position.x,
-          y: partner.position.y,
-          z: partner.position.z,
-          yaw: partner.yaw,
-          color: partner.config.accentHex,
-        });
-        this.sendHostRelay({
-          type: 'event_fx',
-          fx: 'shockwave',
-          x: partner.position.x,
-          y: partner.position.y,
-          z: partner.position.z,
-          color: partner.config.accentHex,
-          scale: 3.8,
-          duration: 0.32,
-        });
         this.sendHostRelay({ type: 'event_toast', text: toastText, color: partner.config.primaryColor });
       }
     }
@@ -2301,7 +2288,7 @@ export class BattleGame {
           } else if (msg.fx === 'quake') {
             this.vfx.spawnQuakeCrack(pos, msg.scale ?? 4.5);
             sound.quake();
-          } else if (msg.fx === 'afterimage') this.vfx.spawnAfterimage(pos, msg.yaw ?? 0, msg.color ?? 0x38bdf8);
+          } else if (msg.fx === 'afterimage') this.vfx.replayAfterimage(pos, msg);
           else if (msg.fx === 'rocks') {
             this.vfx.spawnEarthquakeRocks(pos);
             sound.quake();
@@ -2592,11 +2579,7 @@ export class BattleGame {
       const releasePose = releaseStyle ? FIGHTER_CONFIGS[releaseStyle].grab?.defender : undefined;
       f.playImpactReaction('hit', s.yaw, releasePose);
     }
-    const wasSwitchDash = f.switchDashIn;
     f.switchDashIn = s.switchDashIn === true;
-    if (f.switchDashIn && !wasSwitchDash) {
-      this.vfx.spawnAfterimage(f.position, f.yaw, f.config.accentHex);
-    }
     f.guestBisentoSpinning = s.bisentoSpinning;
     f.awakened = s.awakened;
     f.syncAwakeningAppearance();
@@ -3296,6 +3279,8 @@ export class BattleGame {
     // Reset HUD dirty-check cache
     this.lastTimerText = '';
     this.lastSpeedlinesVisible = false;
+    this.dashCameraFov = 0;
+    this.hud.speedlinesOverlay?.classList.add('hidden');
     this.lastSkillNames.fill('');
     this.lastSkillCdTexts.fill('__dirty__');
     this.lastHudSkillStates.fill('');
@@ -4090,6 +4075,26 @@ export class BattleGame {
     return segmentEnd;
   }
 
+  private dashFovFor(fighter: Fighter): number {
+    if (fighter.state !== 'dash' || fighter.hp <= 0) return 0;
+    const tuning = DASH_FEEL_TUNING;
+    const speed = fighter.velocity.length();
+    const weight = THREE.MathUtils.smoothstep(speed, tuning.minTrailSpeed, tuning.fov.fullSpeed);
+    return weight * (fighter.onGround ? tuning.fov.ground : tuning.fov.air);
+  }
+
+  private updateDashFov(dt: number, local: Fighter, opponent: Fighter): number {
+    const tuning = DASH_FEEL_TUNING.fov;
+    if (this.reduceMotion) this.dashCameraFov = 0;
+    else {
+      const target = this.isSpectatorView ? Math.max(this.dashFovFor(local), this.dashFovFor(opponent)) * tuning.opponentWeight
+        : Math.max(this.dashFovFor(local), this.dashFovFor(opponent) * tuning.opponentWeight);
+      const rate = target > this.dashCameraFov ? tuning.rise : tuning.release;
+      this.dashCameraFov = THREE.MathUtils.lerp(this.dashCameraFov, target, 1 - Math.exp(-rate * dt));
+    }
+    return this.dashCameraFov;
+  }
+
   private applyGrabCamera(dt: number, first: Fighter, second: Fighter) {
     const attacker = isGroundedGrabPair(first, second) ? first : isGroundedGrabPair(second, first) ? second : undefined;
     const tuning = GRAB_CAMERA_TUNING;
@@ -4398,7 +4403,8 @@ export class BattleGame {
     }
 
     // Dynamic Anime FOV Kick (58 -> 74 -> 58 smooth decay + subtle widen when pressed against arena wall!)
-    const targetFov = 58 + this.fovKick + wallCompression * 4.5;
+    const dashFov = this.updateDashFov(dt, myFighter, oppFighter);
+    const targetFov = 58 + Math.max(this.fovKick, dashFov) + wallCompression * 4.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-14 * dt));
       this.camera.updateProjectionMatrix();
@@ -4406,10 +4412,8 @@ export class BattleGame {
     this.fovKick = Math.max(0, this.fovKick - dt * 28);
 
     // Toggle radial speedlines during dash or cinematic actions.
-    const localF = this.matchMode === 'online_guest' ? this.p2 : this.p1;
-    const showSpeedlines =
-      this.cinematicTimer > 0 ||
-      Boolean(localF && (localF.state === 'dash' || localF.state === 'ultimate'));
+    const showSpeedlines = this.cinematicTimer > 0 || myFighter.state === 'ultimate' ||
+      (!this.reduceMotion && !this.isSpectatorView && this.dashFovFor(myFighter) > 1);
     if (showSpeedlines !== this.lastSpeedlinesVisible) {
       this.lastSpeedlinesVisible = showSpeedlines;
       this.hud.speedlinesOverlay?.classList.toggle('hidden', !showSpeedlines);

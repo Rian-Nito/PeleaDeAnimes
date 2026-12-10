@@ -9,7 +9,7 @@ import { applyCharacterDashPose, applyCharacterIdlePose, applyCharacterWalkPose 
 import { applyHitReaction, createHitReaction, type HitReaction, type ImpactResponse } from '../fighters/impactReactions';
 import { animateWhitebeardRig } from '../fighters/whitebeard/animation';
 import { ARENA_RADIUS } from '../rendering/arena';
-import { VfxManager } from '../rendering/vfx';
+import { VfxManager, type MovementCue } from '../rendering/vfx';
 import { sound, type ImpactMaterial } from '../engine/audio';
 import { easeInOutCubic, easeOutBack } from '../rendering/techArt';
 import { createHurtbox, hitboxIntersectsFighter, meleeContactPoint, segmentHitboxIntersectsFighter, sphereHitboxIntersectsFighter, sweptHitboxIntersectsFighter } from './hitboxes';
@@ -33,7 +33,7 @@ import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
 import type { LabDashEvent } from '../lab/labMovement';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
-import { COMBO_TUNING, M1_FEEL_TUNING, M1_TRACKING_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
+import { COMBO_TUNING, DASH_FEEL_TUNING, M1_FEEL_TUNING, M1_TRACKING_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_RELEASE_POSE_DURATION, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
@@ -320,6 +320,7 @@ export class Fighter {
   private dashRequiresAirborneTarget = false;
   private dashPaidCancel = false;
   private dashEntryReady = false;
+  private dashFeel?: { lastPoint: THREE.Vector3; trailsLeft: number; arrived: boolean };
   private wasRollingVisual = false;
   public rollElapsed = 0;
   private readonly attackMotionVelocity = new THREE.Vector3();
@@ -441,6 +442,7 @@ export class Fighter {
   }
 
   public resetForTraining(startPos: THREE.Vector3, opponent: Fighter) {
+    this.dashFeel = undefined;
     this.clearImpactReaction();
     this.finisherWakeupGrace = 0;
     this.releaseGrabPair();
@@ -1415,8 +1417,7 @@ export class Fighter {
       this.velocity.z = sideDir.z * dashTuning.sidestepSpeed * this.dashSpeedMultiplier;
       if (lockedOn) this.yaw = targetHeading(this.position, opponent.position, this.yaw);
       else this.yaw = Math.atan2(sideDir.x, sideDir.z);
-      vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
-      sound.dash();
+      this.startDashFeel(vfx, this.onGround ? 'dashSide' : 'dashAir');
       return;
     }
 
@@ -1446,10 +1447,7 @@ export class Fighter {
       this.velocity.z = dashDir.z * dashTuning.directionalSpeed * this.dashSpeedMultiplier;
     }
 
-    vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
-    vfx.spawnShockwave(this.position, this.config.accentHex, 3.6, 0.28);
-    vfx.spawnDashWindRings(this.position, this.yaw, this.config.accentHex);
-    sound.dash();
+    this.startDashFeel(vfx, this.onGround ? (this.dashTracksTarget ? 'dashGround' : 'dashSide') : 'dashAir');
   }
 
   public startSwitchDashIn(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks) {
@@ -1477,11 +1475,48 @@ export class Fighter {
       this.airSuspendTimer = 0.38;
     }
     this.steerForwardDash(opponent, SIMULATION_STEP, true);
-    vfx.spawnAfterimage(this.position, this.yaw, this.config.accentHex);
-    vfx.spawnShockwave(this.position, this.config.accentHex, 4.2, 0.30);
-    vfx.spawnDashWindRings(this.position, this.yaw, this.config.accentHex);
-    sound.dash();
+    this.startDashFeel(vfx, this.onGround ? 'dashGround' : 'dashAir');
     cb.onFovKick(5);
+  }
+
+  private startDashFeel(vfx: VfxManager, cue: 'dashGround' | 'dashSide' | 'dashAir') {
+    this.dashFeel = { lastPoint: this.position.clone(), trailsLeft: DASH_FEEL_TUNING.trailLimit, arrived: false };
+    this.emitDashFeel(vfx, cue);
+  }
+
+  private emitDashFeel(vfx: VfxManager, cue: MovementCue) {
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const direction = speed > 0.01 ? Math.atan2(this.velocity.x, this.velocity.z) : this.yaw;
+    const tilt = this.onGround ? 0 :
+      THREE.MathUtils.clamp(-Math.atan2(this.velocity.y, speed), -0.62, 0.62);
+    vfx.spawnMovementCue(cue, this.position, direction, tilt, this.config.accentHex, this.combatScale);
+  }
+
+  private presentAirDashArrival(vfx: VfxManager) {
+    if (!this.dashFeel || this.dashFeel.arrived || this.onGround || this.position.y <= 0 ||
+      !this.dashChasesAir || this.switchDashIn) return;
+    this.dashFeel.arrived = true;
+    this.emitDashFeel(vfx, 'airArrival');
+  }
+
+  private sampleDashFeel(vfx: VfxManager, opponent: Fighter | undefined) {
+    const feel = this.dashFeel;
+    if (!feel) return;
+    if (this.state !== 'dash') {
+      this.dashFeel = undefined;
+      return;
+    }
+    if (feel.arrived) return;
+    if (opponent && (this.canStartAirDashM1(opponent) ||
+      (this.dashTracksTarget && this.dashEntryReady))) {
+      this.presentAirDashArrival(vfx);
+      if (feel.arrived) return;
+    }
+    if (feel.trailsLeft <= 0 || this.velocity.lengthSq() < DASH_FEEL_TUNING.minTrailSpeed ** 2 ||
+      feel.lastPoint.distanceToSquared(this.position) < DASH_FEEL_TUNING.trailDistance ** 2) return;
+    feel.lastPoint.copy(this.position);
+    feel.trailsLeft--;
+    this.emitDashFeel(vfx, this.onGround ? 'groundTrail' : 'airTrail');
   }
 
   private canChaseLaunchedTarget(opponent: Fighter): boolean {
@@ -1633,6 +1668,7 @@ export class Fighter {
     }
     if (!this.canCommitM1(opponent, isM1Cancel || canExtendFromSkill || canExtendFromDash)) return;
     if (canExtendFromDash) {
+      this.presentAirDashArrival(vfx);
       cb.onLabDash?.(this, opponent, { type: 'm1' });
       if (this.isOrdinaryAirDash && !this.wingDashActive) this.invulnTimer = 0;
     }
@@ -4251,6 +4287,7 @@ export class Fighter {
 
     this.resolveArenaWallCollision(vfx, cb, opponent);
     this.clampToArena();
+    this.sampleDashFeel(vfx, opponent);
     if (sampleDash && opponent) sampleDash(this, opponent, { type: 'step' });
     if (wings && this.onGround && !wings.groundedReady) wings.land();
 
