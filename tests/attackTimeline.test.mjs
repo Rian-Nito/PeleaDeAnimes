@@ -2134,7 +2134,11 @@ test('every fighter grabs held guard once with a distinct pose and respects the 
   const signatures = new Set();
   for (const id of Object.keys(FIGHTER_CONFIGS)) {
     const match = makeMatch(undefined, 'neutral', true, id);
-    const { attacker, target, contacts } = match;
+    const { attacker, target, contacts, vfx } = match;
+    const sparks = [];
+    vfx.onFxSpawn = event => {
+      if (event.fx === 'sparks' && event.pattern !== undefined) sparks.push(event);
+    };
     const rim = attacker.arenaRadius - 1.2;
     attacker.position.set(0, 0, rim - 2.5);
     target.position.set(0, 0, rim - 0.2);
@@ -2143,13 +2147,18 @@ test('every fighter grabs held guard once with a distinct pose and respects the 
     run(match, 15);
     assert.equal(target.state, 'captured', id);
     assert.equal(target.grabIsSkillCapture, false, id);
-    run(match, 25);
+    const contactFrame = Math.ceil(attacker.config.grab.presentation.contact.at * 45);
+    run(match, contactFrame - 1);
+    assert.equal(sparks.length, 0, id);
+    run(match, 1);
+    assert.equal(sparks.length, 1, id);
     assert.equal(contacts.length, 0, id);
     assert.ok(Math.hypot(attacker.position.x, attacker.position.z) <= rim + 1e-8, id);
     assert.ok(Math.hypot(target.position.x, target.position.z) <= rim + 1e-8, id);
     signatures.add([attacker.rig.body.rotation.x, attacker.rig.body.rotation.y, attacker.rig.rightArm.rotation.x]
       .map(value => value.toFixed(2)).join(','));
-    run(match, 20);
+    run(match, 45 - contactFrame);
+    assert.equal(sparks.length, 2, id);
     assert.deepEqual(contacts.map(contact => contact.damage), [Math.round(108 * (target.config.damageTakenMult ?? 1))], id);
     assert.equal(target.state, 'knockdown', id);
   }

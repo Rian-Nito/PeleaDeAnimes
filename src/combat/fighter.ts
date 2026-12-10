@@ -3,7 +3,7 @@ import { SteelBalls } from '../fighters/gyro/steelBalls';
 import { spinReturnBeat } from '../fighters/gyro/combo';
 import { gyroGoldenBarrage, gyroTuning } from '../fighters/gyro/config';
 import { poseValkyrieRiderLegs } from '../fighters/gyro/model';
-import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef, TowerFighterEffects, UltimateSelection } from '../types';
+import { ActionState, AssistConfig, ChargeTier, CombatToastCue, ComboPoseKey, ComboRoute, ComboStepData, FighterConfig, FighterId, FighterLoadout, FighterSkin, GrabPhase, HitboxDefinition, SkillDef, TowerFighterEffects, UltimateSelection } from '../types';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower, stabilizeRigHips } from '../fighters/models';
 import { applyCharacterDashPose, applyCharacterIdlePose, applyCharacterWalkPose } from '../fighters/locomotionPoses';
 import { applyHitReaction, createHitReaction, type HitReaction, type ImpactResponse } from '../fighters/impactReactions';
@@ -34,7 +34,7 @@ import type { LabContact } from '../lab/labAnalysis';
 import type { LabDashEvent } from '../lab/labMovement';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
 import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
-import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
+import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_RELEASE_POSE_DURATION, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
   onHit: (
@@ -344,6 +344,7 @@ export class Fighter {
   public invulnTimer = 0;
   public hitFlashTimer = 0;
   public hitRecoilTimer = 0;
+  private grabReleasePose?: readonly ComboPoseKey[];
   private hitReaction?: HitReaction;
   public blockPulseTimer = 0;
   public zoneTimer = 0;
@@ -1033,6 +1034,7 @@ export class Fighter {
           opponent.grabStyle = this.config.id;
           opponent.grabIsSkillCapture = false;
           opponent.grabElapsed = 0;
+          opponent.yaw = this.grabHeading + Math.PI;
           opponent.isBlocking = false;
           opponent.wantBlock = false;
           opponent.state = 'captured';
@@ -1064,9 +1066,11 @@ export class Fighter {
     this.yaw = path.yaw;
     target.yaw = path.yaw + Math.PI;
     target.grabElapsed = this.grabElapsed;
-    if (previous < GRAB_THROW_DURATION * 0.35 && phase >= 0.35) {
-      sound.punch(false);
-      vfx.spawnHitSparks(target.position.clone().add(new THREE.Vector3(0, 1.18, 0)), this.config.accentHex, 5);
+    const contact = grab.presentation.contact;
+    if (previous < GRAB_THROW_DURATION * contact.at && phase >= contact.at) {
+      const point = this.position.clone().lerp(target.position, contact.toward);
+      point.y += contact.height * target.combatScale;
+      vfx.spawnContactSparks(point, this.config.accentHex, 5, contact.material);
     }
     if (this.grabElapsed + 1e-8 < GRAB_THROW_DURATION) return;
 
@@ -1074,12 +1078,14 @@ export class Fighter {
     this.grabStyle = this.config.id;
     this.beginGrabRecovery(GRAB_RECOVERY);
     const impulse = new THREE.Vector3(Math.sin(path.yaw) * 14, 5.5, Math.cos(path.yaw) * 14);
-    if (target.receiveHit(this, GRAB_DAMAGE, impulse, true, vfx, cb, true, { hitstun: 0.68, throwRelease: true }) !== 'hit') return;
-    const impact = target.position.clone().add(new THREE.Vector3(0, 1.2 * target.combatScale, 0));
+    const impact = target.position.clone();
+    impact.y += 1.2 * target.combatScale;
+    if (target.receiveHit(this, GRAB_DAMAGE, impulse, true, vfx, cb, true,
+      { hitstun: 0.68, throwRelease: true, contactPoint: impact }) !== 'hit') return;
     switch (grab.impact) {
       case 'repulsion': vfx.spawnShockwave(impact, 0xff536a, 4.1, 0.38); break;
       case 'quake': vfx.spawnQuakeCrack(target.position, 3.8); break;
-      case 'drill': vfx.spawnSlashArc(impact, path.yaw, 0x65f4ab, 2.35, 0.45); break;
+      case 'drill': vfx.spawnSlashArc(impact, path.yaw, 0x65f4ab, 1.8, 0.36); break;
       case 'spin': vfx.spawnGyroSpinStrike(impact, path.yaw, 0x7af0a9, 2.1); break;
       case 'lightning': vfx.spawnHebiLightning(impact, path.yaw, 0x7bc6ff, 1.7); break;
     }
@@ -3288,7 +3294,8 @@ export class Fighter {
       if (this.resistsControl) this.stateTimer = Math.min(BOSS_CONTROL_MAX_HITSTUN, this.stateTimer);
     }
 
-    this.playImpactReaction('hit');
+    const releasePose = hitProperties?.throwRelease ? attacker.config.grab?.defender : undefined;
+    this.playImpactReaction('hit', this.yaw, releasePose);
 
     // Cadência ABA / Hinokami 2: atacante ganha ~2x mais que o defensor; Ultimates não geram barra
     // Ganho proporcional ao dano (48 DMG = 1.0x): equilibra personagens lentos/pesados (Barba Branca) com combos rápidos
@@ -3339,7 +3346,8 @@ export class Fighter {
       cb.onShake(0.16 * feelScale);
       cb.onHitstop(hitProperties?.hitstop ?? 0.055 * feelScale);
     }
-    const impactMaterial: ImpactMaterial = attacker.config.id === 'simon'
+    const throwMaterial = hitProperties?.throwRelease ? attacker.config.grab?.presentation.contact.material : undefined;
+    const impactMaterial: ImpactMaterial = throwMaterial ?? (attacker.config.id === 'simon'
       ? 'drill'
       : attacker.config.id === 'gyro'
         ? 'spin'
@@ -3351,7 +3359,7 @@ export class Fighter {
               ? (attacker.state === 'skill' || attacker.state === 'ultimate' || attacker.awakened ? 'elemental' : 'blunt')
               : attacker.config.id === 'itadori' && attacker.awakened
                 ? 'slash'
-                : 'blunt';
+                : 'blunt');
     if (attacker.config.id === 'itadori' && attacker.m1Awakened && attacker.state === 'attack') {
       vfx.spawnCursedCuts(contactPoint, attacker.yaw, isHeavy ? 3.2 : 2.1, isHeavy ? 1 : 0);
     }
@@ -4358,7 +4366,7 @@ export class Fighter {
   }
 
   /** Smooth 60fps dead-reckoning interpolation, animation & guard shield sync for Online Guest rendering. */
-  public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number) {
+  public updateGuestVisuals(dt: number, targetPos: THREE.Vector3, targetYaw: number, pairedPose = false) {
     this.elapsed += dt;
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.hitRecoilTimer > 0) this.hitRecoilTimer = Math.max(0, this.hitRecoilTimer - dt);
@@ -4371,7 +4379,12 @@ export class Fighter {
     if (this.quakePressureTimer > 0) this.quakePressureTimer = Math.max(0, this.quakePressureTimer - dt);
     if (this.manjiCounterTimer > 0) this.manjiCounterTimer = Math.max(0, this.manjiCounterTimer - dt);
     if (this.state === 'roll') this.rollElapsed = Math.min(rollTuning.duration, this.rollElapsed + dt);
-    if (this.grabPhase) this.grabElapsed += dt;
+    if (this.grabPhase) {
+      const duration = this.grabIsSkillCapture ? hebiTuning.predator.capture :
+        this.grabPhase === 'throw' ? GRAB_THROW_DURATION :
+        this.grabPhase === 'attempt' ? GRAB_STARTUP + GRAB_ACTIVE : this.grabRecovery;
+      this.grabElapsed = Math.min(duration, this.grabElapsed + dt);
+    }
     if (this.state === 'attack') {
       this.attackElapsed = Math.min(this.attackDuration, this.attackElapsed + dt);
     } else if (this.state === 'skill' || this.state === 'ultimate') {
@@ -4385,7 +4398,7 @@ export class Fighter {
 
     // Dead-reckoning prediction between 30Hz snapshots + instant snap on long teleports (e.g. Gojo Teleport)
     const dist = this.position.distanceTo(targetPos);
-    if (dist > 6.5) {
+    if (pairedPose || dist > 6.5) {
       this.position.copy(targetPos);
     } else {
       const predicted = targetPos.clone().addScaledVector(this.velocity, Math.min(0.045, dt));
@@ -4398,7 +4411,7 @@ export class Fighter {
     let diff = targetYaw - this.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.yaw += diff * (1 - Math.exp(-24 * dt));
+    this.yaw = pairedPose ? targetYaw : this.yaw + diff * (1 - Math.exp(-24 * dt));
 
     this.guardShield.visible = this.isBlocking;
     if (this.isBlocking) {
@@ -4508,13 +4521,16 @@ export class Fighter {
     root.visible = true;
   }
 
-  public playImpactReaction(response: ImpactResponse, yaw = this.yaw) {
+  public playImpactReaction(response: ImpactResponse, yaw = this.yaw, releasePose?: readonly ComboPoseKey[]) {
     this.hitReaction = createHitReaction(response, this.velocity, yaw, this.state);
     this.hitRecoilTimer = this.hitReaction.duration;
+    this.grabReleasePose = releasePose;
     if (response === 'hit') this.hitFlashTimer = M1_FEEL_TUNING.hitFlashSeconds;
     if (response === 'block') this.blockPulseTimer = this.hitReaction.duration;
     this.updateCombatReadabilityVisuals(0);
-    if ((this.state === 'hitstun' || this.state === 'block' || this.state === 'knockdown') &&
+    if (releasePose) {
+      animatePoseAt(this.rig, releasePose, 1, SIMULATION_STEP, 175);
+    } else if ((this.state === 'hitstun' || this.state === 'block' || this.state === 'knockdown') &&
       !(this.state === 'knockdown' && this.onGround)) {
       applyHitReaction(this.rig, this.hitReaction, this.hitRecoilTimer, this.onGround, 0);
     }
@@ -4522,6 +4538,7 @@ export class Fighter {
 
   private clearImpactReaction() {
     this.hitReaction = undefined;
+    this.grabReleasePose = undefined;
     this.hitRecoilTimer = 0;
     this.hitFlashTimer = 0;
     this.blockPulseTimer = 0;
@@ -4726,7 +4743,12 @@ export class Fighter {
         this.grabPhase === 'attempt' ? grab.windup : this.grabPhase === 'throw' ? grab.attacker : grab.recovery;
       const duration = this.grabPhase === 'attempt' ? GRAB_STARTUP :
         this.grabPhase === 'throw' ? GRAB_THROW_DURATION : this.grabRecovery;
-      animateComboPose(this.rig, keys, this.grabElapsed, 0, duration, dt);
+      if (this.grabPhase === 'recover' && this.grabRecovery === GRAB_WHIFF_RECOVERY) {
+        animatePoseAt(this.rig, grab.windup, Math.max(0, 1 - this.grabElapsed / duration), dt);
+      } else {
+        animateComboPose(this.rig, keys, this.grabElapsed, 0, duration, dt);
+      }
+      stabilizeRigHips(this.rig, this.state === 'grab');
       return;
     }
     const poseKeys = this.state === 'attack' && this.comboStep > 0
@@ -4849,7 +4871,12 @@ export class Fighter {
         ? this.hitReaction
         : createHitReaction(this.guard <= 0 && this.state === 'hitstun' ? 'guardBreak' : 'hit',
           this.velocity, this.yaw, this.state);
-      applyHitReaction(this.rig, reaction, this.hitRecoilTimer, this.onGround, dt);
+      if (this.grabReleasePose && reaction.duration - this.hitRecoilTimer < GRAB_RELEASE_POSE_DURATION) {
+        animatePoseAt(this.rig, this.grabReleasePose, 1, dt, 175);
+      } else {
+        this.grabReleasePose = undefined;
+        applyHitReaction(this.rig, reaction, this.hitRecoilTimer, this.onGround, dt);
+      }
       return;
     }
 

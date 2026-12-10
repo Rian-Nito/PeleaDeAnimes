@@ -127,6 +127,16 @@ export const M1_FEEL_TUNING = {
   impactStarDuration: 0.09,
 } as const;
 
+export const GRAB_CAMERA_TUNING = {
+  enterRate: 12,
+  exitRate: 7,
+  releaseMinWeight: 0.35,
+  reducedMotionWeight: 0.45,
+  lookHeight: 1.6,
+  gapPullback: 0.36,
+  liftTracking: 0.5,
+} as const;
+
 export const CAMERA_FLANK_TUNING = {
   closeRangeThreshold: 6.5,
   closeNeutralWeight: 0.25,

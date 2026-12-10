@@ -3,6 +3,8 @@ import { pose } from './comboAuthoring';
 
 export const itadoriGrab: GrabDefinition = {
   name: 'Passo e arremesso',
+  presentation: { contact: { at: 0.35, height: 1.24, toward: 0.77, material: 'blunt' },
+    camera: { orbit: 0.96, distance: 8.15, height: 3.45 } },
   reach: 1.61,
   radius: 0.46,
   stepSpeed: 8.8,
@@ -30,7 +32,7 @@ export const itadoriGrab: GrabDefinition = {
     pose(0.65, { lift: -0.27, pitch: 0.26, twist: 0.89, leftLeg: -0.83, leftKnee: 1.24,
       rightLeg: 0.52, rightHipRoll: 0.36, leftArm: -1.45, rightArm: -1.46, rightShoulderRoll: 0.42 }),
     pose(0.82, { lift: -0.02, pitch: 0.5, twist: 0.43, leftArm: -1.91, rightArm: -1.62,
-      leftElbow: -0.24, rightElbow: -0.26, rightLeg: 0.67, leftLeg: -0.54 }),
+      leftElbow: -0.24, rightElbow: -0.26, rightLeg: 0.67, leftLeg: -0.54, headYaw: 0.22 }),
     pose(1, { lift: -0.21, pitch: 0.51, twist: -0.2, leftArm: -1.55, leftElbow: -0.19,
       rightArm: -0.72, rightElbow: -0.64, leftLeg: -0.56, rightLeg: 0.57 }),
   ],
@@ -49,7 +51,7 @@ export const itadoriGrab: GrabDefinition = {
   ],
   recovery: [
     pose(0, { lift: -0.23, pitch: 0.51, leftArm: -1.45, rightArm: -0.62, leftLeg: -0.58, rightLeg: 0.57 }),
-    pose(0.32, { lift: -0.32, pitch: 0.39, leftArm: -0.6, leftElbow: -1.01, rightKnee: 1.08 }),
+    pose(0.32, { lift: -0.27, pitch: 0.31, leftArm: -0.72, leftElbow: -1.10, rightKnee: 1.08, headPitch: 0.10 }),
     pose(1),
   ],
   motion: [

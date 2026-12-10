@@ -4,7 +4,8 @@ import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import { ActiveTowerStageRules, ComboRoute, FighterId, FighterLoadout, FighterSkin, MatchConfig, MatchMode, TowerModifierId, TrainingDummyMode } from '../types';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from '../fighters/configs';
 import { ARENA_RADIUS, buildArena } from '../rendering/arena';
-import { CAMERA_FLANK_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { CAMERA_FLANK_TUNING, GRAB_CAMERA_TUNING, MOVEMENT_TUNING, SIMULATION_STEP, SUPPORT_TUNING } from '../combat/combatTuning';
+import { GRAB_RECOVERY, isGroundedGrabPair } from '../combat/grapple';
 import { Fighter, CombatCallbacks } from '../combat/fighter';
 import { applyFighterLoadout, buildFighterRig, FighterRig, getRigPower } from '../fighters/models';
 import { createPowerMotif } from '../cosmetics/powerVisual';
@@ -300,6 +301,7 @@ export class BattleGame {
   private lockedOn = true;
   private camYaw = 0;
   private lockCameraHeading: number | null = null;
+  private grabCamera?: { attacker: Fighter; id: number; heading: number; side: number; weight: number };
 
   private running = false;
   private matchEnded = false;
@@ -1400,6 +1402,7 @@ export class BattleGame {
     this.clearTowerEntities();
     this.dismissAssists();
     this.debugFrames = new LabAnalysis();
+    this.grabCamera = undefined;
     this.p1.resetForTraining(new THREE.Vector3(-half, 0, half), this.p2);
     this.p2.resetForTraining(new THREE.Vector3(half, 0, -half), this.p1);
     this.assistCharges = [ASSIST_CHARGE_LIMIT, ASSIST_CHARGE_LIMIT];
@@ -2176,8 +2179,8 @@ export class BattleGame {
         if (msg.p2Swapped !== undefined && msg.p2Swapped !== (this.teamSwapped?.[1] ?? false)) {
           this.applyGuestLeaderSwap(1);
         }
-        this.applySnapshot(this.p1, msg.p1, true);
-        this.applySnapshot(this.p2, msg.p2, false);
+        this.applySnapshot(this.p1, msg.p1, true, false, msg.p2);
+        this.applySnapshot(this.p2, msg.p2, false, false, msg.p1);
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist && msg.p1Assist) {
@@ -2519,7 +2522,26 @@ export class BattleGame {
     this.guestProjStates.length = 0;
   }
 
-  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false) {
+  private updateGuestFighterVisuals(dt: number, first: Fighter, second: Fighter) {
+    const firstLeads = isGroundedGrabPair(first, second);
+    if (!firstLeads && !isGroundedGrabPair(second, first)) {
+      first.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
+      second.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+      return;
+    }
+
+    const leader = firstLeads ? first : second;
+    const follower = firstLeads ? second : first;
+    const leaderTarget = firstLeads ? this.guestP1TargetPos : this.guestP2TargetPos;
+    const followerTarget = firstLeads ? this.guestP2TargetPos : this.guestP1TargetPos;
+    leader.updateGuestVisuals(dt, leaderTarget, firstLeads ? this.guestP1TargetYaw : this.guestP2TargetYaw);
+    const gap = Math.hypot(followerTarget.x - leaderTarget.x, followerTarget.z - leaderTarget.z);
+    const position = this._v1.set(leader.position.x + Math.sin(leader.yaw) * gap,
+      leader.position.y + followerTarget.y - leaderTarget.y, leader.position.z + Math.cos(leader.yaw) * gap);
+    follower.updateGuestVisuals(dt, position, leader.yaw + Math.PI, true);
+  }
+
+  private applySnapshot(f: Fighter, s: FighterSnapshot, isP1: boolean, isAssist = false, opponent?: FighterSnapshot) {
     if (isAssist && isP1) {
       this.guestAssist1TargetPos.set(s.x, s.y, s.z);
       this.guestAssist1TargetYaw = s.yaw;
@@ -2539,6 +2561,19 @@ export class BattleGame {
     const prevComboStep = f.comboStep;
     const prevComboAerial = f.comboAerial;
     const prevSkillId = f.activeSkillId;
+    const throwRecovery = opponent?.grab;
+    const releaseStyle = prevState === 'captured' && !f.grabIsSkillCapture && !s.grab &&
+      throwRecovery?.phase === 'recover' && throwRecovery.recovery === GRAB_RECOVERY &&
+      throwRecovery.id === f.grabId && f.grabStyle;
+    const releasesTarget = f.grabPhase === 'throw' && prevState === 'grab' &&
+      s.grab?.phase === 'recover' && s.grab.recovery === GRAB_RECOVERY && s.grab.id === f.grabId;
+    if (releaseStyle || releasesTarget) {
+      // The next render may be frozen by the release hitstop. Align the impact pose to its snapshot.
+      f.position.set(s.x, s.y, s.z);
+      f.yaw = s.yaw;
+      f.rig.root.position.copy(f.position);
+      f.rig.root.rotation.y = s.yaw;
+    }
     if (s.externalCombatModifiers) {
       f.setExternalCombatModifiers(s.externalCombatModifiers);
     }
@@ -2553,7 +2588,10 @@ export class BattleGame {
     const guardBroken = prevGuard > 0 && s.guard === 0 && !s.isBlocking && s.state === 'hitstun';
     if (guardBroken) f.playImpactReaction('guardBreak', s.yaw);
     else if (s.isBlocking && !s.parryWindow && s.guard < prevGuard) f.playImpactReaction('block', s.yaw);
-    else if (!s.isBlocking && s.hp < prevHp) f.playImpactReaction('hit', s.yaw);
+    else if (!s.isBlocking && s.hp < prevHp) {
+      const releasePose = releaseStyle ? FIGHTER_CONFIGS[releaseStyle].grab?.defender : undefined;
+      f.playImpactReaction('hit', s.yaw, releasePose);
+    }
     const wasSwitchDash = f.switchDashIn;
     f.switchDashIn = s.switchDashIn === true;
     if (f.switchDashIn && !wasSwitchDash) {
@@ -3250,6 +3288,7 @@ export class BattleGame {
     this.cinematicTimer = 0;
     this.camSmoothedAirY = 0;
     this.lockCameraHeading = null;
+    this.grabCamera = undefined;
     this.comboCameraHold = 0;
     this.comboCameraBlend = 0;
     this.camLookTarget.set(0, 2, 0);
@@ -4051,6 +4090,46 @@ export class BattleGame {
     return segmentEnd;
   }
 
+  private applyGrabCamera(dt: number, first: Fighter, second: Fighter) {
+    const attacker = isGroundedGrabPair(first, second) ? first : isGroundedGrabPair(second, first) ? second : undefined;
+    const tuning = GRAB_CAMERA_TUNING;
+    if (attacker && (this.grabCamera?.attacker !== attacker || this.grabCamera.id !== attacker.grabId)) {
+      const a = attacker.rig.root.position;
+      const b = (attacker === first ? second : first).rig.root.position;
+      const heading = targetHeading(a, b, attacker.yaw);
+      const outward = (-(a.x + b.x) * Math.cos(heading) + (a.z + b.z) * Math.sin(heading)) * 0.5;
+      this.grabCamera = { attacker, id: attacker.grabId, heading, side: outward > 0 ? -1 : 1, weight: 0 };
+    }
+    const shot = this.grabCamera;
+    const profile = shot?.attacker.config.grab?.presentation.camera;
+    if (!shot || !profile) return;
+
+    const released = shot.attacker.grabId === shot.id && shot.attacker.grabPhase === 'recover' &&
+      shot.attacker.grabRecovery === GRAB_RECOVERY;
+    const targetWeight = (attacker ? 1 : released ?
+      tuning.releaseMinWeight * (1 - shot.attacker.grabElapsed / GRAB_RECOVERY) : 0) *
+      (this.reduceMotion ? tuning.reducedMotionWeight : 1);
+    shot.weight = THREE.MathUtils.lerp(shot.weight, targetWeight,
+      1 - Math.exp(-(attacker ? tuning.enterRate : tuning.exitRate) * dt));
+    if (!attacker && !released && shot.weight < 0.01) {
+      this.grabCamera = undefined;
+      return;
+    }
+
+    const a = first.rig.root.position;
+    const b = second.rig.root.position;
+    const center = this._v1.copy(a).lerp(b, 0.5);
+    const gap = Math.hypot(b.x - a.x, b.z - a.z);
+    const lift = Math.max(0, first.rig.body.position.y, second.rig.body.position.y) * tuning.liftTracking;
+    const distance = profile.distance + gap * tuning.gapPullback;
+    const angle = shot.heading + shot.side * profile.orbit;
+    const position = this._v2.set(center.x - Math.sin(angle) * distance,
+      center.y + profile.height + lift, center.z - Math.cos(angle) * distance);
+    center.y += tuning.lookHeight + lift;
+    this._desiredPos.lerp(position, shot.weight);
+    this._lookTarget.lerp(center, shot.weight);
+  }
+
   /** Prevents camera from clipping behind outer temple pillars or underground (y >= 1.65, r <= ARENA_RADIUS - 1.4). */
   private clampCameraToArena(pos: THREE.Vector3): number {
     if (pos.y < 1.65) pos.y = 1.65;
@@ -4234,7 +4313,7 @@ export class BattleGame {
     let wallCompression = 0;
     this.comboCameraHold = Math.max(0, this.comboCameraHold - dt);
 
-    const confirmedGrab = myFighter.state === 'captured' || oppFighter.state === 'captured';
+    const confirmedGrab = myFighter.grabIsSkillCapture || oppFighter.grabIsSkillCapture;
     if (this.lockedOn || confirmedGrab || this.comboCameraBlend > 0.025) {
       const meToOpp = this._v1.subVectors(oppPosition, myPosition);
       const flatDist = Math.hypot(meToOpp.x, meToOpp.z);
@@ -4302,6 +4381,7 @@ export class BattleGame {
       this._lookTarget.set(myPosition.x, myPosition.y + 2, myPosition.z);
     }
 
+    this.applyGrabCamera(dt, myFighter, oppFighter);
     wallCompression = this.clampCameraToArena(this._desiredPos);
     this.camera.position.lerp(this._desiredPos, 1 - Math.exp(-9.5 * dt));
     this.clampCameraToArena(this.camera.position);
@@ -5131,8 +5211,7 @@ export class BattleGame {
             this.sendGuestInputNow();
           }
         }
-        this.p1.updateGuestVisuals(dt, this.guestP1TargetPos, this.guestP1TargetYaw);
-        this.p2.updateGuestVisuals(dt, this.guestP2TargetPos, this.guestP2TargetYaw);
+        this.updateGuestFighterVisuals(dt, this.p1, this.p2);
         const p1Assist = this.assistFighters[0];
         const p2Assist = this.assistFighters[1];
         if (p1Assist?.rig.root.visible) {

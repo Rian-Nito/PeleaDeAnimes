@@ -107,6 +107,10 @@ export type GrabPhase = 'attempt' | 'throw' | 'recover';
 export interface GrabDefinition {
   name: string;
   impact?: 'repulsion' | 'quake' | 'drill' | 'spin' | 'lightning';
+  presentation: {
+    contact: { at: number; height: number; toward: number; material: 'blunt' | 'drill' | 'spin' | 'elemental' };
+    camera: { orbit: number; distance: number; height: number };
+  };
   reach: number;
   radius: number;
   stepSpeed: number;
