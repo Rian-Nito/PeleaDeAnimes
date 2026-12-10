@@ -94,8 +94,8 @@ const opener: readonly Partial<ComboStepData>[] = [
     knockbackX: 4.2,
     motion: [
       { at: 0.14, forward: 0.08, side: 0.27, ease: 'smooth' },
-      { at: 0.35, forward: 0.83, side: 0.92, ease: 'smooth' },
-      { at: 0.62, forward: 1.08, side: 0.97, ease: 'smooth' },
+      { at: 0.35, forward: 0.83, side: 1.14, ease: 'smooth' },
+      { at: 0.62, forward: 1.08, side: 1.19, ease: 'smooth' },
     ],
     poseKeys: [
       pose(-1, { leftArm: -1.32, twist: 0.34 }),

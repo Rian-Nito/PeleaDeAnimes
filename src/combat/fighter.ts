@@ -33,7 +33,7 @@ import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
 import type { LabDashEvent } from '../lab/labMovement';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
-import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
+import { COMBO_TUNING, M1_FEEL_TUNING, M1_TRACKING_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_RELEASE_POSE_DURATION, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
 
 export interface CombatCallbacks {
@@ -79,7 +79,7 @@ const RAW_ULTIMATE_REACTION_TIME = 0.12;
 const { dash: dashTuning, jump: jumpTuning, roll: rollTuning, locomotion: locomotionTuning } = MOVEMENT_TUNING;
 
 type CancelIntent =
-  | { kind: 'm1'; route: ComboRoute }
+  | { kind: 'm1'; route: ComboRoute; lockedOn: boolean }
   | { kind: 'skill'; slot: number; hold: boolean; pressedAt: number }
   | { kind: 'dash'; direction: THREE.Vector3; lateral: number; lockedOn: boolean; forward: boolean }
   | { kind: 'assist' }
@@ -1107,7 +1107,23 @@ export class Fighter {
     return duration !== undefined && phase >= 0 && phase < duration;
   }
 
-  public canComboCancel(target: 'm1' | 'skill' | 'dash' | 'jump' | 'ultimate' | 'awakening' | 'assist', opponent?: Fighter): boolean {
+  private attackCancelOpening(target: CancelIntent['kind'] | 'jump' | 'awakening'): number | undefined {
+    const window = this.currentAttackStep?.cancelWindow;
+    if (!window || this.comboStep === 0) return undefined;
+    const allowed =
+      (target === 'm1' && window.toM1) ||
+      (target === 'skill' && window.toSkill) ||
+      (target === 'dash' && window.toDash) ||
+      (target === 'assist' && window.toAssist) ||
+      (target === 'ultimate' && (window.toUltimate ?? window.toSkill));
+    if (!allowed) return undefined;
+    const anchor = window.afterEvent === undefined ? this.attackStartup : this.attackTimeline?.eventEnd(window.afterEvent);
+    if (anchor === undefined) return undefined;
+    const delay = target === 'ultimate' ? window.ultimateAfterStartup ?? window.afterStartup : window.afterStartup;
+    return anchor + delay;
+  }
+
+  public canComboCancel(target: CancelIntent['kind'] | 'jump' | 'awakening', opponent?: Fighter): boolean {
     if (this.hp <= 0 || this.gyro?.guiding) return false;
     if (this.state === 'dash') {
       return target === 'm1' && (this.dashHitConfirmed || this.dashEntryReady ||
@@ -1123,44 +1139,32 @@ export class Fighter {
         return false;
       }
       return !this.committedSkill && !this.pendingSkillCast && !this.pendingSkillContacts && !this.skillAdvance &&
-        this.stateTimer < (target === 'm1' ? 0.18 : 0.28);
+        this.stateTimer < (target === 'm1' ? COMBO_TUNING.skillM1Recovery : COMBO_TUNING.skillCancelRecovery);
     }
-    if (this.state !== 'attack' || this.comboStep === 0 || !this.currentAttackStep?.cancelWindow) return false;
-
-    const window = this.currentAttackStep.cancelWindow;
-    const anchor = window.afterEvent === undefined
-      ? this.attackStartup
-      : this.attackTimeline?.eventEnd(window.afterEvent);
-    if (anchor === undefined) return false;
-    if (window.afterConfirmedEvent && this.attackTimeline?.lastConfirmedEvent !== window.afterEvent) return false;
-    const elapsedAfterStartup = this.attackElapsed - anchor;
-    const delay = target === 'ultimate' ? window.ultimateAfterStartup ?? window.afterStartup : window.afterStartup;
-    const targetAllowed =
-      (target === 'skill' && window.toSkill) ||
-      (target === 'dash' && window.toDash) ||
-      (target === 'assist' && window.toAssist) ||
-      (target === 'ultimate' && (window.toUltimate ?? window.toSkill)) ||
-      (target === 'm1' && window.toM1);
-    return (
-      !!targetAllowed &&
-      elapsedAfterStartup >= delay &&
-      elapsedAfterStartup <= delay + window.duration &&
-      (target === 'm1' && !window.m1RequiresHit
-        ? this.attackConnected || this.attackTimeline?.finished === true
-        : this.attackConnected)
-    );
+    const window = this.currentAttackStep?.cancelWindow;
+    if (this.state !== 'attack' || !window) return false;
+    const opensAt = this.attackCancelOpening(target);
+    if (opensAt === undefined || this.attackElapsed + 1e-8 < opensAt ||
+      this.attackElapsed > opensAt + window.duration + 1e-8) return false;
+    const timeline = this.attackTimeline;
+    if (window.afterConfirmedEvent && timeline?.lastConfirmedEvent !== window.afterEvent) return false;
+    const cleanConfirm = this.attackConnected && !timeline?.lastContactBlocked;
+    return target === 'm1' && !window.m1RequiresHit
+      ? cleanConfirm || timeline?.finished === true
+      : cleanConfirm;
   }
 
-  private bufferComboCancel(intent: CancelIntent, duration = this.currentAttackStep?.bufferTime ?? 0.3): boolean {
+  private bufferComboCancel(intent: CancelIntent, duration: number = this.currentAttackStep?.bufferTime ?? COMBO_TUNING.cancelBuffer): boolean {
     if (this.hp <= 0 || this.isBlocking || this.gyro?.guiding) return false;
     if (this.bufferedCancel?.state === this.state) return false;
     if (this.state === 'attack') {
       const window = this.currentAttackStep?.cancelWindow;
-      if (!window || this.comboStep === 0 || (intent.kind === 'assist' && !window.toAssist) ||
-        (intent.kind === 'ultimate' && !window.toUltimate)) return false;
-      const anchor = window.afterEvent === undefined ? this.attackStartup : this.attackTimeline?.eventEnd(window.afterEvent);
-      const delay = intent.kind === 'ultimate' ? window.ultimateAfterStartup ?? window.afterStartup : window.afterStartup;
-      if (anchor === undefined || this.attackElapsed > anchor + delay + window.duration) return false;
+      const opensAt = this.attackCancelOpening(intent.kind);
+      if (!window || opensAt === undefined || this.attackElapsed > opensAt + window.duration + 1e-8) return false;
+      if (window.afterEvent !== undefined) {
+        const waitForOpening = opensAt - this.attackElapsed + SIMULATION_STEP;
+        duration = Math.max(duration, Math.min(duration + COMBO_TUNING.authoredCancelBufferGrace, waitForOpening));
+      }
     }
     this.bufferedCancel = { intent, state: this.state, remaining: duration };
     return true;
@@ -1173,18 +1177,25 @@ export class Fighter {
   private consumeBufferedCancel(dt: number, opponent: Fighter | undefined, vfx: VfxManager, cb: CombatCallbacks) {
     const pending = this.bufferedCancel;
     if (!pending) return;
+    const intent = pending.intent;
     pending.remaining -= dt;
-    if (pending.remaining <= 1e-8 || pending.state !== this.state || this.hp <= 0 ||
-      (this.state === 'attack' && this.comboStep === 0)) {
+    const opensAt = this.state === 'attack' ? this.attackCancelOpening(intent.kind) : undefined;
+    const window = this.currentAttackStep?.cancelWindow;
+    if (pending.remaining < -1e-8 || (pending.state === 'dash' && pending.remaining <= 1e-8) || pending.state !== this.state || this.hp <= 0 ||
+      (this.state === 'attack' && (!window || opensAt === undefined ||
+        this.attackElapsed > opensAt + window.duration + 1e-8))) {
       this.bufferedCancel = null;
       return;
     }
-    if (!opponent || !this.canComboCancel(pending.intent.kind, opponent)) return;
+    if (!opponent || !this.canComboCancel(intent.kind, opponent) ||
+      (intent.kind === 'skill' && !this.canUseSkill(intent.slot))) {
+      if (pending.remaining <= 1e-8) this.bufferedCancel = null;
+      return;
+    }
 
     this.bufferedCancel = null;
-    const intent = pending.intent;
     switch (intent.kind) {
-      case 'm1': this.attackM1(opponent, vfx, cb, intent.route); break;
+      case 'm1': this.attackM1(opponent, vfx, cb, intent.route, intent.lockedOn); break;
       case 'skill': this.useSkill(intent.slot, opponent, vfx, cb, intent.hold, this.elapsed - intent.pressedAt); break;
       case 'dash': this.dash(intent.direction, opponent, vfx, cb, intent.lateral, intent.lockedOn, intent.forward); break;
       case 'assist': cb.onAssistCancel?.(this); break;
@@ -1597,14 +1608,14 @@ export class Fighter {
     return this.canAttemptM1(opponent) && this.canCommitM1(opponent, this.canComboCancel('m1', opponent));
   }
 
-  public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
+  public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral', lockedOn = true) {
     if (!this.canAttemptM1(opponent)) return;
     const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
     const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1', opponent);
     const canExtendFromSkill = this.state === 'skill' && this.canComboCancel('m1');
     if (this.state === 'skill' && !canExtendFromSkill && !this.committedSkill) {
       const activeSkill = this.activeSkills.find(skill => skill.id === this.activeSkillId);
-      this.bufferComboCancel({ kind: 'm1', route }, activeSkill?.followupBuffer ?? 0.35);
+      this.bufferComboCancel({ kind: 'm1', route, lockedOn }, activeSkill?.followupBuffer ?? COMBO_TUNING.skillM1Buffer);
       return;
     }
     const awaitingAttackConfirm = this.state === 'attack' && !isM1Cancel;
@@ -1615,8 +1626,8 @@ export class Fighter {
       if (canBuffer) {
         const duration = awaitingDashConfirm
           ? (this.isOrdinaryAirDash ? dashTuning.airM1Buffer : dashTuning.duration)
-          : this.currentAttackStep?.bufferTime ?? 0.2;
-        this.bufferComboCancel({ kind: 'm1', route }, duration);
+          : this.currentAttackStep?.bufferTime ?? COMBO_TUNING.m1Buffer;
+        this.bufferComboCancel({ kind: 'm1', route, lockedOn }, duration);
       }
       return;
     }
@@ -1655,11 +1666,12 @@ export class Fighter {
       cb.onToast(this.m1Awakened ? 'CURSED PREDICTIVE SLASH' : 'PREDICTIVE SLASH', '#fca5a5');
     }
     this.currentAttackStep = this.comboStepData();
-    if (isM1Cancel && !this.attackConnected) {
-      const turn = targetHeading(this.position, opponent.position, this.yaw) - this.yaw;
-      this.yaw += THREE.MathUtils.clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -0.28, 0.28);
-    } else if (!isM1Cancel || !this.currentAttackStep.motion || !this.currentAttackStep.motionTracking) {
-      this.faceTarget(opponent);
+    if (!isM1Cancel && lockedOn) {
+      this.yaw = targetHeading(this.position, opponent.position, this.yaw);
+    } else if (!isM1Cancel || !this.canTrackConfirmedM1(opponent)) {
+      const maxTurn = isM1Cancel ? M1_TRACKING_TUNING.unconfirmedChainTurn : M1_TRACKING_TUNING.freeCameraEntryTurn;
+      const heading = targetHeading(this.position, opponent.position, this.yaw);
+      this.yaw += THREE.MathUtils.clamp(headingDelta(this.yaw, heading), -maxTurn, maxTurn);
     }
     this.attackGroundHop = this.onGround && !!this.currentAttackStep.groundHop;
     const fd = this.config.frameData;
@@ -1688,7 +1700,7 @@ export class Fighter {
     // Do NOT freeze/float in mid-air on whiff — air suspension only triggers when an air hit CONNECTS!
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const flatDist = Math.hypot(opponent.position.x - this.position.x, opponent.position.z - this.position.z);
-    const engageMax = fd.meleeRange * 1.65;
+    const engageMax = fd.meleeRange * M1_TRACKING_TUNING.engageRangeMultiplier;
     const desiredGap = 1.85 * this.combatScale;
     let step = this.currentAttackStep.motion ? 0 : fd.heavyBrawler ? 1.5 : 4;
     if (!this.currentAttackStep.motion && flatDist > desiredGap && flatDist <= engageMax) {
@@ -1846,6 +1858,7 @@ export class Fighter {
         cb.onToast('KOKUSEN!', '#ffffff');
       }
       timeline.blocked ||= hitResult === 'blocked';
+      if (hitResult === 'hit' || hitResult === 'blocked') timeline.lastContactBlocked = hitResult === 'blocked';
       this.attackConnected ||= hitResult === 'hit';
       if (hitResult === 'hit') {
         timeline.confirmedContacts++;
@@ -4033,13 +4046,18 @@ export class Fighter {
       this.attackElapsed += dt;
       const timeline = this.attackTimeline;
       const step = this.currentAttackStep;
-      // Soft-lock de rotação durante o startup para golpes sem curva autorada (trava nos active frames para manter sidestep justo)
-      if (this.attackElapsed < this.attackStartup && opponent && opponent.hp > 0 && !step?.motion) {
-        const desiredYaw = targetHeading(this.position, opponent.position, this.yaw);
-        const delta = Math.atan2(Math.sin(desiredYaw - this.yaw), Math.cos(desiredYaw - this.yaw));
-        const maxTurn = 2.4 * dt;
-        this.yaw += THREE.MathUtils.clamp(delta, -maxTurn, maxTurn);
-        this.attackMotionHeading = this.yaw;
+      const tracking = step?.motionTracking ?? M1_TRACKING_TUNING.confirmed;
+      let catchUp: number | undefined;
+      if (opponent && opponent.hp > 0 && !this.attackHitDone && !timeline?.isActiveAt(this.attackElapsed)) {
+        if (this.canTrackConfirmedM1(opponent)) {
+          catchUp = this.trackConfirmedM1(tracking, opponent, dt);
+        } else if (!step?.motion && this.attackElapsed < this.attackStartup) {
+          const gap = Math.hypot(opponent.position.x - this.position.x, opponent.position.z - this.position.z);
+          if (gap <= this.config.frameData.meleeRange * M1_TRACKING_TUNING.engageRangeMultiplier &&
+            opponent.invulnTimer <= 0 && opponent.state !== 'roll' && opponent.state !== 'dash') {
+            this.steerM1Heading(opponent, M1_TRACKING_TUNING.startupTurn, M1_TRACKING_TUNING.startupTurnRate, dt);
+          }
+        }
       }
       if (this.attackGroundHop && step?.groundHop && previousElapsed < this.attackStartup) {
         const progress = Math.min(1, this.attackElapsed / this.attackStartup);
@@ -4050,10 +4068,7 @@ export class Fighter {
         this.velocity.y = 0;
       }
       if (step?.motion && this.comboStep > 0 && this.hp > 0 && opponent && opponent.hp > 0) {
-        const tracking = step.motionTracking;
-        const catchUp = tracking && !this.attackHitDone
-          ? this.trackAuthoredAttack(tracking, opponent, dt) : undefined;
-        const motionHeading = tracking?.orbitConfirmedTarget && catchUp !== undefined
+        const motionHeading = step.motionTracking?.orbitConfirmedTarget && catchUp !== undefined
           ? targetHeading(this.position, opponent.position, this.yaw) : this.yaw;
         this.advanceAuthoredMotion(step.motion, Math.min(1, previousElapsed / this.attackDuration),
           Math.min(1, this.attackElapsed / this.attackDuration), dt, opponent, catchUp, motionHeading);
@@ -4319,22 +4334,28 @@ export class Fighter {
     }
   }
 
-  private trackAuthoredAttack(tracking: NonNullable<ComboStepData['motionTracking']>, opponent: Fighter, dt: number) {
-    if (this.m1ChainTarget !== opponent || opponent.invulnTimer > 0 ||
-      (opponent.state !== 'hitstun' && opponent.state !== 'knockdown') ||
-      Math.abs(this.position.y - opponent.position.y) > tracking.maxHeightGap) return undefined;
+  private canTrackConfirmedM1(opponent: Fighter): boolean {
+    return this.m1ChainTarget === opponent && !this.attackTimeline?.lastContactBlocked &&
+      opponent.invulnTimer <= 0 && opponent.finisherWakeupGrace <= 0 &&
+      (opponent.state === 'hitstun' || opponent.state === 'knockdown');
+  }
 
-    const dx = opponent.position.x - this.position.x;
-    const dz = opponent.position.z - this.position.z;
-    const distance = Math.hypot(dx, dz);
-    if (distance < 0.65 || distance > tracking.maxDistance) return undefined;
-
-    const angle = Math.atan2(dx, dz) - this.attackMotionHeading;
-    const targetTurn = THREE.MathUtils.clamp(Math.atan2(Math.sin(angle), Math.cos(angle)),
-      -tracking.maxTurn, tracking.maxTurn);
-    const currentTurn = this.yaw - this.attackMotionHeading;
-    const maxStep = tracking.turnRate * dt;
+  private steerM1Heading(opponent: Fighter, maxTurn: number, turnRate: number, dt: number): boolean {
+    const heading = targetHeading(this.position, opponent.position, this.yaw);
+    const turn = headingDelta(this.attackMotionHeading, heading);
+    if (Math.abs(turn) > M1_TRACKING_TUNING.breakAngle) return false;
+    const targetTurn = THREE.MathUtils.clamp(turn, -maxTurn, maxTurn);
+    const currentTurn = headingDelta(this.attackMotionHeading, this.yaw);
+    const maxStep = turnRate * dt;
     this.yaw += THREE.MathUtils.clamp(targetTurn - currentTurn, -maxStep, maxStep);
+    return true;
+  }
+
+  private trackConfirmedM1(tracking: NonNullable<ComboStepData['motionTracking']>, opponent: Fighter, dt: number) {
+    if (Math.abs(this.position.y - opponent.position.y) > tracking.maxHeightGap) return undefined;
+    const distance = Math.hypot(opponent.position.x - this.position.x, opponent.position.z - this.position.z);
+    if (distance < tracking.desiredDistance * 0.4 || distance > tracking.maxDistance ||
+      !this.steerM1Heading(opponent, tracking.maxTurn, tracking.turnRate, dt)) return undefined;
     return THREE.MathUtils.clamp((distance - tracking.desiredDistance) / dt, 0, tracking.catchUpSpeed);
   }
 

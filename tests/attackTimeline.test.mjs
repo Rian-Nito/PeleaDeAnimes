@@ -3242,6 +3242,59 @@ test('calling Gyro during the M1 string covers recovery after Itadori’s third 
   assert.equal(target.state, 'knockdown');
 });
 
+test('an early M1 crosses every grounded Sasuke stage without queuing the whole string', () => {
+  const match = makeMatch(undefined, 'neutral', true, 'sasuke');
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.attackM1(target, vfx, cb);
+  for (let step = 1; step < 4; step++) {
+    run(match, 5);
+    attacker.attackM1(target, vfx, cb);
+    attacker.attackM1(target, vfx, cb, 'up');
+    assert.equal(attacker.pendingCancelKind, 'm1');
+    for (let frame = 0; frame < 58 && attacker.comboStep === step; frame++) match.step();
+    assert.equal(attacker.comboStep, step + 1);
+    assert.equal(attacker.pendingCancelKind, undefined);
+  }
+  run(match, 60);
+  assert.equal(attacker.comboRoute, 'neutral');
+  assert.equal(contacts.length, 9);
+});
+
+test('a late block revokes the early clean confirm for a buffered skill', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.attackM1(target, vfx, cb);
+  run(match, 15);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  for (let frame = 0; frame < 15 && contacts.length < 2; frame++) match.step();
+  assert.equal(contacts.length, 2);
+  assert.equal(contacts[1].blocked, false);
+  target.stateTimer = tick;
+  run(match, 1);
+  target.setBlocking(true, false);
+  run(match, 35);
+  assert.equal(contacts.length, 3);
+  assert.equal(contacts[2].blocked, true);
+  assert.equal(attacker.skillCooldowns[2], 0);
+});
+
+test('buffered skill waits for global lock to clear inside the open window', () => {
+  const match = makeMatch(undefined, 'neutral', true);
+  const { attacker, target, vfx, cb, contacts } = match;
+  attacker.attackM1(target, vfx, cb);
+  run(match, 15);
+  attacker.attackM1(target, vfx, cb);
+  assert.equal(attacker.useSkill(2, target, vfx, cb), true);
+  for (let frame = 0; frame < 27 && contacts.length < 2; frame++) match.step();
+  const opening = attacker.attackCancelOpening('skill');
+  attacker.globalSkillLock = opening - attacker.attackElapsed + 3 * tick;
+  for (let frame = 0; frame < 30 && attacker.state === 'attack'; frame++) match.step();
+  assert.equal(contacts.length, 3);
+  assert.equal(attacker.state, 'skill');
+  assert.ok(attacker.skillCooldowns[2] > 0);
+});
+
 test('buffered skill expires without spending cooldown after a whiff or block', () => {
   for (const blocked of [false, true]) {
     const match = makeMatch(undefined, 'neutral', true);

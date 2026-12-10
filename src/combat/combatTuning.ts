@@ -81,8 +81,31 @@ export const COMBO_TUNING = {
   ultimateScalingFloor: 0.65,
   antiInfiniteHits: 20,
   antiInfiniteSeconds: 9.0,
+  m1Buffer: 0.25,
+  authoredCancelBufferGrace: 0.1,
+  cancelBuffer: 0.30,
+  skillM1Buffer: 0.35,
+  skillM1Recovery: 0.18,
+  skillCancelRecovery: 0.28,
   globalSkillLockBase: 0.90,
   globalSkillLockConfirmed: 0.42,
+} as const;
+
+export const M1_TRACKING_TUNING = {
+  freeCameraEntryTurn: Math.PI / 6,
+  unconfirmedChainTurn: Math.PI * 16 / 180,
+  startupTurn: Math.PI / 12,
+  startupTurnRate: 2.4,
+  breakAngle: Math.PI * 70 / 180,
+  engageRangeMultiplier: 1.65,
+  confirmed: {
+    maxTurn: Math.PI / 10,
+    turnRate: 120 * Math.PI / 180,
+    maxDistance: 3.8,
+    maxHeightGap: 1.25,
+    desiredDistance: 1.85,
+    catchUpSpeed: 1.8,
+  },
 } as const;
 
 export const SUPPORT_TUNING = {

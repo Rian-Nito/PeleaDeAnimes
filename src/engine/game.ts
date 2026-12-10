@@ -2149,7 +2149,7 @@ export class BattleGame {
             a.forward === true && !this.mirrorMovementInverted);
         }
         else if (this.roundTransitionTimer <= 0) {
-          if (a.kind === 'attack') controlled.attackM1(rival, this.vfx, cb, a.route);
+          if (a.kind === 'attack') controlled.attackM1(rival, this.vfx, cb, a.route, lockedOn);
           else if (a.kind === 'grab') controlled.startGrab(rival);
           else if (a.kind === 'skill') controlled.useSkill(a.slot, rival, this.vfx, cb, a.hold === true);
           else if (a.kind === 'skill_release') controlled.releaseSkill(a.slot);
@@ -2889,7 +2889,7 @@ export class BattleGame {
       } else if (this.matchMode === 'online_guest') {
         this.sendGuestAction({ kind: 'attack', route: this.getComboRoute() });
       } else {
-        local.attackM1(rival, this.vfx, this.combatCallbacks, this.getComboRoute());
+        local.attackM1(rival, this.vfx, this.combatCallbacks, this.getComboRoute(), this.lockedOn);
       }
     } else if (code === kb.grab) {
       if ((this.keys.has(kb.block) || local.isBlocking) && local.inBlockstun) {

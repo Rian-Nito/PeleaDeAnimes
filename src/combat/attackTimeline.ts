@@ -19,6 +19,7 @@ export class AttackTimeline {
   public readonly authored: boolean;
   public hitstunUntil: number | undefined;
   public blocked = false;
+  public lastContactBlocked = false;
   public lastConfirmedEvent?: string;
   public confirmedContacts = 0;
 
@@ -51,6 +52,11 @@ export class AttackTimeline {
 
   public get finished(): boolean {
     return this.events.every((event) => event.consumed);
+  }
+
+  public isActiveAt(elapsed: number): boolean {
+    return this.events.some(event => !event.consumed &&
+      elapsed + TIME_EPSILON >= event.start && (!event.attempted || elapsed <= event.end + TIME_EPSILON));
   }
 
   public eventEnd(id: string): number | undefined {
