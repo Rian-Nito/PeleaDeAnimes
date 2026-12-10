@@ -30,6 +30,7 @@ import { hebiCapturedPose, hebiSkillPose } from '../fighters/sasuke/visuals';
 import { HebiAwakening } from '../fighters/sasuke/awakening';
 import { hebiTuning, hebiUltTuning } from '../fighters/sasuke/config';
 import type { LabContact } from '../lab/labAnalysis';
+import type { LabDashEvent } from '../lab/labMovement';
 import { FIGHTER_CONFIGS } from '../fighters/configs';
 import { COMBO_TUNING, M1_FEEL_TUNING, MOVEMENT_TUNING, PUSHBLOCK_TUNING, SIMULATION_STEP, SWITCH_DASH_TUNING } from './combatTuning';
 import { GRAB_ACTIVE, GRAB_DAMAGE, GRAB_RECOVERY, GRAB_STARTUP, GRAB_THROW_DURATION, GRAB_WHIFF_RECOVERY, sampleGrabPath } from './grapple';
@@ -47,6 +48,7 @@ export interface CombatCallbacks {
   ) => void;
   onComboEnd?: (defender: Fighter) => void;
   onLabContact?: (attacker: Fighter, defender: Fighter, contact: LabContact) => void;
+  onLabDash?: (fighter: Fighter, opponent: Fighter, event: LabDashEvent) => void;
   onCinematic: (fighter: Fighter, mode: 'awakening' | 'ultimate', duration?: number) => void;
   onMeleeFinisher: (attacker: Fighter) => void;
   onImpactFrame: (duration?: number) => void;
@@ -1227,6 +1229,10 @@ export class Fighter {
     return true;
   }
 
+  public canStartGuard(): boolean {
+    return !this.gyro?.guiding && this.guard > 6 && (this.canAct() || this.canCancelDashMidFlight);
+  }
+
   public setBlocking(active: boolean, allowParry = true) {
     if (active && this.gyro?.guiding) return;
     if (!active) {
@@ -1239,7 +1245,7 @@ export class Fighter {
     }
 
     const cancelingDash = this.canCancelDashMidFlight;
-    if ((!this.canAct() && !cancelingDash) || this.guard <= 6) {
+    if (!this.canStartGuard()) {
       this.wantBlock = this.finisherWakeupGrace > 0 && this.guard > 6 &&
         (this.state === 'knockdown' || this.state === 'hitstun' || this.state === 'getup');
       return;
@@ -1305,7 +1311,7 @@ export class Fighter {
    * Naruto Storm 4 / Demon Slayer Grounded Dash, Sidestep, Dash-Cancel & Launch Air Chase!
    * (No free flight and no DBZ Z-Vanish teleport.)
    */
-  public dash(dir: THREE.Vector3, opponent: Fighter, vfx: VfxManager, _cb?: CombatCallbacks,
+  public dash(dir: THREE.Vector3, opponent: Fighter, vfx: VfxManager, cb?: CombatCallbacks,
     lateralInput = 0, lockedOn = true, forwardHeld = false) {
     if (this.state === 'ultimate' || this.state === 'awakening') return;
     if (this.state === 'knockdown') {
@@ -1369,6 +1375,7 @@ export class Fighter {
     this.dashChasesAir = chasesAir;
     this.dashContactPending = this.onGround && !chasesAir && (this.dashTracksTarget || freeForward) && !isCancel;
     this.switchDashIn = false;
+    cb?.onLabDash?.(this, opponent, { type: 'start', offensive: this.dashContactPending });
     if (!this.dashContactPending && !wings) this.invulnTimer = dashTuning.invulnerability;
 
     // Crisp lateral Sidestep Dodge (Storm 4 / Demon Slayer style!)
@@ -1425,6 +1432,7 @@ export class Fighter {
     this.dashChasesAir = !opponent.onGround || opponent.position.y > 1.8;
     this.dashContactPending = true;
     this.switchDashIn = true;
+    cb.onLabDash?.(this, opponent, { type: 'start', offensive: true });
     this.invulnTimer = SWITCH_DASH_TUNING.invulnSeconds;
     this.comboStep = 0;
     this.m1ChainTarget = null;
@@ -1509,10 +1517,21 @@ export class Fighter {
    * - up (holding W):   3rd/4th hit launches enemy sky-high for Air Chase!
    * - down (holding S): 3rd/4th hit slams enemy into the ground with bounce!
    */
+  private canAttemptM1(opponent: Fighter): boolean {
+    if (this.hp <= 0 || opponent.hp <= 0 || this.isBlocking || this.gyro?.guiding) return false;
+    return this.state !== 'dash' || !this.dashRequiresAirborneTarget || this.canChaseLaunchedTarget(opponent);
+  }
+
+  private canCommitM1(opponent: Fighter, cancel: boolean): boolean {
+    return cancel || (this.canAct() && (this.m1ChainTarget !== opponent || opponent.canAct()));
+  }
+
+  public canStartM1(opponent: Fighter): boolean {
+    return this.canAttemptM1(opponent) && this.canCommitM1(opponent, this.canComboCancel('m1'));
+  }
+
   public attackM1(opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, route: ComboRoute = 'neutral') {
-    if (this.hp <= 0 || opponent.hp <= 0 || this.isBlocking) return;
-    if (this.gyro?.guiding) return;
-    if (this.state === 'dash' && this.dashRequiresAirborneTarget && !this.canChaseLaunchedTarget(opponent)) return;
+    if (!this.canAttemptM1(opponent)) return;
     const isM1Cancel = this.state === 'attack' && this.canComboCancel('m1');
     const canExtendFromDash = this.state === 'dash' && this.canComboCancel('m1');
     const canExtendFromSkill = this.state === 'skill' && this.canComboCancel('m1');
@@ -1529,8 +1548,8 @@ export class Fighter {
       if (canBuffer) this.bufferComboCancel({ kind: 'm1', route }, awaitingDashConfirm ? dashTuning.duration : this.currentAttackStep?.bufferTime ?? 0.2);
       return;
     }
-    if (!this.canAct() && !isM1Cancel && !canExtendFromSkill && !canExtendFromDash) return;
-    if (!isM1Cancel && !canExtendFromSkill && !canExtendFromDash && this.m1ChainTarget === opponent && !opponent.canAct()) return;
+    if (!this.canCommitM1(opponent, isM1Cancel || canExtendFromSkill || canExtendFromDash)) return;
+    if (canExtendFromDash) cb.onLabDash?.(this, opponent, { type: 'm1' });
 
     this.wantBlock = false;
     const isGuardCounter = this.counterWindowTimer > 0;
@@ -3991,6 +4010,7 @@ export class Fighter {
     } else {
       this.getupElapsed = 0;
     }
+    const sampleDash = this.state === 'dash' ? cb.onLabDash : undefined;
     const canCollideWithBody = !!this.committedSkill || !!this.chargeStatus ||
       (this.state === 'skill' && this.onGround && !!this.activeSkillCast?.definition.groundLungeSpeed) ||
       this.state === 'attack' || this.state === 'dash' || this.state === 'roll' || this.state === 'move' ||
@@ -4144,6 +4164,7 @@ export class Fighter {
 
     this.resolveArenaWallCollision(vfx, cb, opponent);
     this.clampToArena();
+    if (sampleDash && opponent) sampleDash(this, opponent, { type: 'step' });
     if (wings && this.onGround && !wings.groundedReady) wings.land();
 
     // Update 3D Guard Shield visual
@@ -4200,6 +4221,7 @@ export class Fighter {
         impactSparks: isTagStrike ? 12 : 5,
         approachContact: true,
       });
+    cb.onLabDash?.(this, opponent, { type: 'contact', result });
     this.dashHitConfirmed = result === 'hit' && opponent.state === 'hitstun' && opponent.invulnTimer <= 0;
     if (isTagStrike && result === 'hit') {
       const hitCenter = opponent.position.clone().add(new THREE.Vector3(0, 1.35 * opponent.combatScale, 0));

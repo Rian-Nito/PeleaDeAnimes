@@ -15,6 +15,7 @@ import { VfxManager, type Projectile } from '../rendering/vfx';
 import { LabRecording, type DummyInput } from '../lab/labRecording';
 import { LabInputHistory } from '../lab/labInputHistory';
 import { LabAnalysis, type LabMetric } from '../lab/labAnalysis';
+import { LabMovement } from '../lab/labMovement';
 import { LabCollisionViewer } from '../lab/labCollisionViewer';
 import { CombatLab, LAB_SCENARIOS, type LabScenario, type LabCharges, type LabCounter, type LabHealth, type LabStorm, type LabWakeup } from '../lab/combatLab';
 import { disposeObject3D } from '../rendering/vfxShaders';
@@ -263,6 +264,7 @@ export class BattleGame {
   private labInputOverlay: HTMLElement | null = null;
   private labInputOptions: { enabled: boolean; side: 0 | 1; rejected: boolean } = { enabled: false, side: 0, rejected: false };
   private labAnalysis = new LabAnalysis();
+  private labMovement = new LabMovement();
   private labViewer?: LabCollisionViewer;
   private labVolumes = { hitboxes: false, hurtboxes: false, sweeps: false };
   private labDataElement: HTMLElement | null = null;
@@ -1314,6 +1316,7 @@ export class BattleGame {
     this.assistHoldConsumed = false;
     this.resetPracticePositions(this.trainingStartDistance);
     this.labAnalysis = new LabAnalysis();
+    this.labMovement = new LabMovement();
     this.labQueuedInputs.length = 0;
     this.labInputs.clear();
     this.applyLabPositions(saved);
@@ -3180,6 +3183,7 @@ export class BattleGame {
             : 0;
     document.getElementById('spectator-live-badge')?.classList.toggle('hidden', !this.isSpectatorView);
     this.labAnalysis = new LabAnalysis();
+    this.labMovement = new LabMovement();
     this.labInputs.clear();
     this.combatCallbacks.onLabContact = this.matchMode === 'training' ? (attacker, defender, contact) => {
       if (attacker === this.p1 && defender === this.p2) this.labAnalysis.record(attacker, defender, contact);
@@ -3187,6 +3191,9 @@ export class BattleGame {
         this.debugFrameSide = attacker.slotIndex + 1;
         this.debugFrames.record(attacker, defender, contact);
       }
+    } : undefined;
+    this.combatCallbacks.onLabDash = this.matchMode === 'training' ? (fighter, opponent, event) => {
+      if (fighter.slotIndex === 0) this.labMovement.recordDash(fighter, opponent, event);
     } : undefined;
     if (this.matchMode === 'training') this.applyLabStartingResources();
     this.ai = this.matchMode === 'ai' ? new FighterAI(config.difficulty) : null;
@@ -4722,7 +4729,14 @@ export class BattleGame {
       const fighter = this.p1;
       const cancels = (['m1', 'skill', 'dash', 'assist', 'ultimate'] as const).filter(action => fighter.canComboCancel(action));
       lines.push(`P1 ${fighter.state} · M1 ${fighter.comboStep} · distância ${fighter.position.distanceTo(this.p2.position).toFixed(1)}`,
-        `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'} · hitstop ${Math.round(this.hitstopTimer * 1000)} ms`);
+        `Buffer ${fighter.pendingCancelKind ?? 'livre'} · janelas ${cancels.join(', ') || 'fechadas'}`);
+    }
+    if (this.labSelectedMetrics.has('movement') && this.p1 && this.p2) {
+      lines.push(...this.labMovement.movementLines(this.p1, this.p2));
+    }
+    if (this.labSelectedMetrics.has('dash')) lines.push(...this.labMovement.dashLines());
+    if (this.labSelectedMetrics.has('timing') || this.labSelectedMetrics.has('movement') || this.labSelectedMetrics.has('dash')) {
+      lines.push(`Hitstop restante ${Math.round(this.hitstopTimer * 1000)} ms`);
     }
     const summary = lines.join('\n') || 'Aguardando contato';
     if (element.textContent !== summary) element.textContent = summary;
@@ -4776,6 +4790,7 @@ export class BattleGame {
       else this.labInputs.release(1, 'forward');
     }
     this.labAnalysis.finishTick(p1.stormGauge, this.assistCharges[0]);
+    if (this.p1 && this.p2) this.labMovement.finishTick(this.p1, this.p2);
     if (trackFrames) this.debugFrames.finishTick(0, 0);
   }
 

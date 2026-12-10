@@ -57,6 +57,8 @@ No Combat Lab, abra Dados da simulação para acompanhar os contatos ou Volumes 
 
 O painel do Lab está dividido em Dummy, Recursos, Posição, Dados e Visor. Na aba Dados, ative Mostrar dados na tela e selecione os campos que devem aparecer no canto inferior esquerdo. O overlay continua visível com o painel recolhido. A aba Posição também permite começar perto da parede, trocar os lados e configurar P2 no ar ou caído.
 
+Na aba **Dados**, ative **Mostrar dados na tela** e marque **Movimento e controle** ou **Último dash do P1**. O painel mostra velocidade horizontal e vertical, separação entre os lutadores e a disponibilidade imediata de guarda e M1. O dash registra percurso e pico de velocidade horizontais, duração em ticks, resultado, separação no início e na saída, e o primeiro tick disponível para guarda ou M1 desde o início. A altura da separação é a do alvo em relação ao lutador medido. O hitstop aparece em milissegundos e fica fora da contagem de ticks. Reiniciar o Treino limpa a medição.
+
 No Combat Lab, escolha um Preset e clique em Aplicar para carregar o cenário e resetar a luta. Na aba Posição, Salvar posição e Restaurar repetem as coordenadas e a condição inicial do P2 na sessão atual. A restauração inicializa uma nova tentativa com os recursos configurados.
 
 Na aba **Dados** do Combat Lab, ative **Mostrar histórico de inputs** e escolha **P1** ou **Dummy**. O painel no canto direito mostra os quatro comandos mais recentes. A duração é medida em ticks da simulação e reticências indicam um comando mantido. Com **F2** e **Mostrar rejeitados com debug** ativos, o símbolo **×** marca recusas confirmadas pela simulação, como uma habilidade em recarga. O histórico local é limpo ao reiniciar o treino.

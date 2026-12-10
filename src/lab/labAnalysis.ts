@@ -11,7 +11,7 @@ export interface LabContact {
   actionElapsed?: number;
 }
 
-export type LabMetric = 'contact' | 'combo' | 'gap' | 'timing' | 'recovery' | 'advantage' | 'resources';
+export type LabMetric = 'contact' | 'combo' | 'gap' | 'timing' | 'recovery' | 'advantage' | 'resources' | 'movement' | 'dash';
 
 export class LabAnalysis {
   private tick = 0;

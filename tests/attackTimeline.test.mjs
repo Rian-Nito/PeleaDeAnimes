@@ -22,6 +22,7 @@ const { CombatLab } = await vite.ssrLoadModule('/src/lab/combatLab.ts');
 const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/combat/assistRescue.ts');
 const { LabInputHistory } = await vite.ssrLoadModule('/src/lab/labInputHistory.ts');
 const { LabRecording } = await vite.ssrLoadModule('/src/lab/labRecording.ts');
+const { LabMovement } = await vite.ssrLoadModule('/src/lab/labMovement.ts');
 const { VfxManager } = await vite.ssrLoadModule('/src/rendering/vfx.ts');
 const { BattleGame } = await vite.ssrLoadModule('/src/engine/game.ts');
 const { NetManager } = await vite.ssrLoadModule('/src/engine/net.ts');
@@ -2251,6 +2252,54 @@ test('blocked, parried, missed and defensive dashes do not confirm M1', () => {
       assert.equal(contacts.length, 0, outcome);
     }
   }
+});
+
+test('Lab records dash travel and real guard/M1 availability in simulation ticks', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb } = match;
+  const movement = new LabMovement();
+  cb.onLabDash = (fighter, opponent, event) => movement.recordDash(fighter, opponent, event);
+  attacker.dash(new Vector3(1, 0, 0), target, vfx, cb, 1);
+
+  for (let frame = 0; frame < 24; frame++) {
+    match.step();
+    movement.finishTick(attacker, target);
+  }
+
+  const lines = movement.dashLines();
+  assert.match(lines[0], /Sem ataque · 14f \(233 ms\)/);
+  assert.match(lines[1], /Percurso 7\.00 u · pico H 30\.0 u\/s/);
+  assert.match(lines[4], /1ª guarda 4f · 1º M1 14f/);
+  attacker.move(new Vector3(-1, 0, 0), tick, target, false);
+  match.step();
+  movement.finishTick(attacker, target);
+  assert.deepEqual(movement.dashLines(), lines);
+});
+
+test('Lab excludes recoil after a dash hits guard and resets the sample on the next dash', () => {
+  const match = makeMatch();
+  const { attacker, target, vfx, cb } = match;
+  const movement = new LabMovement();
+  cb.onLabDash = (fighter, opponent, event) => movement.recordDash(fighter, opponent, event);
+  target.parryCooldown = 0.65;
+  target.setBlocking(true);
+  attacker.dash(new Vector3(), target, vfx, cb);
+
+  let xzAtContact;
+  for (let frame = 0; frame < 30; frame++) {
+    const previousZ = attacker.position.z;
+    match.step();
+    movement.finishTick(attacker, target);
+    if (xzAtContact === undefined && match.contacts.length) xzAtContact = previousZ;
+  }
+
+  assert.ok(xzAtContact > 0);
+  assert.match(movement.dashLines()[0], /Bloqueado/);
+  assert.ok(movement.dashLines()[1].includes(`Percurso ${xzAtContact.toFixed(2)} u`));
+  attacker.dashCooldown = 0;
+  attacker.dash(new Vector3(-1, 0, 0), target, vfx, cb, -1);
+  assert.match(movement.dashLines()[0], /Em curso · 0f/);
+  assert.match(movement.dashLines()[1], /Percurso 0\.00 u/);
 });
 
 test('forward dash adjusts its course in the air and stops short of a moving opponent', () => {
