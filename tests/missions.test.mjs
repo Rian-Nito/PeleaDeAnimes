@@ -8,8 +8,8 @@ const { readMissionProgress, recordMissions, RoundMissionProgress, stageMission 
 const { loadProgression, recordMatchOutcome } = await vite.ssrLoadModule('/src/engine/progression.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 
-const today = new Date(2026, 11, 11, 23, 59);
-const tomorrow = new Date(2026, 11, 12, 0, 1);
+const today = new Date('2026-12-12T02:59:00Z');
+const tomorrow = new Date('2026-12-12T03:01:00Z');
 const expedition = {
   world: 'tower_hebi',
   stage: { stageNumber: 1 },
@@ -17,7 +17,7 @@ const expedition = {
   completed: true,
 };
 
-test('diárias renovam à meia-noite local e não pagam outra vez no mesmo dia', () => {
+test('diárias renovam à meia-noite de Brasília e não pagam outra vez no mesmo dia', () => {
   let progress = readMissionProgress(undefined, today);
   const outcomes = [false, true, true, true].map(won => {
     const result = recordMissions(progress, won, undefined, today);
@@ -26,6 +26,18 @@ test('diárias renovam à meia-noite local e não pagam outra vez no mesmo dia',
   });
   assert.deepEqual(outcomes, [[], [], [75, 100], []]);
   assert.deepEqual(readMissionProgress(progress, tomorrow).daily, { fights: 0, wins: 0, expedition: 0 });
+  const grabDay = recordMissions(progress, false, undefined, tomorrow, { grabs: 3 });
+  assert.equal(grabDay.next.variant, 'grabs');
+  assert.equal(grabDay.dailyRewards[0].reward.xp, 100);
+  assert.equal(recordMissions(grabDay.next, true, undefined, tomorrow, { grabs: 3 }).dailyRewards.length, 0);
+});
+
+test('a luta que atravessa meia-noite avança a diária em que começou', () => {
+  const previous = readMissionProgress({ day: '2026-12-11', daily: { fights: 2, wins: 1, expedition: 0 } }, today);
+  const earned = recordMissions(previous, true, undefined, tomorrow, { startedAt: today.getTime() });
+  assert.deepEqual(earned.dailyRewards.map(mission => mission.reward.xp), [75, 100]);
+  assert.deepEqual(earned.next.daily, { fights: 0, wins: 0, expedition: 0 });
+  assert.equal(recordMissions(earned.next, true, undefined, tomorrow, { startedAt: today.getTime() }).dailyRewards.length, 0);
 });
 
 test('bônus de etapa exige um round cumprido e fica registrado após a renovação', () => {

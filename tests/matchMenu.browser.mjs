@@ -69,6 +69,29 @@ try {
         const { p1, matchMenuOpen } = window.matchGame;
         return p1 !== window.beforeRestart && p1.config.id === selection && !matchMenuOpen;
       }, selection);
+      await page.evaluate(() => {
+        const game = window.matchGame;
+        game.ai = null;
+        game.p1.position.set(0, 0, 0);
+        game.p2.position.set(0, 0, 2.2);
+        game.p1.attackM1(game.p2, game.vfx, game.combatCallbacks);
+      });
+      await page.waitForFunction(() => window.matchGame.getProfileMatch().observations.participated);
+      await page.evaluate(() => {
+        const game = window.matchGame;
+        game.finishMatch(game.p1, game.p2, 'Nocaute');
+      });
+      await page.locator('#ko-overlay').waitFor();
+      assert.match(await page.locator('#ko-xp-line').innerText(), /\+65 XP/);
+      await page.locator('#btn-charselect').click();
+      await page.locator('#btn-back-title').click();
+      const daily = page.locator('#title-daily-list li').first();
+      assert.match(await daily.innerText(), /1\/3/);
+      await page.reload();
+      assert.match(await daily.innerText(), /1\/3/);
+      await page.close();
+      console.log('Perfil local: o acerto e o resultado da luta avançam a diária, concedem XP e sobrevivem ao reload.');
+      continue;
     }
     await page.locator('#btn-menu-small').click();
     await page.locator('#in-match-exit').click();

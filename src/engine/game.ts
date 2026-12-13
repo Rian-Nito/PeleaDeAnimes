@@ -33,6 +33,8 @@ import { getPortraitUrl } from '../ui/portraits';
 import { renderEventCard } from '../ui/tournamentPresentation';
 import { ComboPractice, comboChallenges } from '../lab/comboChallenges';
 import { EVENT_INTRO_SECONDS, FINISH_SECONDS, FINISH_VISUAL_RATE, MatchInputLog, MIRROR_PALETTES, type EventTeam } from './tournamentPresentation';
+import { blankObservation } from './localProfile';
+import { signatureSkills } from './missions';
 import { observeCollisionTests, sphereHitboxIntersectsFighter, sweptFighterContact, sweptHitboxIntersectsFighter, sweptSphereContact } from '../combat/hitboxes';
 import { TowerArenaHazards } from '../towers/arenaHazards';
 import {
@@ -275,6 +277,16 @@ export class BattleGame {
   private comboPractice?: ComboPractice;
   private comboPracticeDummy?: TrainingDummyMode;
   private comboPracticeSlot = 0;
+  private comboPracticeFighter?: FighterId;
+  private comboPracticeReported = false;
+  private profileObservation = blankObservation();
+  private profileMatchStartedAt = 0;
+  private profileMatchConfig?: Pick<MatchConfig, 'p1' | 'p2' | 'difficulty'>;
+  public onTrainingDrill: (fighter: FighterId, drill: number) => void = () => {};
+
+  public getProfileMatch() {
+    return { startedAt: this.profileMatchStartedAt, observations: this.profileObservation, selection: this.profileMatchConfig };
+  }
   private readonly eventIntroElement = document.getElementById('event-intro');
   private combatLab = new CombatLab();
   private readonly labRecording = new LabRecording();
@@ -785,6 +797,8 @@ export class BattleGame {
     this.syncLabClock();
     this.resetPracticePositions(2.2);
     this.comboPracticeSlot = index;
+    this.comboPracticeFighter = this.p1.config.id;
+    this.comboPracticeReported = false;
     this.comboPractice = new ComboPractice(challenge, technique.id);
     this.syncComboChallenge();
     return true;
@@ -792,6 +806,7 @@ export class BattleGame {
 
   public stopComboChallenge() {
     this.comboPractice = undefined;
+    this.comboPracticeFighter = undefined;
     if (this.comboPracticeDummy !== undefined) this.dummyMode = this.comboPracticeDummy;
     this.comboPracticeDummy = undefined;
     this.syncComboChallenge();
@@ -803,6 +818,10 @@ export class BattleGame {
     const drill = this.comboPractice;
     banner.hidden = !drill;
     if (!drill) return;
+    if (drill.completed && this.comboPracticeFighter && !this.comboPracticeReported) {
+      this.comboPracticeReported = true;
+      this.onTrainingDrill(this.comboPracticeFighter, this.comboPracticeSlot);
+    }
     const attack = formatBindLabel(this.keybinds.attack);
     const hint = drill.next === 'skill' ? `Use a técnica em ${formatBindLabel(this.keybinds.skill1)}.`
       : drill.next === 'switch' ? `Troque com ${formatBindLabel(this.keybinds.switchLeader)}.`
@@ -3253,9 +3272,8 @@ export class BattleGame {
     return {
       trackMissionCast: (fighter, skillId) => {
         if (this.comboPractice?.skillId === skillId && fighter === this.p1) return { round: this.roundNumber };
-        const mission = this.roundMission?.mission;
-        return mission?.kind === 'skill' && fighter === this.p1 && fighter.config.id === mission.fighterId
-          && mission.skillIds.includes(skillId) ? { round: this.roundNumber } : undefined;
+        return this.matchMode === 'ai' && fighter === this.p1 && signatureSkills[fighter.config.id].includes(skillId)
+          ? { round: this.roundNumber, skillId } : undefined;
       },
       onHit: (attacker, defender, damage, isHeavy, blocked, parried, environmental = false, throwRelease = false, missionCast) => {
         if (this.comboPractice && attacker === this.p1 && defender === this.p2 && !environmental && !blocked && !parried && damage > 0) {
@@ -3269,7 +3287,20 @@ export class BattleGame {
         if (this.eventLog && !environmental && !blocked && !parried && damage > 0) {
           this.eventLog.record(attacker.slotIndex === 1 ? 1 : 0, 'hit', { damage, heavy: isHeavy, grab: throwRelease });
         }
-        if (this.roundMission && attacker === this.p1 && defender === this.p2 && !environmental &&
+        if (this.matchMode === 'ai' && attacker.slotIndex === 0 && defender === this.p2 && !environmental &&
+          !this.matchEnded && this.roundTransitionTimer <= 0 && (damage > 0 || blocked || parried)) {
+          this.profileObservation.participated = true;
+          if (!blocked && !parried && damage > 0 && attacker === this.p1) {
+            if (throwRelease) this.profileObservation.grabs++;
+            if (missionCast?.skillId && !this.profileObservation.signature.includes(attacker.config.id)) {
+              this.profileObservation.signature.push(attacker.config.id);
+            }
+          }
+        }
+        const stageGoal = this.roundMission?.mission;
+        const validStageHit = stageGoal?.kind === 'grab' ? throwRelease : stageGoal?.kind === 'skill' &&
+          attacker.config.id === stageGoal.fighterId && Boolean(missionCast?.skillId && stageGoal.skillIds.includes(missionCast.skillId));
+        if (validStageHit && this.roundMission && attacker === this.p1 && defender === this.p2 && !environmental &&
           !blocked && !parried && damage > 0 && !this.matchEnded && this.roundTransitionTimer <= 0 && (throwRelease || missionCast)) {
           this.roundMission.recordHit(this.roundNumber, throwRelease, missionCast);
           this.syncStageMission();
@@ -3452,6 +3483,9 @@ export class BattleGame {
   }
 
   public startMatch(config: MatchConfig) {
+    this.profileMatchStartedAt = Date.now();
+    this.profileObservation = blankObservation();
+    this.profileMatchConfig = { p1: config.p1, p2: config.p2, difficulty: config.difficulty };
     this.stopComboChallenge();
     this.setCombatDebugVisible(false);
     this.labPaused = this.labStep = false;
@@ -5434,6 +5468,9 @@ export class BattleGame {
       }
     }
     this.p1.update(dt, this.vfx, cb, this.p2, this.assistActiveTimers[1] > 0 ? this.assistFighters[1] ?? undefined : undefined);
+    if (this.matchMode === 'ai' && this.p1.awakened && !this.profileObservation.awakened.includes(this.p1.config.id)) {
+      this.profileObservation.awakened.push(this.p1.config.id);
+    }
     this.p2.update(dt, this.vfx, cb, this.p1, this.assistActiveTimers[0] > 0 ? this.assistFighters[0] ?? undefined : undefined);
     this.updateAcademyLifts();
     if (this.matchMode === 'ai' && this.activeTowerRules?.towerId !== ACADEMY_TOWER_ID &&

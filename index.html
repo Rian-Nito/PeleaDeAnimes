@@ -63,22 +63,72 @@
                 <span class="title-cta-sub">Escolha o visual do seu lutador</span>
               </span>
             </button>
-            <button id="title-btn-settings" class="title-cta" type="button">
+            <button id="title-btn-profile" class="title-cta" type="button">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">Configurações</span>
-                <span class="title-cta-sub">Ajuste áudio, controles e acessibilidade</span>
+                <span class="title-cta-main">Perfil</span>
+                <span id="title-profile-level" class="title-cta-sub">Nível 1</span>
               </span>
             </button>
           </nav>
 
         </div>
-        <footer class="title-menu-help" aria-hidden="true">
+        <section id="title-dailies" aria-labelledby="title-dailies-heading">
+          <header><h2 id="title-dailies-heading">Missões de hoje</h2><span>Renovam à meia-noite de Brasília</span></header>
+          <ul id="title-daily-list"></ul>
+        </section>
+        <footer class="title-menu-help">
           <p id="title-focus-description">Lute contra a IA</p>
-          <div><kbd data-key-label="↑ ↓" data-pad-label="Direcional"></kbd> Navegar <kbd data-key-label="Enter" data-pad-label="A"></kbd> Confirmar</div>
+          <div aria-hidden="true"><kbd data-key-label="↑ ↓" data-pad-label="Direcional"></kbd> Navegar <kbd data-key-label="Enter" data-pad-label="A"></kbd> Confirmar</div>
+          <button id="title-btn-settings" class="menu-back" type="button">Configurações</button>
         </footer>
       </div>
     </div>
+
+    <dialog id="profile-panel" aria-labelledby="profile-heading">
+      <div class="profile-shell">
+        <header class="profile-header">
+          <h2 id="profile-heading">Perfil</h2>
+          <button id="profile-close" class="menu-back" type="button">Voltar</button>
+        </header>
+        <div class="profile-pages" aria-label="Seções do perfil">
+          <button type="button" data-profile-page="summary" aria-controls="profile-summary" aria-pressed="true">Resumo</button>
+          <button type="button" data-profile-page="missions" aria-controls="profile-missions">Missões</button>
+          <button type="button" data-profile-page="achievements" aria-controls="profile-achievements">Conquistas</button>
+          <button type="button" data-profile-page="stats" aria-controls="profile-stats">Estatísticas</button>
+        </div>
+        <section id="profile-summary" data-profile-section="summary">
+          <div class="profile-level-heading"><span id="profile-level"></span><strong id="profile-emblem"></strong></div>
+          <progress id="profile-xp" aria-label="Progresso até o próximo nível"></progress>
+          <p id="profile-xp-label"></p>
+          <p id="profile-next-reward"></p>
+          <p id="profile-choices-summary"></p>
+          <dl class="profile-summary-stats"><div><dt>Mais usado</dt><dd id="profile-favorite"></dd></div><div><dt>Vitórias / lutas</dt><dd id="profile-record"></dd></div><div><dt>Missões da semana</dt><dd id="profile-week-count"></dd></div></dl>
+        </section>
+        <section id="profile-missions" data-profile-section="missions" hidden>
+          <h3>Hoje</h3><ul id="profile-daily-list"></ul>
+          <h3>Semana</h3><ul id="profile-weekly-list"></ul>
+          <label>Lutador <select id="profile-trail-fighter"></select></label>
+          <ul id="profile-trail-list"></ul>
+        </section>
+        <section id="profile-achievements" data-profile-section="achievements" hidden>
+          <h3>Prêmios de nível</h3><ul id="profile-level-rewards"></ul>
+          <form id="profile-prize-form" hidden>
+            <label>Prêmio <select id="profile-prize-level"></select></label>
+            <label>Lutador <select id="profile-prize-fighter"></select></label>
+            <label>Cosmético <select id="profile-prize-item"></select></label>
+            <button type="submit" class="menu-back">Receber no Armário</button>
+          </form>
+          <p id="profile-prize-feedback" role="status"></p>
+          <h3>Emblemas de lutador</h3><ul id="profile-trail-rewards"></ul>
+        </section>
+        <section id="profile-stats" data-profile-section="stats" hidden>
+          <h3>Por modo</h3><ul id="profile-mode-stats"></ul>
+          <h3>Por lutador</h3><ul id="profile-fighter-stats"></ul>
+          <p id="profile-history-note"></p>
+        </section>
+      </div>
+    </dialog>
 
     <!-- CHARACTER SELECT OVERLAY (LIVE 3D STAGE) -->
     <div id="menu-overlay" class="overlay menu-3d-stage active">

@@ -17,6 +17,9 @@ try {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
+      if (!localStorage.getItem('ab3d_progression_v1')) {
+        localStorage.setItem('ab3d_progression_v1', JSON.stringify({ xp: 2300, totalMatches: 8, totalWins: 5 }));
+      }
       const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0, touched: false }));
       const axes = [0, 0];
       window.testMenuPad = { index: 0, id: 'Controle padrão simulado', connected: true, buttons, axes, mapping: 'standard' };
@@ -56,7 +59,28 @@ try {
     await page.goto(new URL('?title=1', server.resolvedUrls.local[0]).href, { waitUntil: 'domcontentloaded' });
     await focusIs('#title-btn-ai');
     assert.equal(await page.locator('#title-overlay .title-cta:visible').count(), 6);
+    assert.equal(await page.locator('#title-daily-list li:visible').count(), 3);
+    const dailyBounds = await page.locator('#title-dailies').boundingBox();
+    assert.ok(dailyBounds && dailyBounds.y >= 0 && dailyBounds.y + dailyBounds.height <= height);
     await shot('inicio');
+    await key('#title-btn-profile');
+    await page.locator('#profile-panel[open]').waitFor();
+    assert.equal(await page.locator('#profile-level').textContent(), 'Nível 10');
+    await shot('perfil');
+    await key('[data-profile-page="missions"]');
+    assert.equal(await page.locator('#profile-daily-list li:visible').count(), 3);
+    await shot('perfil-missoes');
+    await key('[data-profile-page="achievements"]');
+    await page.locator('#profile-prize-form button').click();
+    await page.waitForFunction(() => document.getElementById('profile-prize-feedback')?.textContent === 'Prêmio recebido no Armário.');
+    assert.equal(await page.locator('#profile-prize-form').isVisible(), false);
+    await page.keyboard.press('Escape');
+    await focusIs('#title-btn-profile');
+    await key('#title-daily-list li:last-child button');
+    await page.locator('#towers-panel').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#title-overlay').waitFor();
+    await page.locator('#title-btn-ai').focus();
     await pad(13);
     await focusIs('#title-btn-online');
     assert.equal(await page.locator('#title-focus-name').textContent(), 'Online');
@@ -267,9 +291,7 @@ try {
     await page.keyboard.press('Escape');
     await focusIs('#title-btn-settings');
 
-    await page.keyboard.press('ArrowUp');
-    await focusIs('#title-btn-armory');
-    await page.keyboard.press('Enter');
+    await key('#title-btn-armory');
     await page.locator('#armory-panel').waitFor();
     await shot('armario');
     await focusIs('#btn-armory-close');

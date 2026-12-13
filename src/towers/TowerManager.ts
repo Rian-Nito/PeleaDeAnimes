@@ -7,6 +7,7 @@ import {
   saveProgression,
 } from '../engine/progression';
 import type { BoxId } from '../cosmetics/multiverseLoot';
+import { MAX_LOCAL_XP } from '../engine/localProfile';
 import { getTowerById, TOWER_MODIFIERS } from './catalog';
 import {
   TowerDefinition,
@@ -124,7 +125,7 @@ export class TowerManager {
    * Se não for o último andar, avança para o próximo estágio.
    * Se for o último andar (Luta Final), desbloqueia as peças da torre e concede XP bônus!
    */
-  public completeCurrentStage(progression: PlayerProgression): {
+  public completeCurrentStage(progression: PlayerProgression, deferSave = false): {
     nextStage: TowerStage | null;
     rewardSummary: StageClearRewardSummary | null;
   } {
@@ -165,14 +166,16 @@ export class TowerManager {
       : undefined;
     if (newlyUnlockedSkin) progression.unlockedSkins.push(newlyUnlockedSkin);
 
-    // XP bônus da torre + compensação por peças já possuídas
+    // A caixa pode ser conquistada novamente. O XP de conclusão é um marco permanente.
+    const firstClear = !progression.profile.clears.includes(tower.id);
     const duplicateBonusXp = tower.rewardGearIds.filter(id => originalOwned.has(id)).length * 45;
-    const bonusXpEarned =
-      Math.round(tower.bonusXpOnClear * this.activeRun.rotationXpMultiplier) + duplicateBonusXp;
+    const bonusXpEarned = firstClear ? Math.min(MAX_LOCAL_XP - progression.xp,
+      Math.round(tower.bonusXpOnClear * this.activeRun.rotationXpMultiplier) + duplicateBonusXp) : 0;
+    if (firstClear) progression.profile.clears.push(tower.id);
     progression.xp += bonusXpEarned;
     const box = getTowerCompletionBox(tower.id);
     grantCosmeticRewards(progression, { box });
-    saveProgression(progression);
+    if (!deferSave) saveProgression(progression);
 
     const newLevel = getLevelInfo(progression.xp).level;
     this.activeRun.completed = true;

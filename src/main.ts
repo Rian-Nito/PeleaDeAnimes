@@ -7,9 +7,11 @@ import './ui/styles/menuPresentation.css';
 import './ui/styles/matchMenu.css';
 import './ui/styles/universeMap.css';
 import './ui/styles/tournamentPresentation.css';
+import './ui/styles/localProfile.css';
+import { bindLocalProfile, missionRewardText } from './ui/localProfile';
 import type { EventSeries } from './engine/tournamentPresentation';
 import { ArenaRecording } from './ui/arenaRecording';
-import { DAILY_MISSIONS, readMissionProgress, stageMission, stageMissionKey } from './engine/missions';
+import { dailyMissions, readMissionProgress, stageMission, stageMissionKey, type DailyId } from './engine/missions';
 import type { BoxId } from './cosmetics/multiverseLoot';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearItem, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
@@ -91,10 +93,13 @@ import {
   loadProgression,
   onProgressionChanged,
   recordMatchOutcome,
+  recordTrainingDrill,
   redeemPromoCode,
   restoreCosmeticPreset,
   sanitizeLoadout,
   saveCosmeticPreset,
+  saveProgression,
+  transactProgression,
   SessionScoreboard,
 } from './engine/progression';
 
@@ -169,6 +174,10 @@ function initFullGame() {
   const keybindsPanel = document.getElementById('keybinds-panel');
 
   const progression = loadProgression();
+  const profileUi = bindLocalProfile(progression, id => {
+    const destination: Record<DailyId, string> = { fights: 'ai', wins: 'ai', expedition: 'towers' };
+    document.getElementById(`title-btn-${destination[id]}`)?.click();
+  });
   const towerManager = new TowerManager();
   let towerModeActive = false;
   let towerPendingAction: 'next' | 'retry' | 'done' | null = null;
@@ -265,6 +274,7 @@ function initFullGame() {
 
   function renderProgressionAndScore() {
     const info = getLevelInfo(progression.xp);
+    profileUi.render();
     setText('prog-level', `NV. ${info.level}`);
     const rankEl = document.getElementById('prog-rank');
     if (rankEl) {
@@ -386,7 +396,9 @@ function initFullGame() {
     renderProgressionAndScore();
   }
 
-  function showKO(winner: string, subtitle: string, winnerSlot: 0 | 1) {
+  async function showKO(winner: string, subtitle: string, winnerSlot: 0 | 1) {
+    if (missionResultRecorded) return;
+    missionResultRecorded = true;
     arenaRecording.stop();
     const showResult = () => {
       closeMatchMenus();
@@ -412,11 +424,11 @@ function initFullGame() {
     const activeMode: MatchMode =
       towerModeActive ? 'ai' : uiMode === 'online'
         ? tournamentState?.enabled
-          ? net.role === 'host'
+          ? localTourSlot === 'spectator'
+            ? 'online_spectator'
+            : net.role === 'host'
             ? 'online_host'
-            : localTourSlot === 'spectator'
-              ? 'online_spectator'
-              : 'online_guest'
+            : 'online_guest'
           : net.role === 'guest'
             ? 'online_guest'
             : 'online_host'
@@ -444,23 +456,42 @@ function initFullGame() {
 
     const missionWorld = towerModeActive ? towerManager.getCurrentTower() : undefined;
     const missionStage = towerModeActive ? towerManager.getCurrentStage() : undefined;
-    const outcome = recordMatchOutcome(progression, sessionScore, {
-      winnerSlot,
-      localSlot,
-      p1Fighter: selectedP1,
-      p2Fighter: selectedP2,
-      mode: activeMode,
-      difficulty: selectedDiff,
-      missionAttempt: !missionResultRecorded && activeMode === 'ai' ? {
-        expedition: missionWorld && missionStage ? {
-          world: missionWorld.id, stage: missionStage, mission: stageMission(missionStage, FIGHTER_CONFIGS[selectedP1]),
-          completed: game.stageMissionCompleted(),
+    const observed = game.getProfileMatch();
+    const stageCompleted = game.stageMissionCompleted();
+    const opponentKey = tournamentState?.enabled ? getParticipantBySlot(tournamentState, localSlot === 0 ? 'p2' : 'p1')?.id : net.roomCode;
+    const initialP1 = observed.selection?.p1 ?? selectedP1;
+    const initialP2 = observed.selection?.p2 ?? selectedP2;
+    const saveResult = (save: typeof progression) => {
+      const outcome = recordMatchOutcome(save, sessionScore, {
+        winnerSlot,
+        localSlot,
+        p1Fighter: initialP1,
+        p2Fighter: initialP2,
+        mode: activeMode,
+        difficulty: observed.selection?.difficulty ?? selectedDiff,
+        observations: observed.observations,
+        startedAt: observed.startedAt,
+        eligible: !subtitle.includes('W.O.'),
+        opponentKey,
+        deferSave: true,
+        missionAttempt: activeMode === 'ai' ? {
+          expedition: missionWorld && missionStage ? {
+            world: missionWorld.id, stage: missionStage, mission: stageMission(missionStage, FIGHTER_CONFIGS[initialP1]),
+            completed: stageCompleted,
+          } : undefined,
         } : undefined,
-      } : undefined,
-    });
-    missionResultRecorded = true;
+      });
+      const advance = missionWorld && winnerSlot === 0 && game.getProfileMatch().observations === observed.observations
+        ? towerManager.completeCurrentStage(save, true) : undefined;
+      if (activeMode !== 'training' && activeMode !== 'online_spectator') saveProgression(save);
+      return { outcome, advance };
+    };
+    const { outcome, advance } = await transactProgression(progression, saveResult);
+    if (game.getProfileMatch().observations !== observed.observations) return;
     const missionSummary = document.getElementById('ko-mission-summary')!;
     const missionLines = outcome.missions?.dailyRewards.map(mission => `Diária concluída · ${mission.label} · ${missionRewardText(mission.reward)}`) ?? [];
+    for (const mission of outcome.weeklyRewards) missionLines.push(`Semanal concluída · ${mission.label} · +${mission.xp} XP`);
+    for (const reward of outcome.levelRewards) missionLines.push(`Prêmio do nível ${reward.level} · ${reward.label}`);
     if (outcome.missions?.stageBonus) {
       missionLines.push(`Bônus da etapa · ${missionRewardText(outcome.missions.stageBonus.reward)}`);
     } else if (winnerSlot === 0 && missionWorld && missionStage &&
@@ -482,16 +513,16 @@ function initFullGame() {
     setText('ko-score-line', `PLACAR DA SÉRIE: P1 ${sessionScore.p1Wins} — ${sessionScore.p2Wins} P2${streakTxt}`);
     setText(
       'ko-xp-line',
-      outcome.leveledUp
+      activeMode === 'online_spectator' || activeMode === 'training' ? '' : outcome.leveledUp
         ? `🎉 SUBIU PARA O NÍVEL ${outcome.newLevel}! (+${outcome.xpGained} XP • ${info.rankTitle})`
         : `+${outcome.xpGained} XP  •  NV. ${info.level} (${info.rankTitle})`
     );
 
     if (towerModeActive) {
-      const tower = towerManager.getCurrentTower();
-      const stage = towerManager.getCurrentStage();
+      const tower = missionWorld;
+      const stage = missionStage;
       if (winnerSlot === 0) {
-        const { nextStage, rewardSummary } = towerManager.completeCurrentStage(progression);
+        const { nextStage, rewardSummary } = advance ?? {};
         if (nextStage && tower) {
           towerPendingAction = 'next';
           setText('ko-winner', `ETAPA ${stage?.stageNumber ?? 1} CONCLUÍDA!`);
@@ -502,7 +533,7 @@ function initFullGame() {
           towerPendingAction = 'done';
           setText('ko-winner', `🏆 ${tower.name} CONQUISTADA!`);
           const unlockedCount = rewardSummary.newlyUnlockedGearIds.length;
-          const rewards = [`+${rewardSummary.bonusXpEarned} XP bônus`];
+          const rewards = rewardSummary.bonusXpEarned ? [`+${rewardSummary.bonusXpEarned} XP bônus`] : [];
           rewards.push(`1 ${LOOT_TABLES[rewardSummary.box].name} no Armário`);
           if (rewardSummary.newlyUnlockedSkin) {
             rewards.push(`Skin ${SKIN_NAMES[rewardSummary.newlyUnlockedSkin]} liberada na seleção de lutadores`);
@@ -569,6 +600,11 @@ function initFullGame() {
     document.getElementById('btn-event-video')!.hidden = !arenaRecording.ready;
   });
   const game = new BattleGame(canvas, showKO, openMatchMenu, net);
+  game.onTrainingDrill = (fighter, drill) => {
+    void transactProgression(progression, save => recordTrainingDrill(save, fighter, drill)).then(() => profileUi.render()).catch(() => {
+      setText('lab-combo-status', 'O desafio foi concluído. O navegador não conseguiu salvar o progresso.');
+    });
+  };
   let gameSettings = loadSettings();
   applySettingsToDocument(gameSettings);
   game.applySettings(gameSettings);
@@ -1562,6 +1598,7 @@ function initFullGame() {
   });
   document.getElementById('mv-boxes')?.addEventListener('click', openRewards);
   onProgressionChanged(progression, () => {
+    profileUi.render();
     if (armoryOpen) updateArmoryAppearance();
     if (activeMenuPanel === 'towers') renderTowersPanel();
   });
@@ -2836,13 +2873,10 @@ function initFullGame() {
   }
 
   let selectedWorld = '';
-  function missionRewardText(reward: { xp: number; box?: BoxId }) {
-    return reward.box ? LOOT_TABLES[reward.box].name : `+${reward.xp} XP`;
-  }
-
   function renderDailyMissions(missions = readMissionProgress(progression.missions)) {
     const list = document.getElementById('mv-daily-list')!;
-    const entries = Object.entries(DAILY_MISSIONS) as [keyof typeof DAILY_MISSIONS, typeof DAILY_MISSIONS[keyof typeof DAILY_MISSIONS]][];
+    const definitions = dailyMissions(missions.variant);
+    const entries = Object.entries(definitions) as [DailyId, (typeof definitions)[DailyId]][];
     const completed = entries.filter(([id, mission]) => missions.daily[id] >= mission.goal).length;
     setText('mv-daily-count', `${completed}/${entries.length}`);
     list.dataset.day = missions.day;
@@ -2969,6 +3003,7 @@ function initFullGame() {
   }
 
   window.setInterval(() => {
+    profileUi.refreshCycles();
     const rotation = getTowerRotationState();
     const countdown = document.getElementById('tower-rotation-countdown');
     if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
@@ -3488,7 +3523,7 @@ function initFullGame() {
       armoryCloseBtn?.focus({ preventScroll: true });
     });
 
-    const topDialog = () => document.querySelector<HTMLDialogElement>('#mv-rewards[open], #move-guide[open]')
+    const topDialog = () => document.querySelector<HTMLDialogElement>('#mv-rewards[open], #move-guide[open], #profile-panel[open]')
       ?? (settings.dialog.open ? settings.dialog : options.dialog.open ? options.dialog : inMatchDialog.open ? inMatchDialog : null);
     const getMenuScope = () => {
       const dialog = topDialog();

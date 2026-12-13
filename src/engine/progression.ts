@@ -16,6 +16,8 @@ import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from '../cosmetics/m
 import type { BoxId, LootReceipt } from '../cosmetics/multiverseLoot';
 import { isActiveCosmetic, resolveCosmeticId } from '../cosmetics/curation';
 import { readMissionProgress, recordMissions, type MissionProgress } from './missions';
+import { FIGHTER_IDS, LEVEL_REWARDS, MAX_LOCAL_XP, localLevel, migrateLegacyXp, readLocalProfile, safeCount, weeklyMissions, type LocalProfile, type MatchObservation } from './localProfile';
+import { TIME_TOWERS } from '../towers/catalog';
 
 const STORAGE_KEY = 'ab3d_progression_v1';
 
@@ -31,6 +33,7 @@ export interface PlayerProgression {
   redeemedCodes: string[];
   multiverse: MultiverseProgress;
   missions: MissionProgress;
+  profile: LocalProfile;
 }
 
 interface CosmeticPreset {
@@ -71,8 +74,6 @@ const RANK_TIERS = [
   { minLevel: 15, title: 'Imperador Crossover', color: '#f59e0b' },
   { minLevel: 22, title: 'Lenda dos Animes', color: '#ef4444' },
 ];
-
-export const XP_PER_LEVEL = 250;
 
 const createEmptyLoadout = (): FighterLoadout => ({
   head: null,
@@ -150,6 +151,7 @@ function expandRecolors(ids: readonly string[]) {
 
 const activeRewardIds = (ids: readonly string[]) => [...new Set(ids.map(resolveCosmeticId).filter(id => gearIndex.has(id)))];
 export const expandLegacyRewards = (ids: readonly string[]) => activeRewardIds(expandRecolors(ids));
+const expeditionRewardIds = new Set(TIME_TOWERS.flatMap(tower => expandLegacyRewards(tower.rewardGearIds)));
 
 function migrateLoadout(loadout: FighterLoadout | undefined): FighterLoadout | undefined {
   if (!loadout) return loadout;
@@ -207,8 +209,11 @@ export function loadProgression(): PlayerProgression {
       const migrate = Number(parsed.multiverse?.version ?? 0) < 2;
       const unlocked = migrate ? expandLegacyRewards(originalUnlocked) : activeRewardIds(originalUnlocked);
       const fighters = Object.keys(defaultEquipped) as FighterId[];
+      const needsProfile = parsed.profile?.version !== 1;
+      const profile = readLocalProfile(parsed.profile);
+      if (needsProfile) profile.legacyXp = safeCount(parsed.xp);
       const progression: PlayerProgression = {
-        xp: parsed.xp ?? 0,
+        xp: needsProfile ? migrateLegacyXp(profile.legacyXp) : safeCount(parsed.xp, MAX_LOCAL_XP),
         totalWins: parsed.totalWins ?? 0,
         totalMatches: parsed.totalMatches ?? 0,
         bestStreak: parsed.bestStreak ?? 0,
@@ -229,8 +234,10 @@ export function loadProgression(): PlayerProgression {
         redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
         multiverse: readMultiverse(parsed.multiverse, fighters, unlocked, migrate),
         missions: readMissionProgress(parsed.missions),
+        profile,
       };
-      if (Number(parsed.multiverse?.version ?? 0) < 3) saveProgression(progression);
+      const earned = applyLevelRewards(progression);
+      if (Number(parsed.multiverse?.version ?? 0) < 3 || needsProfile || earned.length) saveProgression(progression);
       return progression;
     }
   } catch {
@@ -248,25 +255,33 @@ export function loadProgression(): PlayerProgression {
     redeemedCodes: [],
     multiverse: EMPTY_MULTIVERSE(),
     missions: readMissionProgress(),
+    profile: readLocalProfile(),
   };
 }
 
 export function saveProgression(prog: PlayerProgression, strict = false) {
   try {
+    applyLevelRewards(prog);
+    for (const id of FIGHTER_IDS) {
+      const trail = prog.profile.trails[id];
+      if (!trail?.signature || !trail.awakenedWin || trail.drills !== 7 || prog.profile.trailRewards.includes(id)) continue;
+      prog.profile.trailRewards.push(id);
+      grantCosmeticRewards(prog, { box: 'bronze' });
+    }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prog));
   } catch (error) {
     if (strict) throw error;
   }
 }
 
-export async function transactProgression(prog: PlayerProgression, action: (save: PlayerProgression) => void) {
+export async function transactProgression<T>(prog: PlayerProgression, action: (save: PlayerProgression) => T): Promise<T> {
   const commit = () => {
     const latest = loadProgression();
-    action(latest);
+    const result = action(latest);
     Object.assign(prog, latest);
+    return result;
   };
-  if (navigator.locks) await navigator.locks.request(STORAGE_KEY, commit);
-  else commit();
+  return navigator.locks ? navigator.locks.request(STORAGE_KEY, commit) : commit();
 }
 
 export function onProgressionChanged(prog: PlayerProgression, changed: () => void) {
@@ -285,8 +300,7 @@ export function getLevelInfo(xp: number): {
   rankTitle: string;
   rankColor: string;
 } {
-  const level = Math.floor(xp / XP_PER_LEVEL) + 1;
-  const currentXp = xp % XP_PER_LEVEL;
+  const { level, currentXp, nextLevelXp } = localLevel(xp);
   let rank = RANK_TIERS[0];
   for (const tier of RANK_TIERS) {
     if (level >= tier.minLevel) rank = tier;
@@ -294,8 +308,8 @@ export function getLevelInfo(xp: number): {
   return {
     level,
     currentXp,
-    nextLevelXp: XP_PER_LEVEL,
-    pct: Math.min(100, Math.round((currentXp / XP_PER_LEVEL) * 100)),
+    nextLevelXp,
+    pct: Math.min(100, Math.round((currentXp / nextLevelXp) * 100)),
     rankTitle: rank.title,
     rankColor: rank.color,
   };
@@ -311,10 +325,18 @@ export function recordMatchOutcome(
     p2Fighter: FighterId;
     mode: MatchMode;
     difficulty: Difficulty;
+    observations?: MatchObservation;
+    startedAt?: number;
+    eligible?: boolean;
+    opponentKey?: string;
+    deferSave?: boolean;
     missionAttempt?: { expedition?: Parameters<typeof recordMissions>[2] };
   }
 ) {
   const prevLevel = getLevelInfo(prog.xp).level;
+  if (opts.mode === 'training' || opts.mode === 'online_spectator') {
+    return { xpGained: 0, leveledUp: false, newLevel: prevLevel, missions: undefined, weeklyRewards: [], levelRewards: [] };
+  }
 
   if (opts.winnerSlot === 0) {
     session.p1Wins++;
@@ -328,27 +350,52 @@ export function recordMatchOutcome(
 
   const localWon = opts.winnerSlot === opts.localSlot;
   const localFighter = opts.localSlot === 0 ? opts.p1Fighter : opts.p2Fighter;
-
+  const expedition = opts.missionAttempt?.expedition;
+  const mode = opts.mode === 'ai' ? (expedition ? 'expedition' : 'ai') : 'online';
+  const profile = prog.profile = readLocalProfile(prog.profile);
+  const valid = opts.eligible !== false && (mode !== 'ai' || opts.observations?.participated !== false);
   prog.totalMatches++;
-  let xpGained = 45; // Participation base XP
+  const stats = profile.fighters[localFighter] ??= { matches: 0, wins: 0 };
+  stats.matches++;
+  profile.modes[mode].matches++;
 
   if (localWon) {
     prog.totalWins++;
+    stats.wins++;
+    profile.modes[mode].wins++;
     prog.fighterWins[localFighter] = (prog.fighterWins[localFighter] ?? 0) + 1;
-    xpGained = 120;
-    if (opts.mode === 'ai' && opts.difficulty === 'hard') xpGained += 40;
-    if (opts.mode === 'ai' && opts.difficulty === 'expert') xpGained += 60;
-    else if (opts.mode === 'online_host' || opts.mode === 'online_guest') xpGained += 35;
-    if (session.currentStreak >= 2) {
-      xpGained += Math.min(75, (session.currentStreak - 1) * 20);
-    }
     if (session.currentStreak > prog.bestStreak) {
       prog.bestStreak = session.currentStreak;
     }
   }
+  let xpGained = 0;
+  if (valid) {
+    const opponent = opts.localSlot === 0 ? opts.p2Fighter : opts.p1Fighter;
+    const repeatKey = mode === 'online' ? `online:${opts.opponentKey?.replace(/[^a-z0-9_.-]/gi, '').toLowerCase().slice(0, 65) || opponent}`
+      : expedition ? `${expedition.world}:${expedition.stage.stageNumber}` : `ai:${opponent}:${opts.difficulty}`;
+    const count = profile.repeats[repeatKey] ?? 0;
+    profile.repeats[repeatKey] = Math.min(6, count + 1);
+    const base = mode === 'online' ? (localWon ? 60 : 25) : !localWon ? 20
+      : mode === 'expedition' ? 70 : { easy: 40, normal: 65, hard: 85, expert: 100 }[opts.difficulty];
+    xpGained = count < 3 ? base : count < 6 ? Math.floor(base / 2) : 0;
+    if (mode !== 'online') {
+      xpGained = Math.min(xpGained, 400 - profile.pveXp);
+      profile.pveXp += xpGained;
+    }
+    if (localWon) {
+      profile.weeklyWins = Math.min(8, profile.weeklyWins + 1);
+      if (!profile.weeklyModes.includes(mode)) profile.weeklyModes.push(mode);
+      if (expedition && !profile.weeklyStages.includes(repeatKey)) profile.weeklyStages.push(repeatKey);
+    }
+    for (const id of new Set([...(opts.observations?.signature ?? []), ...(localWon ? opts.observations?.awakened ?? [] : [])])) {
+      const trail = profile.trails[id] ??= { drills: 0, signature: false, awakenedWin: false };
+      trail.signature ||= opts.observations?.signature.includes(id) === true;
+      trail.awakenedWin ||= localWon && opts.observations?.awakened.includes(id) === true;
+    }
+  }
 
   const missions = opts.mode === 'ai' && opts.missionAttempt
-    ? recordMissions(prog.missions, localWon, opts.missionAttempt.expedition)
+    ? recordMissions(prog.missions, localWon, expedition, new Date(), { eligible: valid, grabs: opts.observations?.grabs, startedAt: opts.startedAt })
     : undefined;
   if (missions) {
     prog.missions = missions.next;
@@ -358,16 +405,67 @@ export function recordMatchOutcome(
       if (reward.box) prog.multiverse.boxes[reward.box] = (prog.multiverse.boxes[reward.box] ?? 0) + 1;
     }
   }
-  prog.xp += xpGained;
-  saveProgression(prog);
+  const weeklyRewards = weeklyMissions(profile).filter((mission, index) => {
+    if (!mission.done || profile.weeklyPaid.includes(index)) return false;
+    profile.weeklyPaid.push(index);
+    xpGained += mission.xp;
+    return true;
+  });
+  const oldXp = prog.xp;
+  prog.xp = Math.min(MAX_LOCAL_XP, oldXp + xpGained);
+  const levelRewards = applyLevelRewards(prog);
+  if (!opts.deferSave) saveProgression(prog);
 
   const newLevel = getLevelInfo(prog.xp).level;
   return {
-    xpGained,
+    xpGained: prog.xp - oldXp,
     leveledUp: newLevel > prevLevel,
     newLevel,
     missions,
+    weeklyRewards,
+    levelRewards,
   };
+}
+
+function applyLevelRewards(prog: PlayerProgression) {
+  const level = localLevel(prog.xp).level;
+  const earned = LEVEL_REWARDS.filter(reward => reward.level <= level && !prog.profile.levels.includes(reward.level));
+  for (const reward of earned) {
+    if ('item' in reward) grantCosmeticRewards(prog, { itemIds: [reward.item] });
+    if ('box' in reward) grantCosmeticRewards(prog, { box: reward.box });
+    prog.profile.levels.push(reward.level);
+  }
+  return earned;
+}
+
+export function levelRewardOptions(prog: PlayerProgression, level: 10 | 25, fighter: FighterId) {
+  const slots = ['head', 'torso', 'body', 'weapon', 'hair', 'mount', 'steelBall'];
+  return GEAR_CATALOG.filter(item => item.fighterId === fighter && !prog.unlockedGearIds.includes(item.id) &&
+    !expeditionRewardIds.has(item.id) && (slots.includes(item.slot) || (level === 25 && ['palette', 'powerStyle'].includes(item.slot))));
+}
+
+export function claimLevelChoice(prog: PlayerProgression, level: 10 | 25, fighter: FighterId, id: string) {
+  if (!prog.profile.levels.includes(level) || prog.profile.choices[level]) return false;
+  if (id === 'credits') {
+    if (FIGHTER_IDS.some(other => levelRewardOptions(prog, level, other).length)) return false;
+    grantCosmeticRewards(prog, { credits: 150 });
+  } else {
+    if (!levelRewardOptions(prog, level, fighter).some(item => item.id === id)) return false;
+    grantCosmeticRewards(prog, { itemIds: [id] });
+  }
+  prog.profile.choices[level] = id;
+  saveProgression(prog, true);
+  return true;
+}
+
+export function recordTrainingDrill(prog: PlayerProgression, fighter: FighterId, drill: number) {
+  if (!Number.isInteger(drill) || drill < 0 || drill > 2) return false;
+  const trail = prog.profile.trails[fighter] ??= { drills: 0, signature: false, awakenedWin: false };
+  const flag = 1 << drill;
+  if (trail.drills & flag) return false;
+  trail.drills |= flag;
+  saveProgression(prog, true);
+  return true;
 }
 
 export function isGearUnlocked(gearId: string, prog: PlayerProgression = loadProgression()): boolean {
