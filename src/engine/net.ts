@@ -230,7 +230,7 @@ export type NetMessage =
   | { type: 'pong'; t: number }
   | { type: 'event_cinematic'; slot: 0 | 1; mode: 'awakening' | 'ultimate'; duration?: number; ultimateName?: string }
   | { type: 'event_toast'; text: string; color: string; cue?: CombatToastCue }
-  | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1 }
+  | { type: 'event_ko'; winner: string; subtitle: string; winnerSlot?: 0 | 1; dramatic?: boolean }
   | {
       type: 'event_round';
       text: string;

@@ -132,15 +132,34 @@ try {
   assert.equal(legacy.equipped.gojo.inheritedPalettes.length, 2);
   const gear = page.locator('#armory-items');
   const equip = page.locator('#mv-equip-selection');
-  const customize = page.locator('#mv-catalog-mode');
-  const showModels = async () => { if (await customize.getAttribute('aria-pressed') === 'true') await customize.click(); };
-  const showEditing = async () => { if (await customize.getAttribute('aria-pressed') === 'false') await customize.click(); };
-  const setSlot = name => page.locator('#mv-slots').selectOption({ label: name });
-  await page.waitForFunction(() => [...document.querySelectorAll('#armory-items img')].length === 5
-    && [...document.querySelectorAll('#armory-items img')].every(image => image.naturalWidth > 0));
-  assert.equal(await page.locator('#mv-edit-tabs').isHidden(), true);
+  const models = page.locator('#mv-catalog-mode');
+  const areas = page.locator('#mv-edit-tabs');
+  const showAreas = async () => {
+    if (await areas.isHidden()) await page.locator('#btn-armory-close').click();
+  };
+  const setSlot = async (area, slot) => {
+    await showAreas();
+    await page.locator(`[data-armory-area="${area}"]`).click();
+    await page.locator(`[data-armory-slot="${slot}"]`).click();
+  };
+  const pickPiece = async (area, slot, id, equipPiece = true) => {
+    const name = await page.evaluate(async id => {
+      const { getGearById } = await import('/src/engine/progression.ts');
+      return getGearById(id)?.name;
+    }, id);
+    assert.ok(name, id);
+    await setSlot(area, slot);
+    await gear.getByText(name, { exact: true }).click();
+    if (equipPiece && await equip.isVisible()) await equip.click();
+  };
+  await areas.waitFor();
+  assert.equal(await areas.locator('button:visible').count(), 4);
+  assert.equal(await gear.isHidden(), true);
   assert.equal(await page.locator('#mv-detail').isHidden(), true);
   await screenshot('armario-inicial');
+  await models.click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#armory-items img')].length === 2
+    && [...document.querySelectorAll('#armory-items img')].every(image => image.naturalWidth > 0));
   await gear.getByRole('button', { name: /Gojo 3D.*Bloqueado/ }).click();
   assert.match(await page.locator('#mv-inspection').innerText(), /Prévia de Gojo 3D/);
   assert.equal(await equip.isHidden(), true);
@@ -162,15 +181,22 @@ try {
       rig.body.getObjectByName('gojo-base-blindfold-awakened')?.visible;
   });
   await page.locator('#mv-base').click();
-  await showEditing();
-  await setSlot('Cabeça');
+  await showAreas();
+  assert.equal(await page.locator('#mv-edit-tabs button:visible').count(), 4);
+  assert.equal(await gear.isHidden(), true);
+  await screenshot('armario-areas');
+  await page.locator('[data-armory-area="head"]').press('Enter');
+  assert.equal(await page.locator('#mv-area-title').innerText(), 'Cabeça');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.armoryArea), 'head');
+  await setSlot('head', 'head');
   await page.locator('#mv-search-toggle').click();
   await page.locator('#mv-search').fill('oculos');
   assert.equal(await gear.getByRole('button', { name: /Óculos do Professor/ }).count(), 1);
   assert.equal(await gear.getByRole('button', { name: /Capuz/ }).count(), 0);
   await page.locator('#mv-search-toggle').click();
-  assert.equal(await page.locator('#mv-edit-tabs button').count(), 3);
-  await screenshot('armario-aba-traje');
+  assert.equal(await page.locator('#mv-area-title').innerText(), 'Cabeça');
+  await screenshot('armario-cabeca');
   await gear.getByRole('button', { name: /Óculos do Professor.*Bloqueado/ }).click();
   await page.locator('#mv-awaken').click();
   await page.waitForFunction(() =>
@@ -179,14 +205,15 @@ try {
   await page.locator('#mv-base').click();
   const selectFighter = name => page.locator('#armory-fighter-tabs').getByRole('button', { name }).click();
   await selectFighter(/gyro zeppeli/i);
-  await showModels();
-  await gear.getByRole('button', { name: /Carrasco de Nápoles/ }).click();
+  await showAreas();
+  assert.equal(await models.isHidden(), true);
+  await pickPiece('body', 'torso', 'mvx_gyro_executioner_torso', false);
+  assert.match(await page.locator('#mv-inspection').textContent(), /Conjunto Carrasco de Nápoles/i);
   assert.equal(await equip.isHidden(), true);
   await page.waitForFunction(() =>
     window.testShowcase?.showcaseP1Rig?.mountedMeshIds?.torso === 'mvx_gyro_executioner_torso');
   await selectFighter(/barba branca/i);
-  await showEditing();
-  await page.locator('#mv-category-powers').click();
+  await setSlot('style', 'powerStyle');
   await gear.getByRole('button', { name: /Gura Infernal.*Bloqueado/ }).click();
   assert.equal(await equip.isHidden(), true);
   await page.locator('#mv-power-demo').click();
@@ -215,9 +242,13 @@ try {
   await page.locator('#mv-boxes').click();
   assert.equal(await dialog.getByText('Novo na coleção').count(), 3);
   await screenshot('multiverse-rewards');
+  const rewardSlot = await page.evaluate(async rewards => {
+    const { getGearById } = await import('/src/engine/progression.ts');
+    return rewards.map(reward => getGearById(reward.itemId ?? null)).find(Boolean)?.slot;
+  }, before.multiverse.receipt.rewards);
+  assert.ok(rewardSlot);
   await dialog.getByRole('button', { name: 'Ver no Despertar' }).first().click();
-  assert.equal(await page.locator('#mv-catalog-mode').getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.locator('#mv-category-equipment').getAttribute('aria-pressed'), 'true');
+  assert.ok(await page.locator(`#mv-slots [data-armory-slot="${rewardSlot}"][aria-pressed="true"]`).isVisible());
   assert.notEqual(await page.locator('#mv-inspection').textContent(), '');
   assert.equal(await page.locator('#mv-awaken').getAttribute('aria-pressed'), 'true');
   await page.locator('#mv-base').click();
@@ -227,24 +258,16 @@ try {
   await dialog.getByText('Desbloquear catálogo').click();
   await dialog.getByRole('button', { name: 'Fechar' }).click();
   await selectFighter(/sasuke/i);
-  await showEditing();
-  await page.locator('#mv-category-powers').click();
-  assert.equal(await gear.getByRole('button', { name: /Chakra Clássico/ }).count(), 1);
+  await setSlot('style', 'palette');
+  assert.equal(await page.locator('[data-armory-slot="powerStyle"]').count(), 0);
   assert.equal(await page.locator('#mv-power-demo').isHidden(), true);
-  await showModels();
-  for (const [key, name] of [
-    ['disciple', 'Discípulo de Orochimaru'],
-    ['taka', 'Taka — Akatsuki'],
-    ['crimson', 'Hebi: Crimson'],
+  for (const [area, slot] of [
+    ['head', 'head'], ['body', 'torso'], ['body', 'body'], ['gear', 'weapon'],
   ]) {
-    await gear.getByRole('button', { name: new RegExp(name) }).click();
-    await page.waitForFunction(key => ['head', 'torso', 'body', 'weapon'].every(slot =>
-      window.testShowcase.showcaseP1Rig.mountedMeshIds?.[slot] === `mvx_sasuke_${key}_${slot}`), key, { timeout: 30000 });
-    await screenshot(`sasuke-${key}`);
+    await pickPiece(area, slot, `mvx_sasuke_crimson_${slot}`);
   }
-  await equip.click();
   const sasukeLook = await page.evaluate(() => JSON.parse(localStorage.ab3d_progression_v1).equipped.sasuke);
-  assert.equal(sasukeLook.weapon, 'mvx_sasuke_crimson_weapon');
+  for (const slot of ['head', 'torso', 'body', 'weapon']) assert.equal(sasukeLook[slot], `mvx_sasuke_crimson_${slot}`);
   await page.locator('#mv-awaken').click();
   await page.waitForFunction(() => {
     const rig = window.testShowcase.showcaseP1Rig;
@@ -252,18 +275,12 @@ try {
       rig.mountedGear.torso.awakening.roots[0].visible && rig.mountedGear.weapon.awakening.roots[0].visible;
   }, undefined, { timeout: 30000 });
   await screenshot('sasuke-crimson-awakening');
-  console.log('Sasuke no Multiverso: três conjuntos com prévia, salvamento do Crimson e Awakening com asas.');
+  console.log('Sasuke no Multiverso: Crimson montado peça por peça e conferido no Despertar.');
   await selectFighter(/barba branca/i);
-  await showModels();
-  await gear.getByRole('button', { name: /Imperador da Maré/ }).click();
-  await equip.click();
-  await showEditing();
-  await page.locator('#mv-category-equipment').click();
-  await setSlot('Equipamento');
+  await setSlot('gear', 'weapon');
   await gear.getByRole('button', { name: /Lâmina do Imperador/ }).click();
   await equip.click();
-  await showEditing();
-  await page.locator('#mv-category-powers').click();
+  await setSlot('style', 'powerStyle');
   await gear.getByRole('button', { name: /Ruptura do Mundo/ }).click();
   await equip.click();
   await page.locator('#mv-awaken').click();
@@ -276,31 +293,25 @@ try {
   await page.locator('#mv-power-demo').click();
   await page.waitForFunction(() => !!window.testShowcase.scene.children.find(node => node.name === 'power-theme-rupture'));
   await selectFighter(/simon/i);
-  await showModels();
-  await gear.getByRole('button', { name: /Ás da Brigada/ }).click();
+  await pickPiece('body', 'torso', 'mvx_simon_ace_torso', false);
   await page.waitForFunction(() => window.testShowcase.showcaseP1Rig.mountedMeshIds.torso === 'mvx_simon_ace_torso');
   await screenshot('roster-simon-awakening');
   await selectFighter(/gojo satoru/i);
-  await gear.getByRole('button', { name: /Guardião Prismático/ }).click();
+  await pickPiece('body', 'torso', 'mvx_gojo_prism_guard_torso', false);
   await page.waitForFunction(() => {
     const rig = window.testShowcase.showcaseP1Rig;
     return rig.awakened && rig.sixEyes.visible && rig.mountedMeshIds.torso === 'mvx_gojo_prism_guard_torso';
   });
   await screenshot('roster-gojo-awakening');
   await selectFighter(/gyro zeppeli/i);
-  await showModels();
-  await gear.getByRole('button', { name: /Mestre da Rotação Infinita/ }).click();
-  await equip.click();
-  await showEditing();
-  await page.locator('#mv-category-equipment').click();
-  await setSlot('Steel Balls');
+  await setSlot('gear', 'steelBall');
   await gear.getByRole('button', { name: /Núcleo da Rotação Infinita/ }).click();
   await equip.click();
   await page.waitForFunction(() => {
     const rig = window.testShowcase.showcaseP1Rig;
     return rig.handBall.visible && rig.mountedMeshIds.steelBall === 'mvx_gyro_ball_infinite';
   });
-  await setSlot('Montaria');
+  await page.locator('[data-armory-slot="mount"]').click();
   await gear.getByRole('button', { name: /Valkyrie Áurea/ }).click();
   await equip.click();
   await page.locator('#mv-awaken').click();
@@ -311,12 +322,9 @@ try {
   await screenshot('expansion-gyro-mounted');
   await selectFighter(/itadori/i);
   await page.locator('#mv-base').click();
-  await showModels();
-  await gear.getByRole('button', { name: /Maldição Aprisionada/ }).click();
-  await equip.click();
-  await showEditing();
-  await page.locator('#mv-category-equipment').click();
-  await setSlot('Equipamento');
+  await pickPiece('head', 'head', 'mvx_itadori_imprisoned_head');
+  await pickPiece('body', 'torso', 'mvx_itadori_imprisoned_torso');
+  await setSlot('gear', 'weapon');
   await gear.getByRole('button', { name: /Correntes do Receptáculo/ }).click();
   await equip.click();
   await screenshot('expansion-itadori-base');
@@ -329,31 +337,38 @@ try {
   await screenshot('expansion-itadori-awakening');
   await selectFighter(/gojo satoru/i);
   await page.locator('#mv-base').click();
-  await showEditing();
-  await page.locator('#mv-category-equipment').click();
-  await setSlot('Cabeça');
+  await setSlot('head', 'head');
   await gear.getByRole('button', { name: /Óculos do Professor/ }).click();
   await equip.click();
-  await setSlot('Tronco');
+  await setSlot('body', 'torso');
   await gear.getByRole('button', { name: /Uniforme Marfim Inverso/ }).click();
-  await page.locator('#mv-saved-looks summary').click();
   await page.locator('#mv-compare').click();
   assert.match(await page.locator('#mv-inspection').innerText(), /Comparando/);
   await page.locator('#mv-compare').click();
   await equip.click();
-  await page.locator('#mv-category-palettes').click();
+  await setSlot('style', 'palette');
   await gear.getByRole('button', { name: /^Celestial/ }).click();
   await equip.click();
+  await showAreas();
+  await page.locator('#mv-saved-looks summary').click();
   await page.locator('#mv-preset-name').fill('Marfim Celestial');
   await page.locator('#mv-preset-save').click();
   const savedLook = await page.evaluate(() => JSON.parse(localStorage.ab3d_progression_v1).multiverse.presets.gojo[0]);
   assert.equal(savedLook.name, 'Marfim Celestial');
   assert.equal(savedLook.loadout.palette, 'mv_palette_celestial');
+  await setSlot('style', 'palette');
+  await gear.getByRole('button', { name: /^Cores originais/ }).click();
+  await equip.click();
+  await showAreas();
+  await page.locator('#mv-preset-restore').click();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.ab3d_progression_v1).equipped.gojo.palette), 'mv_palette_celestial');
   console.log('Armário V3: catálogo curado, busca sem acentos, Caixa, equipar, salvar e Despertar verificados.');
   await screenshot('multiverse-armory');
   await page.setViewportSize({ width: 414, height: 896 });
+  await page.locator('#mv-preview-options summary').click();
   await page.locator('#mv-turn').click();
   await screenshot('multiverse-armory-mobile');
+  await screenshot('armario-areas-mobile');
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('#btn-armory-close').click();
   await page.evaluate(async () => {
@@ -545,9 +560,10 @@ try {
   await page.locator('#btn-menu-small').click();
   await page.locator('#in-match-exit').click();
   await chooseFromTitle('towers');
-  const hebiTower = page.locator('.tower-card').filter({ hasText: 'TRILHA DO HEBI' });
+  await page.locator('#mv-world-map [data-world="tower_hebi"]').click();
+  const hebiTower = page.locator('.tower-card:visible').filter({ hasText: 'Trilha do Hebi' });
   await hebiTower.locator('.tower-player-modifier').selectOption('heavenly_wrath');
-  await hebiTower.getByRole('button', { name: 'INICIAR ESCALADA' }).click();
+  await hebiTower.getByRole('button', { name: 'Iniciar expedição' }).click();
   await page.waitForFunction(() => window.testMatch.activeTowerRules?.towerId === 'tower_hebi');
   assert.equal(await page.evaluate(() => window.testMatch.p1.towerFighterEffects?.preparedUltimateDamageMult), 1.25);
   await page.evaluate(() => {

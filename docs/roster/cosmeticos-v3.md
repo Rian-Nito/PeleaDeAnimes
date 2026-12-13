@@ -36,7 +36,7 @@ A curadoria reduziu o catálogo de **325 para 153 itens**. São 115 peças equip
 | Sasuke | 16 → 12 | 4 → 3 | 0 → 0 | 0 → 0 |
 | Universais | — | — | 20 → 17 | — |
 
-Os trajes completos aparecem com miniaturas renderizadas dos rigs do jogo. Selecionar um cartão abre os detalhes e atualiza a prévia ao lado. **Personalizar** abre **Traje**, **Cor** e **Poder**. A busca sem acentos fica recolhida. Os três visuais salvos ficam em **Visuais salvos**. A forma base e o Despertar podem ser conferidos na mesma prévia.
+O Armário abre em **Cabeça** (cabelo e acessórios), **Traje** (tronco e parte inferior), **Equipamento** (armas, Steel Balls e montaria) e **Estilo** (cores, poderes e auras disponíveis). Cada peça é equipada no encaixe correspondente, e sua ficha mostra o tema do conjunto. **Visuais salvos** permite guardar e carregar até três combinações montadas pelo jogador. O atalho **Modelos** de Gojo e Barba Branca dá acesso aos seus visuais alternativos completos, ao lado do modelo original. A busca funciona na parte aberta, inclusive sem acentos. **Comparar** aparece junto ao item em prévia. A forma base e o Despertar podem ser conferidos na mesma prévia.
 
 As roupas pertencem ao lutador para o qual foram feitas. Guardião Prismático e Engenheiro Espiral usam recortes próprios de placas e calçados. Carrasco de Nápoles ganhou painel comprido e coldres, enquanto Imperador da Maré conserva suas ombreiras. Regente Astral usa um crescente e o Mestre da Rotação Infinita usa a copa dos Meridianos. Comprimento, volume, caneleiras, faixas e adornos distinguem outras peças que partiam da mesma técnica de construção. A aba Cor mostra primeiro as paletas mais ligadas ao tema de cada lutador e explica suas cores e regiões ao inspecioná-las.
 
@@ -44,4 +44,10 @@ As roupas pertencem ao lutador para o qual foram feitas. Guardião Prismático e
 
 A versão 3 do save aplica as 172 equivalências antes de validar os IDs. A coleção, o visual ativo, os três visuais salvos e a caixa pendente usam os destinos ativos. As cores regionais antigas ficam em receitas de compatibilidade. Quando Penteado Delinquente migra de Cabeça para Cabelo, um cabelo já selecionado tem prioridade e o destino permanece desbloqueado.
 
-As caixas sorteiam 150 itens a partir do catálogo ativo e abrem a prévia na aba correspondente. O código `MAGAL` e o prêmio de Gojo 3D na Torre VALORANT mantêm seus fluxos. As três peças promocionais exclusivas de Magalhães continuam fora das caixas.
+As caixas sorteiam 150 itens a partir do catálogo ativo e abrem a prévia na área correspondente. O código `MAGAL` libera Magalhães. Gojo 3D é o prêmio da expedição do Circuito VALORANT no Multiverso. As três peças promocionais exclusivas de Magalhães ficam fora das caixas.
+
+### Missões do Multiverso
+
+As três diárias pagam 75 XP por concluir três lutas contra a IA, 100 XP por vencer duas e uma Caixa Bronze por vencer uma etapa do Multiverso. O jogo entrega a recompensa no resultado. As diárias renovam à meia-noite do aparelho. Lutas abandonadas, Treino e online ficam fora da contagem.
+
+Cada etapa tem um objetivo bônus de agarrões confirmados ou de acertos com uma técnica indicada. O jogador deve cumprir a meta e vencer o mesmo round. Bloqueios e parries ficam fora da contagem. Uma técnica de vários impactos conta uma vez por uso. O contador reinicia a cada round, e um objetivo já concluído paga ao terminar a luta, mesmo em caso de derrota na série. Etapas comuns pagam XP e chefes pagam uma Caixa Prata. Cada bônus paga uma vez por etapa no save.

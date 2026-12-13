@@ -15,6 +15,7 @@ import { getRecolorMigration, LEGACY_GEOMETRIC_GEAR, legacyPaletteId, RECOLOR_MI
 import { BOX_IDS, LOOT_RARITIES, LOOT_TABLES, rollRewards } from '../cosmetics/multiverseLoot';
 import type { BoxId, LootReceipt } from '../cosmetics/multiverseLoot';
 import { isActiveCosmetic, resolveCosmeticId } from '../cosmetics/curation';
+import { readMissionProgress, recordMissions, type MissionProgress } from './missions';
 
 const STORAGE_KEY = 'ab3d_progression_v1';
 
@@ -29,6 +30,7 @@ export interface PlayerProgression {
   equipped: Record<FighterId, FighterLoadout>;
   redeemedCodes: string[];
   multiverse: MultiverseProgress;
+  missions: MissionProgress;
 }
 
 interface CosmeticPreset {
@@ -226,6 +228,7 @@ export function loadProgression(): PlayerProgression {
         )) as PlayerProgression['equipped'],
         redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
         multiverse: readMultiverse(parsed.multiverse, fighters, unlocked, migrate),
+        missions: readMissionProgress(parsed.missions),
       };
       if (Number(parsed.multiverse?.version ?? 0) < 3) saveProgression(progression);
       return progression;
@@ -244,6 +247,7 @@ export function loadProgression(): PlayerProgression {
     equipped: defaultEquipped,
     redeemedCodes: [],
     multiverse: EMPTY_MULTIVERSE(),
+    missions: readMissionProgress(),
   };
 }
 
@@ -307,8 +311,9 @@ export function recordMatchOutcome(
     p2Fighter: FighterId;
     mode: MatchMode;
     difficulty: Difficulty;
+    missionAttempt?: { expedition?: Parameters<typeof recordMissions>[2] };
   }
-): { xpGained: number; leveledUp: boolean; newLevel: number } {
+) {
   const prevLevel = getLevelInfo(prog.xp).level;
 
   if (opts.winnerSlot === 0) {
@@ -342,6 +347,17 @@ export function recordMatchOutcome(
     }
   }
 
+  const missions = opts.mode === 'ai' && opts.missionAttempt
+    ? recordMissions(prog.missions, localWon, opts.missionAttempt.expedition)
+    : undefined;
+  if (missions) {
+    prog.missions = missions.next;
+    const rewards = [...missions.dailyRewards, ...(missions.stageBonus ? [missions.stageBonus] : [])];
+    for (const { reward } of rewards) {
+      xpGained += reward.xp;
+      if (reward.box) prog.multiverse.boxes[reward.box] = (prog.multiverse.boxes[reward.box] ?? 0) + 1;
+    }
+  }
   prog.xp += xpGained;
   saveProgression(prog);
 
@@ -350,6 +366,7 @@ export function recordMatchOutcome(
     xpGained,
     leveledUp: newLevel > prevLevel,
     newLevel,
+    missions,
   };
 }
 

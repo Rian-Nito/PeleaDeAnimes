@@ -112,7 +112,7 @@ export function getTowerFighterModifier(fighter: TowerModifier['fighter'], id?: 
 
 export const TIME_TOWERS: TowerDefinition[] = [
   {
-    id: 'tower_hebi', name: 'TRILHA DO HEBI', subtitle: 'Duelos de conversão, defesa e resistência a controle',
+    id: 'tower_hebi', name: 'Trilha do Hebi', subtitle: 'Duelos de conversão, defesa e resistência a controle',
     permanent: true, themeColor: '#a78bfa', rotationSeconds: 3600, recommendedFighter: 'sasuke',
     rewardGearIds: SASUKE_CRIMSON_REWARD_IDS, bonusXpOnClear: 200,
     stages: [
@@ -125,7 +125,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   {
     id: 'tower_magal_iron',
     permanent: true,
-    name: 'TORRE DA ACADEMIA',
+    name: 'Academia do Magalhães',
     subtitle: 'Treino de força: assistência, impacto e combate de curta distância',
     themeColor: '#f59e0b',
     rotationSeconds: 3600,
@@ -172,7 +172,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   },
   {
     id: 'tower_gojo_cyber',
-    name: 'TORRE DO VAZIO 2099',
+    name: 'Vazio 2099',
     subtitle: 'Fluxo acelerado e precisão espacial até o duelo final',
     themeColor: '#06b6d4',
     rotationSeconds: 5400,
@@ -212,7 +212,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   },
   {
     id: 'tower_simon_gold',
-    name: 'TORRE DA BROCA DOURADA',
+    name: 'Broca Dourada',
     subtitle: 'Ímpeto espiral em ritmo crescente até o confronto decisivo',
     themeColor: '#facc15',
     rotationSeconds: 7200,
@@ -251,7 +251,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   },
   {
     id: 'tower_itadori_grade',
-    name: 'TORRE DO GRAU ESPECIAL',
+    name: 'Grau Especial',
     subtitle: 'Combates diretos de alto impacto até o estágio final',
     themeColor: '#10b981',
     arenaRadius: 21,
@@ -297,7 +297,7 @@ export const TIME_TOWERS: TowerDefinition[] = [
   },
   {
     id: 'tower_valorant',
-    name: 'TORRE VALORANT',
+    name: 'Circuito VALORANT',
     subtitle: 'Precisão, pressão e domínio tático no multiverso',
     themeColor: '#a78bfa',
     rotationSeconds: 7200,

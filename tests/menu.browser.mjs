@@ -288,6 +288,11 @@ try {
     await focusIs('#title-btn-towers');
     await pad(0);
     await page.locator('#towers-panel').waitFor();
+    assert.equal(await page.locator('#mv-world-map button').count(), 6);
+    await page.locator('#mv-world-map [data-world="tower_magal_iron"]').press('Enter');
+    assert.equal(await page.locator('#mv-world-map [aria-pressed=true]').getAttribute('data-world'), 'tower_magal_iron');
+    assert.equal(await page.locator('#towers-list .tower-card:visible').count(), 1);
+    assert.match(await page.locator('#towers-list .tower-card:visible').innerText(), /Academia do Magalhães/);
     await shot('torres');
     await pad(1);
     await focusIs('#title-btn-towers');

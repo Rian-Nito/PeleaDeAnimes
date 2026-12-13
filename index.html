@@ -52,8 +52,8 @@
             <button id="title-btn-towers" class="title-cta" type="button" data-title-index="3">
               <span class="title-cta-marker" aria-hidden="true"></span>
               <span class="title-cta-copy">
-                <span class="title-cta-main">Torres</span>
-                <span class="title-cta-sub">Encare desafios e ganhe recompensas</span>
+                <span class="title-cta-main">Multiverso</span>
+                <span class="title-cta-sub">Explore mundos e ganhe recompensas</span>
               </span>
             </button>
             <button id="title-btn-armory" class="title-cta" type="button">
@@ -128,7 +128,7 @@
             </div>
             <div class="menu-quick-actions">
               <button id="btn-armory-toggle" class="armory-toggle-btn" type="button">ARMÁRIO</button>
-              <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">TORRES</button>
+              <button id="btn-towers-toggle" class="towers-toggle-btn" type="button">Multiverso</button>
               <button id="btn-move-guide" type="button" aria-haspopup="dialog" aria-controls="move-guide">GUIA DE GOLPES</button>
               <button id="btn-keybinds-toggle" class="keybinds-toggle-btn" type="button">ATALHOS</button>
               <button id="btn-settings-toggle" class="settings-toggle-btn" type="button">ACESS. &amp; GRÁFICOS</button>
@@ -266,32 +266,51 @@
               <span class="armory-kicker">MULTIVERSO • CUSTOMIZAÇÃO</span>
               <h2 id="armory-fighter-title">GOJO SATORU</h2>
             </div>
-            <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
             <button id="btn-armory-close" class="armory-close-btn" type="button">Voltar</button>
           </div>
+          <div id="armory-fighter-tabs" class="armory-fighter-tabs"></div>
           <div class="mv-row mv-armory-actions">
-            <button id="mv-catalog-mode" class="mv-customize" type="button" aria-pressed="false">Personalizar</button>
+            <button id="mv-catalog-mode" type="button" aria-controls="armory-items" hidden>Modelos</button>
             <button id="mv-boxes" type="button">Caixas</button>
             <button id="mv-base" type="button" aria-pressed="true">Forma base</button>
             <button id="mv-awaken" type="button" aria-pressed="false">Despertar</button>
           </div>
-          <nav id="mv-edit-tabs" class="mv-row" aria-label="Categoria do Armário" hidden>
-            <button id="mv-category-equipment" type="button" aria-pressed="true">Traje</button>
-            <button id="mv-category-palettes" type="button" aria-pressed="false">Cor</button>
-            <button id="mv-category-powers" type="button" aria-pressed="false">Poder</button>
+          <nav id="mv-edit-tabs" class="mv-areas" aria-label="Áreas de personalização" hidden>
+            <button type="button" data-armory-area="head">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M9 14v-3a7 7 0 1 1 14 0v3l-2 6-5 3-5-3-2-6ZM5 29l4-4m18 4-4-4M9 13l12-4m-8 8h1m4 0h1"/></svg>
+              <span><strong>Cabeça</strong><small></small></span>
+            </button>
+            <button type="button" data-armory-area="body">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="m11 5-7 4-2 8 5 2 2-5v13h14V14l2 5 5-2-2-8-7-4-5 5-5-5Z"/><path d="M16 10v17m-7-6h14"/></svg>
+              <span><strong>Traje</strong><small></small></span>
+            </button>
+            <button type="button" data-armory-area="gear">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="m8 22 13-16 7-3-2 8-14 14m-7-7 9 8M6 24l-3 4 2 2 4-4"/><path d="M21 20h7v7h-7z"/></svg>
+              <span><strong>Equipamento</strong><small></small></span>
+            </button>
+            <button type="button" data-armory-area="style">
+              <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="m17 2-9 13 7 1-2 13 11-17-7-1V2ZM4 8h5m-5 15h5m15-3h5m-4-15h3"/></svg>
+              <span><strong>Estilo</strong><small></small></span>
+            </button>
           </nav>
-          <div id="mv-edit-controls" class="mv-row" hidden>
-            <select id="mv-slots" aria-label="Parte do traje"></select>
-            <button id="mv-search-toggle" type="button" aria-expanded="false" aria-controls="mv-search">Buscar</button>
-            <input id="mv-search" type="search" placeholder="Nome do cosmético" aria-label="Buscar cosméticos" hidden>
-            <button id="mv-power-demo" type="button" hidden>Reproduzir efeito</button>
+          <div id="mv-edit-controls" hidden>
+            <div class="mv-parts-heading">
+              <h3 id="mv-area-title" tabindex="-1"></h3>
+              <button id="mv-search-toggle" type="button" aria-expanded="false" aria-controls="mv-search">Buscar</button>
+            </div>
+            <div id="mv-slots" class="mv-row" role="group" aria-label="Partes desta área"></div>
+            <input id="mv-search" type="search" placeholder="Nome do cosmético" aria-label="Buscar cosméticos nesta parte" hidden>
           </div>
-          <p id="mv-skin-note" class="mv-status"></p>
-          <div id="armory-items" class="armory-items"></div>
+          <p id="mv-skin-note" class="mv-status" hidden>Este visual completo mantém a geometria e aceita Cores e Poderes em Estilo.</p>
           <div id="mv-detail" class="mv-detail" hidden>
             <p id="mv-inspection" class="mv-status" role="status"></p>
-            <button id="mv-equip-selection" type="button" class="mv-equip" hidden>Equipar</button>
+            <div class="mv-row">
+              <button id="mv-equip-selection" type="button" class="mv-equip" hidden>Equipar</button>
+              <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
+            </div>
           </div>
+          <button id="mv-power-demo" type="button" hidden>Reproduzir efeito</button>
+          <div id="armory-items" class="armory-items"></div>
           <details id="mv-saved-looks" hidden>
             <summary>Visuais salvos</summary>
             <div class="mv-row">
@@ -300,8 +319,10 @@
               <button id="mv-preset-save" type="button">Salvar</button>
               <button id="mv-preset-restore" type="button">Carregar</button>
             </div>
+          </details>
+          <details id="mv-preview-options">
+            <summary>Opções da prévia</summary>
             <div class="mv-row">
-              <button id="mv-compare" type="button" aria-pressed="false">Comparar</button>
               <button id="mv-play-awakening" type="button">Animar transformação</button>
               <button id="mv-turn" type="button">Girar</button>
               <button id="mv-zoom" type="button" aria-pressed="false">Aproximar</button>
@@ -323,17 +344,23 @@
 
         <dialog id="mv-rewards" class="mv-rewards" aria-labelledby="mv-rewards-title"></dialog>
 
-        <!-- TORRES DO TEMPO MODAL -->
-        <section id="towers-panel" class="towers-panel hidden">
+        <section id="towers-panel" class="towers-panel hidden" aria-labelledby="multiverse-title">
           <div class="armory-header">
             <div>
-              <span class="armory-kicker">DESAFIO PROGRESSIVO • RECOMPENSAS EXCLUSIVAS</span>
-              <h2>🏯 TORRES DO TEMPO</h2>
-              <span id="tower-rotation-countdown" class="tower-rotation-countdown">PRÓXIMA ROTAÇÃO: --:--:--</span>
+              <h2 id="multiverse-title">Multiverso</h2>
+              <span id="tower-rotation-countdown" class="tower-rotation-countdown"></span>
             </div>
-            <button id="btn-towers-close" class="armory-close-btn" type="button">✕ VOLTAR</button>
+            <button id="btn-towers-close" class="armory-close-btn" type="button">Voltar</button>
           </div>
-          <div id="towers-list" class="towers-grid"></div>
+          <details id="mv-daily-missions" class="mv-missions">
+            <summary>Missões diárias <span id="mv-daily-count"></span></summary>
+            <ul id="mv-daily-list"></ul>
+            <p>Renovação à meia-noite, no horário do aparelho.</p>
+          </details>
+          <div class="mv-world-layout">
+            <nav id="mv-world-map" aria-label="Mundos do Multiverso"></nav>
+            <div id="towers-list" aria-label="Expedição selecionada"></div>
+          </div>
         </section>
 
         <!-- COMPACT ROSTERS AND ACTION DOCK -->
@@ -588,6 +615,21 @@
 
     <!-- IN-GAME STORM 4 HUD -->
     <div id="hud" class="hidden">
+      <section id="event-intro" aria-label="Apresentação da luta" hidden>
+        <div class="event-intro-score"></div>
+        <div class="event-versus">
+          <div data-event-team="0"><strong class="event-player"></strong><img class="event-leader" alt=""><b class="event-fighter"></b><small><img class="event-assist" alt="">Assistência · <span class="event-support-name"></span></small></div>
+          <span class="event-vs" aria-hidden="true">VS</span>
+          <div data-event-team="1"><strong class="event-player"></strong><img class="event-leader" alt=""><b class="event-fighter"></b><small><img class="event-assist" alt="">Assistência · <span class="event-support-name"></span></small></div>
+        </div>
+      </section>
+      <section id="event-board" aria-label="Placar da transmissão">
+        <strong data-event-player="0"></strong><b class="event-board-score"></b><strong data-event-player="1"></strong>
+      </section>
+      <button id="event-broadcast-toggle" type="button" aria-pressed="false" hidden>Transmissão</button>
+      <button id="event-record-toggle" type="button" aria-pressed="false" hidden>Gravar arena</button>
+      <div id="event-finish" hidden aria-hidden="true">K.O.</div>
+      <p id="lab-combo-status" role="status" hidden></p>
       <div class="top-bars">
         <!-- Player 1 Bar -->
         <div class="fighter-hud p1-hud">
@@ -642,8 +684,9 @@
           <div class="tower-condition-hud hidden" id="tower-condition-hud">
             <span class="tower-condition-label" id="tower-condition-label"></span>
             <button class="tower-condition-info" id="tower-condition-info" type="button"
-              aria-label="Detalhes da condição do andar" aria-expanded="false">?</button>
+              aria-label="Detalhes da condição da etapa" aria-expanded="false">?</button>
             <div class="tower-condition-details hidden" id="tower-condition-details" role="status"></div>
+            <span id="tower-stage-mission" hidden></span>
           </div>
           <div class="hud-score-pill" id="hud-score-pill">P1 0 — 0 P2</div>
           <div class="spectator-live-badge hidden" id="spectator-live-badge"><span class="spec-dot" aria-hidden="true"></span>MODO ESPECTADOR • AO VIVO</div>
@@ -727,6 +770,12 @@
 
       <!-- Controles montados na página de Treino do menu de partida -->
       <div id="training-panel" class="training-panel hidden">
+        <details id="lab-combo-challenges">
+          <summary>Desafios de combo</summary>
+          <label>Sequência <select id="lab-combo-select"></select></label>
+          <button id="lab-combo-start" type="button" class="tp-btn">Praticar</button>
+          <button id="lab-combo-stop" type="button" class="tp-btn">Sair do desafio</button>
+        </details>
         <div class="lab-scenario">
           <label class="tp-distance">Preset <select id="lab-preset">
             <option value="free">Treino livre</option><option value="combo">Combos</option>
@@ -1053,10 +1102,13 @@
         <div class="ko-sub" id="ko-sub">Combate encerrado</div>
         <div class="ko-scoreboard">
           <div class="ko-score-line" id="ko-score-line">PLACAR DA SÉRIE: P1 1 — 0 P2</div>
+          <div id="ko-mission-summary" hidden></div>
           <div class="ko-xp-line" id="ko-xp-line">+120 XP • NV. 1 (Novato da Arena)</div>
         </div>
         <div class="ko-rematch-notice hidden" id="ko-rematch-notice">Seu oponente pediu REVANCHE!</div>
         <div class="ko-actions">
+          <button id="btn-event-export" type="button" class="secondary-btn" hidden>Baixar registro de inputs</button>
+          <button id="btn-event-video" type="button" class="secondary-btn" hidden>Baixar vídeo da arena</button>
           <button id="btn-rematch" class="fight-btn">REVANCHE</button>
           <button id="btn-charselect" class="secondary-btn">SELECIONAR LUTADORES</button>
           <button id="btn-ko-leave-room" class="secondary-btn" type="button" hidden>Sair da sala</button>

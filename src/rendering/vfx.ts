@@ -3,6 +3,7 @@ import { createSpinRibbon } from '../fighters/gyro/spinRibbon';
 import { createCursedCut, createFlameArrow, createMalevolentShrine } from '../fighters/itadori/effectModels';
 import { createHebiProjectile } from '../fighters/sasuke/visuals';
 import type { Fighter } from '../combat/fighter';
+import type { MissionCast } from '../engine/missions';
 import type { FxEventPayload } from '../engine/net';
 import { HitSparkBurst } from './hitSparks';
 import { sound } from '../engine/audio';
@@ -36,6 +37,7 @@ interface DynamicFlashLight {
 }
 
 export interface Projectile {
+  missionCast?: MissionCast;
   mesh: THREE.Object3D;
   ownerId: number; // 0 = P1, 1 = P2
   position: THREE.Vector3;

@@ -79,7 +79,13 @@ try {
 
   const tower = await boot({ viewport: { width: 1093, height: 614 } });
   await tower.locator('#title-btn-towers').click();
-  await tower.locator('.tower-card').filter({ hasText: /academia/i }).getByRole('button', { name: 'INICIAR ESCALADA' }).click();
+  await tower.locator('#mv-world-map [data-world="tower_magal_iron"]').click();
+  await tower.locator('#mv-daily-missions summary').click();
+  assert.equal(await tower.locator('#mv-daily-list li:visible').count(), 3);
+  await tower.locator('.tower-card:visible .mv-stage-missions summary').click();
+  assert.equal(await tower.locator('.tower-card:visible .mv-stage-missions li:visible').count(), 4);
+  await shot(tower, 'multiverso-missoes');
+  await tower.locator('.tower-card:visible').getByRole('button', { name: 'Iniciar expedição' }).click();
   await tower.waitForFunction(() => window.matchGame.activeTowerRules?.towerId === 'tower_magal_iron');
   await tower.keyboard.press('Escape');
   await tower.locator('#in-match-menu').waitFor({ timeout: 3000 });
@@ -124,9 +130,100 @@ try {
   assert.deepEqual(audio, {
     awakened: 'awakening', recovered: 'battle', duringTransition: 'off', oldTailsStopped: true, nextRound: 'battle',
   });
+  assert.match(await tower.locator('#tower-stage-mission').innerText(), /2 agarrões.*0\/2/i);
+  await tower.evaluate(() => {
+    const game = window.matchGame;
+    game.combatCallbacks.onHit(game.p1, game.p2, 1, true, true, false, false, true);
+    game.combatCallbacks.onHit(game.p1, game.p2, 1, true, false, false, false, true);
+  });
+  assert.match(await tower.locator('#tower-stage-mission').innerText(), /1\/2/);
+  await tower.evaluate(() => {
+    const game = window.matchGame;
+    game.combatCallbacks.onHit(game.p1, game.p2, 1, true, false, false, false, true);
+    game.p1.hp = game.p1.maxHp;
+    game.handleRoundEnd(game.p1, game.p2, 'Teste de missão');
+  });
+  await tower.locator('#ko-mission-summary').waitFor();
+  assert.match(await tower.locator('#ko-mission-summary').innerText(), /Caixa Bronze/);
+  assert.match(await tower.locator('#ko-mission-summary').innerText(), /\+65 XP/);
+  await shot(tower, 'multiverso-recompensa-missoes');
+  const progress = await tower.evaluate(() => JSON.parse(localStorage.ab3d_progression_v1));
+  assert.equal(progress.missions.stageBonuses['tower_magal_iron:1'], true);
+  assert.equal(progress.multiverse.boxes.bronze, 1);
+  await tower.locator('#btn-rematch').click();
+  assert.match(await tower.locator('#tower-stage-mission').innerText(), /2 acertos de .*Vermelho.*0\/2/i);
+  assert.equal(await tower.evaluate(() => {
+    const game = window.matchGame;
+    game.ai = null;
+    game.roundTransitionTimer = 0;
+    game.p1.position.set(0, 0, 0);
+    game.p2.position.set(0, 0, 4);
+    return game.p1.useSkill(0, game.p2, game.vfx, game.combatCallbacks);
+  }), true);
+  await tower.waitForFunction(() => document.getElementById('tower-stage-mission')?.textContent?.includes('1/2'));
   console.log('Torres: um Esc abre a pausa, outro retoma. O KO encerra o áudio anterior e o round seguinte retoma a trilha normal.');
   await tower.close();
   console.log('Torre do Magalhães: troca de líder conserva a vida, o bônus e o haltere e consome uma carga.');
+
+  const event = await boot({ viewport: { width: 1093, height: 614 } });
+  await event.locator('#title-btn-training').click();
+  await event.locator('#btn-fight').click();
+  await event.keyboard.press('Escape');
+  await event.locator('#in-match-training').click();
+  await event.locator('#lab-combo-challenges summary').click();
+  assert.equal(await event.locator('#lab-combo-select option').count(), 3);
+  await event.locator('#lab-combo-start').click();
+  await event.locator('#lab-combo-status').waitFor();
+  const attack = () => event.evaluate(() => {
+    const game = window.matchGame;
+    game.p1.attackM1(game.p2, game.vfx, game.combatCallbacks);
+    return game.p1.state === 'attack';
+  });
+  assert.equal(await attack(), true);
+  await event.waitForFunction(() => window.matchGame.p1.canComboCancel('m1'));
+  assert.equal(await attack(), true);
+  await event.waitForFunction(() => document.getElementById('lab-combo-status')?.textContent?.includes('Concluído'));
+  await shot(event, 'torneio-treino-combo');
+
+  await event.evaluate(() => {
+    const game = window.matchGame;
+    game.reducedEffects = false;
+    game.startMatch({
+      p1: 'gojo', p2: 'gojo', p1AssistId: 'simon', p2AssistId: 'itadori', difficulty: 'normal',
+      mode: 'online_host', localFighterSlot: null,
+      eventSeries: { players: ['Nara', 'Léo'], format: 'ft3', score: [1, 0], game: 2 },
+    });
+  });
+  await event.locator('#event-intro').waitFor();
+  assert.match(await event.locator('#event-intro').innerText(), /Nara.*Simon.*Léo.*Itadori/is);
+  assert.equal(await event.evaluate(() => window.matchGame.matchTime), 99);
+  await shot(event, 'torneio-apresentacao');
+  await event.locator('#event-intro').waitFor({ state: 'hidden' });
+  assert.equal(await event.evaluate(() => window.matchGame.roundNumber), 1);
+  await event.locator('#event-broadcast-toggle').click();
+  assert.match(await event.locator('#event-board').innerText(), /Nara.*FT3 · 1 — 0.*Léo/s);
+  assert.equal(await event.locator('.combat-skills').isVisible(), false);
+  await shot(event, 'torneio-transmissao');
+  await event.locator('#event-record-toggle').click();
+  await event.waitForFunction(() => document.querySelector('#event-record-toggle')?.getAttribute('aria-pressed') === 'true');
+  await event.evaluate(() => {
+    const game = window.matchGame;
+    game.finishMatch(game.p1, game.p2, 'Nocaute');
+  });
+  await event.locator('#event-finish').waitFor();
+  await shot(event, 'torneio-nocaute');
+  await event.locator('#btn-event-export').waitFor();
+  const saved = await event.evaluate(() => JSON.parse(window.matchGame.eventLog.serialize()));
+  assert.ok(saved.entries.some(entry => entry.kind === 'match-win'));
+  const file = event.waitForEvent('download');
+  await event.locator('#btn-event-export').click();
+  assert.match((await file).suggestedFilename(), /inputs\.json$/);
+  await event.locator('#btn-event-video').waitFor();
+  const recording = event.waitForEvent('download');
+  await event.locator('#btn-event-video').click();
+  assert.match((await recording).suggestedFilename(), /arena\.(webm|mp4)$/);
+  await event.close();
+  console.log('Torneio: VS, espelho, câmera de transmissão, K.O. e exportação. Treino: rota confirmada.');
 
   const host = await boot({ viewport: { width: 1093, height: 614 } });
   const guest = await boot({ viewport: { width: 910, height: 512 } });

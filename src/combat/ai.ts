@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { ComboRoute, Difficulty, FighterId } from '../types';
+import { ComboRoute, Difficulty } from '../types';
 import { Fighter, CombatCallbacks } from './fighter';
 import { canInterceptProjectile, hasIncomingProjectile, rankAvailableSkills, shouldHoldSkillCharge } from './aiSkillPolicy';
+import { FIGHTER_AI_PROFILES } from './aiProfiles';
 import { VfxManager } from '../rendering/vfx';
 
 type AICombatState =
@@ -48,15 +49,6 @@ const AI_DIFFICULTY_PROFILES: Record<Difficulty, AIDifficultyProfile> = {
   },
 };
 
-const STYLES: Record<FighterId, { spacing: number; ranged: number; dash: number }> = {
-  gojo: { spacing: 3.2, ranged: 7, dash: 11 },
-  whitebeard: { spacing: 3.8, ranged: 4.4, dash: 9.5 },
-  simon: { spacing: 2.8, ranged: 2.8, dash: 9 },
-  itadori: { spacing: 2.9, ranged: 2.9, dash: 8.5 },
-  gyro: { spacing: 3.2, ranged: 7.5, dash: 12 },
-  sasuke: { spacing: 2.9, ranged: 4, dash: 10 },
-};
-
 export class FighterAI {
   private difficulty: Difficulty;
   private decisionTimer = 0.4;
@@ -67,6 +59,7 @@ export class FighterAI {
   private simonProjectileGuard: 'waiting' | 'blocked' | null = null;
   private breakerConsidered = false;
   private assistDecisionStep: Fighter['currentAttackStep'] = null;
+  private assistRecoveryConsidered = false;
   private observedGuardTime = 0;
   private grabDecisionCooldown = 0;
   private currentRushRoute: ComboRoute = 'neutral';
@@ -124,9 +117,11 @@ export class FighterAI {
     else dir.set(0, 0, 1);
     const height = Math.abs(self.position.y - target.position.y);
     const melee = self.config.frameData.meleeRange;
-    const openingRange = melee + (self.config.frameData.heavyBrawler && self.onGround
-      ? self.config.attackRoutes.neutral.steps[0].hits?.[0]?.reachBonus ?? 0 : 0);
-    const style = STYLES[self.config.id];
+    const style = FIGHTER_AI_PROFILES[self.config.id];
+    const openingRange = style.preferMeleeAtReach && self.onGround
+      ? (melee + (self.config.attackRoutes.neutral.steps[0].hits?.[0]?.reachBonus ?? 0)) * self.combatScale
+      : melee;
+    const advanced = this.difficulty === 'hard' || this.difficulty === 'expert';
     const incoming = hasIncomingProjectile(self, vfx.projectiles, target);
     if (self.chargeStatus) {
       const tier = self.chargeWindow;
@@ -135,14 +130,16 @@ export class FighterAI {
       const confirmExpires = target.state === 'hitstun' &&
         self.skillElapsed + target.stateTimer < (skill.charge?.perfectFrom ?? 0) + skill.startup;
       if (tier === 'perfect' || (tier === 'quick' && close &&
-        (this.difficulty === 'easy' || incoming || confirmExpires || target.state === 'attack' || target.state === 'dash'))) {
+        (this.difficulty === 'easy' || incoming || confirmExpires || target.state === 'attack' ||
+          target.state === 'dash' || (target.state === 'skill' && recovery <= 0)))) {
         self.releaseSkill(self.chargeStatus.slot);
       }
       return;
     }
     const threat = incoming ? 'projectile' :
       dist < 6 && recovery <= 0 &&
-      (target.state === 'attack' || target.state === 'skill' || target.state === 'grab' || target.state === 'ultimate')
+      (target.state === 'attack' || target.state === 'skill' || target.state === 'grab' ||
+        target.state === 'ultimate' || (advanced && style.interceptDash && target.state === 'dash'))
         ? target.state + ':' + target.comboStep + ':' + target.activeSkillId : '';
     if (threat !== this.threat) {
       this.threat = threat;
@@ -191,7 +188,6 @@ export class FighterAI {
       const chase = target.state === 'hitstun' || target.state === 'knockdown';
       if (weights && this.difficulty !== 'easy' && self.canComboCancel('ultimate') &&
         this.tryUltimate(self, target, vfx, cb, dist, height, recovery)) return;
-      const advanced = this.difficulty === 'hard' || this.difficulty === 'expert';
       const stormReserve = advanced ? 25 : 45;
       if (this.difficulty !== 'easy' && self.attackConnected && self.canComboCancel('dash') && chase &&
         (height > 2.2 || dist > melee + 0.6) && dist < 13 && target.invulnTimer <= 0 &&
@@ -259,20 +255,36 @@ export class FighterAI {
     const vulnerable = target.invulnTimer <= 0 && !target.isBlocking && target.state !== 'getup';
     if (this.tryUltimate(self, target, vfx, cb, dist, height, recovery)) return;
 
-    const guardSlot = incoming && !this.reacted ? self.activeSkills.findIndex((skill, slot) =>
+    const guardSlot = incoming && !this.reacted && self.onGround ? self.activeSkills.findIndex((skill, slot) =>
       skill.projectileGuardDuration && self.canUseSkill(slot) && canInterceptProjectile(self, target, skill, vfx.projectiles)) : -1;
-    if (guardSlot >= 0 && this.reactionRemaining > 0 && self.canAct()) {
+    const canCommitBarrier = guardSlot >= 0 && this.difficulty === 'expert' &&
+      this.reactionRemaining <= profile.reaction / 2;
+    if (guardSlot >= 0 && this.reactionRemaining > 0 && !canCommitBarrier && self.canAct()) {
       self.move(this.movement.set(0, 0, 0), dt, target, true);
       return;
     }
 
-    if (threat && !this.reacted && this.reactionRemaining <= 0 && self.canAct()) {
+    const approachingDash = style.interceptDash && advanced && target.state === 'dash' && target.onGround &&
+      dir.dot(target.velocity) < -5 && target.invulnTimer <= 0;
+    const reactToDashNow = approachingDash && self.activeSkills.some((skill, slot) =>
+      skill.tags.includes('counter') && dist <= skill.range && self.canUseSkill(slot));
+    if (threat && !this.reacted && (this.reactionRemaining <= 0 || canCommitBarrier || reactToDashNow) && self.canAct()) {
       this.reacted = true;
       if (this.random() < profile.defenseChance) {
         if (guardSlot >= 0 && self.useSkill(guardSlot, target, vfx, cb)) {
           this.recordSkill(self.activeSkills[guardSlot].id, profile.skillGap);
           this.traceDecision('defense', self.activeSkills[guardSlot].name, 'interceptar projétil frontal', self, target, dist);
           return;
+        }
+        if (advanced && !incoming && (approachingDash || (target.state === 'attack' && target.currentAttackStep)) && target.onGround) {
+          const counter = rankAvailableSkills(self, target, dist, vfx.projectiles, this.lastSkill)
+            .find(({ skill, score }) => score >= 12 &&
+              (skill.tags.includes('counter') || (approachingDash && skill.id === 'bisento_spin')));
+          if (counter && self.useSkill(counter.slot, target, vfx, cb)) {
+            this.recordSkill(counter.skill.id, profile.skillGap);
+            this.traceDecision('defense', counter.skill.name, 'interceptar aproximação física', self, target, dist);
+            return;
+          }
         }
         if ((target.state === 'grab' || (incoming && self.guard <= 15)) && self.dashCooldown <= 0) {
           this.movement.set(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir);
@@ -334,25 +346,32 @@ export class FighterAI {
       }
 
       // Prefer a kit-specific answer when the telegraph and distance make it viable.
-      const choices = this.skillBreathTimer <= 0 && this.neutralPauseTimer <= 0 && (!threat || this.reactionRemaining <= 0)
-        ? rankAvailableSkills(self, target, dist, vfx.projectiles, this.lastSkill) : [];
+      const fusionPending = self.awakened &&
+        vfx.projectiles.some(projectile => projectile.ownerId === self.slotIndex && projectile.tag === 'gojo_blue');
+      const canChooseSkill = this.neutralPauseTimer <= 0 && (!threat || this.reactionRemaining <= 0);
+      const choices = canChooseSkill && (this.skillBreathTimer <= 0 || fusionPending)
+        ? rankAvailableSkills(self, target, dist, vfx.projectiles, this.lastSkill)
+          .filter(({ skill, score }) => this.skillBreathTimer <= 0 || (skill.id === 'red' && score >= 17)) : [];
       const counter = choices[0];
       if (counter && counter.score >= 11 && (!threat || this.reactionRemaining <= 0) && this.random() < profile.defenseChance + 0.15 &&
-        self.useSkill(counter.slot, target, vfx, cb, shouldHoldSkillCharge(counter.skill, chargeWindow))) {
+        self.useSkill(counter.slot, target, vfx, cb, shouldHoldSkillCharge(counter.skill, chargeWindow, dist))) {
         this.recordSkill(counter.skill.id, profile.skillGap);
         this.traceDecision('defense', counter.skill.name, 'resposta ao avanço, salto ou projétil', self, target, dist);
         return;
       }
 
       if (self.stormGauge >= 100 && !self.awakened && !threat &&
-        (dist > 8 || punishTime >= 1.15) && self.activateAwakening(vfx, cb)) {
+        (dist >= style.awakenDistance || punishTime >= 1.15) && self.activateAwakening(vfx, cb)) {
         this.traceDecision('finalization', 'Awakening', 'tempo seguro para ativação', self, target, dist);
         return;
       }
 
+      if (style.preferMeleeAtReach && dist <= openingRange && height <= 1.6 && vulnerable &&
+        this.neutralPauseTimer <= 0 && this.random() < profile.aggression && this.startM1(self, target, vfx, cb)) return;
+
       if (choices.length > 0 && this.random() < Math.min(0.96, profile.aggression * choices[0].score / 9)) {
         const chosen = choices.find(({ slot, skill }) =>
-          self.useSkill(slot, target, vfx, cb, shouldHoldSkillCharge(skill, chargeWindow)));
+          self.useSkill(slot, target, vfx, cb, shouldHoldSkillCharge(skill, chargeWindow, dist)));
         if (chosen) {
           this.recordSkill(chosen.skill.id, profile.skillGap + this.random() * 0.5);
           this.traceDecision('pressure', chosen.skill.name, 'categoria e situação favoráveis', self, target, dist);
@@ -360,8 +379,10 @@ export class FighterAI {
         }
       }
 
-      if (self.awakened && (weights?.aerial ?? 0) > 0.8 && (this.difficulty === 'hard' || this.difficulty === 'expert') &&
-        !threat && self.onGround && target.onGround && dist > style.dash && this.skillBreathTimer <= 0 &&
+      const airSetupDistance = this.difficulty === 'expert' ? Math.max(6, openingRange + 0.4) : style.dash;
+      if (self.awakened && (weights?.aerial ?? 0) > 0.8 && advanced &&
+        !threat && !target.isBlocking && target.invulnTimer <= 0 && self.onGround && target.onGround &&
+        dist >= airSetupDistance && this.skillBreathTimer <= 0 &&
         self.activeSkills.some((skill, slot) => skill.hoverStartup && dist <= skill.range && self.canUseSkill(slot)) &&
         self.jump()) {
         this.traceDecision('pressure', 'salto', 'ângulo aéreo para a assinatura', self, target, dist);
@@ -385,9 +406,10 @@ export class FighterAI {
     const moveVec = this.movement.set(-dir.z, 0, dir.x).multiplyScalar(this.strafeDir * 0.45);
     const rangedReady = style.ranged > melee && self.activeSkills.some((skill, slot) => skill.range > melee &&
       skill.range >= style.ranged && self.canUseSkill(slot) &&
+      (!skill.hoverStartup || (!self.onGround && target.onGround)) &&
       (skill.tags.includes('projectile') || skill.id === 'guided_spin'));
     const spacing = rangedReady && this.skillBreathTimer <= 0 && !target.isBlocking
-      ? style.ranged : Math.min(style.spacing, melee - 0.35);
+      ? style.ranged : Math.min(style.spacing, openingRange - 0.35);
     if (this.neutralPauseTimer > 0 || target.invulnTimer > 0 ||
       (weights && this.difficulty !== 'easy' && this.guardHistory * weights.patience > 0.53)) {
       if (dist < 4.5) moveVec.addScaledVector(dir, -0.35);
@@ -399,7 +421,7 @@ export class FighterAI {
     if (self.awakened && !self.onGround && (weights?.aerial ?? 0) > 0.8 && this.difficulty !== 'easy') {
       self.glideHeld = dist > melee && self.velocity.y <= 0 && !incoming;
     }
-    const pickup = this.difficulty !== 'easy' && dist > 6 && !incoming && !threat
+    const pickup = this.difficulty !== 'easy' && dist > 6 && !incoming && !threat && (self.gyro?.stock ?? 2) <= 1
       ? self.gyro?.pickupTarget() : undefined;
     if (pickup) moveVec.copy(pickup).sub(self.position).setY(0).normalize();
     if (Math.hypot(self.position.x, self.position.z) > self.arenaRadius - 3 && self.position.dot(moveVec) > 0) {
@@ -430,6 +452,12 @@ export class FighterAI {
       const range = (!high && sequence.baseTargetRange) || (self.gyro && !self.gyro.mounted ? self.activeUltimate.hitbox.radius :
         (opening.radius + (opening.shape === 'capsule' ? opening.range : 0)) * self.combatScale);
       const lethal = target.hp <= (high ? self.config.awakenedUltimate?.damage ?? self.activeUltimate.damage : self.activeUltimate.damage);
+      const style = FIGHTER_AI_PROFILES[self.config.id];
+      const canSaveForAwakening = !self.awakened && !lethal && self.hp >= self.maxHp * 0.35 &&
+        target.hp >= target.maxHp * style.saveStormAboveEnemyHp;
+      if (canSaveForAwakening) continue;
+      if (split && high && self.atmosphericPreparation <= 0 && self.awakeningTimer > 5 && !lethal &&
+        self.hp > self.maxHp * 0.45) continue;
       const spend = split ? high || lethal || self.stormGauge >= 75
         : self.awakened ? lethal || self.awakeningTimer < 5 :
         lethal || (self.stormGauge < 100 && (self.hp < self.maxHp * 0.35 || self.stormGauge >= 75));
@@ -442,15 +470,31 @@ export class FighterAI {
     return false;
   }
 
-  public shouldCallAssist(self: Fighter, target: Fighter, charges: number, breakerCost: number): boolean {
+  public shouldCallAssist(self: Fighter, target: Fighter, charges: number, breakerCost: number, partner?: Fighter): boolean {
+    if (charges <= 0 || target.invulnTimer > 0 || target.hp <= 0) return false;
+    const assist = partner?.config.assistConfig;
+    const distance = Math.hypot(target.position.x - self.position.x, target.position.z - self.position.z);
+    const recovery = target.actionRecovery;
+    if (recovery <= 0) this.assistRecoveryConsidered = false;
+    if (this.difficulty === 'expert' && FIGHTER_AI_PROFILES[self.config.id].coverWithAssist &&
+      assist?.arrival === 'hold' && self.canAct() && !self.isBlocking && !target.isBlocking &&
+      target.onGround && self.onGround && charges >= breakerCost && self.hp >= self.maxHp * 0.5 &&
+      distance > self.config.frameData.meleeRange && distance + 1 <= assist.range &&
+      recovery >= assist.startup && !this.assistRecoveryConsidered) {
+      this.assistRecoveryConsidered = true;
+      return true;
+    }
     if (self.state !== 'attack' || !self.attackConnected) {
       this.assistDecisionStep = null;
       return false;
     }
     const step = self.currentAttackStep;
-    if (!step || this.assistDecisionStep === step || charges <= 0 ||
-      target.state !== 'hitstun' || target.invulnTimer > 0 || self.comboStep >= self.comboLength ||
+    if (!step || this.assistDecisionStep === step ||
+      target.state !== 'hitstun' || self.comboStep >= self.comboLength ||
       (self.config.restrictM1Assist && !self.canComboCancel('assist'))) return false;
+    if (assist?.arrival === 'hold' && distance + 1 > assist.range) return false;
+    if (assist && this.difficulty === 'expert' && self.currentAttackStep?.cancelWindow?.toM1 !== true &&
+      target.stateTimer < assist.startup) return false;
     if (charges >= breakerCost && self.hp < self.maxHp * 0.35) return false;
     this.assistDecisionStep = step;
     return this.random() < AI_DIFFICULTY_PROFILES[this.difficulty].assistChance;

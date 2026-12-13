@@ -1,0 +1,202 @@
+#menu-overlay.menu-3d-stage.panel-focus #towers-panel {
+  --space-ink: #0e1019;
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(1210px, calc(100vw - 2 * var(--menu-edge)));
+  max-height: calc(100dvh - 28px);
+  padding: clamp(12px, 2.2vw, 28px);
+  background-color: var(--space-ink);
+  background-image:
+    radial-gradient(circle at 13px 17px, #fff9 0 1px, transparent 1.6px),
+    radial-gradient(circle at 61px 43px, #edc99c8a 0 1px, transparent 1.4px),
+    radial-gradient(circle at 34px 73px, #99b1e478 0 .7px, transparent 1.3px),
+    radial-gradient(ellipse at 76% 47%, #41465a 0, #29293c 27%, #11131f 62%, #101019 91%);
+  background-size: 93px 87px, 127px 107px, 83px 121px, 100% 100%;
+  border-inline-start: 3px solid var(--stage-amber);
+  color: var(--stage-paper);
+}
+
+#towers-panel .armory-header { padding-bottom: 10px; }
+#towers-panel h2 {
+  margin: 0 0 4px;
+  font: 400 clamp(1.7rem, 4vw, 2.9rem)/1 var(--font-display, sans-serif);
+}
+
+.mv-missions summary { cursor: pointer; font-weight: 750; color: var(--stage-paper); }
+#mv-daily-missions {
+  padding: 9px 12px;
+  align-self: stretch;
+  background: #15141ee8;
+  border-left: 2px solid var(--stage-amber);
+}
+#mv-daily-count { float: right; color: var(--stage-amber); font-variant-numeric: tabular-nums; }
+.mv-missions :is(ul, ol) { list-style: none; margin: 8px 0 0; padding: 0; }
+.mv-missions li {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-top: 1px solid var(--stage-rule);
+  font-size: .8rem;
+}
+.mv-missions li strong { color: var(--stage-amber); }
+#mv-daily-missions p { margin: 6px 0 0; color: var(--stage-dim); font-size: .72rem; }
+#tower-stage-mission {
+  display: block;
+  color: #ffe3a5;
+  font: 700 .69rem/1.3 var(--font-ui, system-ui);
+  max-width: min(17rem, 34vw);
+}
+#tower-stage-mission[hidden] { display: none; }
+#ko-mission-summary { color: var(--stage-amber); font-size: .85rem; }
+#ko-mission-summary p { margin: 4px 0; }
+
+.mv-world-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, .8fr) minmax(0, 1.7fr);
+  grid-template-areas: "details map";
+  gap: clamp(14px, 3vw, 34px);
+  align-items: center;
+}
+
+#mv-world-map {
+  grid-area: map;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.7vw, 24px);
+  align-items: start;
+}
+
+#towers-list { grid-area: details; min-width: 0; }
+#towers-list .tower-card[hidden] { display: none; }
+#towers-list .tower-card {
+  border: 0;
+  border-inline-start: 3px solid var(--tower-color);
+  padding: clamp(12px, 2.1vw, 24px);
+  margin: 0;
+  background: #15141ee8;
+  color: var(--stage-paper);
+}
+#towers-list .tower-card-title {
+  margin: 0;
+  font: 400 clamp(1.55rem, 3vw, 2.5rem)/1.05 var(--font-display, sans-serif);
+  color: var(--stage-paper);
+}
+#towers-list .tower-card-meta {
+  display: grid;
+  gap: .45em;
+  line-height: 1.4;
+  color: var(--stage-dim);
+}
+#towers-list .tower-card-sub { line-height: 1.4; }
+.mv-world-conditions summary { cursor: pointer; color: var(--stage-paper); }
+.mv-world-conditions div { margin-top: 6px; color: var(--stage-dim); font-size: .78rem; }
+#towers-list .tower-start-btn {
+  min-height: 40px;
+  border-radius: 0;
+  color: var(--stage-ink);
+  background: var(--stage-amber);
+}
+#towers-list .tower-start-btn:disabled { color: var(--stage-dim); background: #302d3b; }
+
+.mv-world {
+  --world-texture: transparent;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--stage-paper);
+  font-family: var(--font-ui, system-ui);
+  cursor: pointer;
+}
+.mv-world:nth-child(3n + 2) { margin-top: 13px; }
+.mv-world strong { font: 400 clamp(.92rem, 1.8vw, 1.37rem)/1.1 var(--font-display, sans-serif); }
+.mv-world small { color: var(--stage-dim); font-size: .72rem; line-height: 1.2; }
+
+.mv-world-orbit {
+  width: min(100%, 146px, 24dvh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  position: relative;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+}
+
+.mv-world-globe {
+  width: 86%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 31% 19%, #fff7, transparent 48%, #070711b8 82%),
+    var(--world-texture),
+    var(--world-color);
+  box-shadow: inset -8px -8px 20px #09091acc, inset 2px 2px 6px #fffb, 0 0 15px color-mix(in srgb, var(--world-color) 38%, transparent);
+}
+
+.mv-world:is(:hover, :focus-visible, [aria-pressed="true"]) .mv-world-orbit {
+  border-color: color-mix(in srgb, var(--world-color) 65%, white);
+}
+.mv-world[aria-pressed="true"] .mv-world-orbit::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px dashed var(--world-color);
+  border-radius: 50%;
+}
+.mv-world[aria-pressed="true"] strong { color: var(--stage-amber); }
+.mv-world:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.mv-world[data-world="tower_hebi"] {
+  --world-texture: repeating-linear-gradient(144deg, #26172c 0 10%, #68496d 11% 15%, #382a52 16% 23%, transparent 24% 33%);
+}
+.mv-world[data-world="tower_magal_iron"] {
+  --world-texture: repeating-conic-gradient(from 12deg at 24% 40%, #c38443 0 18deg, #855738 23deg 29deg, #e4ac57 35deg 62deg);
+}
+.mv-world[data-world="tower_gojo_cyber"] {
+  --world-texture: repeating-linear-gradient(110deg, #1b596e 0 2px, transparent 3px 12px), repeating-linear-gradient(13deg, #26758c 0 14%, #2d607d 15% 23%, transparent 24% 46%);
+}
+.mv-world[data-world="tower_simon_gold"] {
+  --world-texture: repeating-radial-gradient(ellipse at 60% 43%, #505346 0 8%, #b6aa59 11% 14%, #768349 15% 23%);
+}
+.mv-world[data-world="tower_itadori_grade"] {
+  --world-texture: repeating-linear-gradient(36deg, #47232e 3% 13%, transparent 17% 29%), repeating-linear-gradient(-44deg, #8a3849 0 17%, transparent 19% 38%);
+}
+.mv-world[data-world="tower_valorant"] {
+  --world-texture: conic-gradient(from 40deg at 44% 50%, #26273c, #583749, #54354b 30%, transparent 34%, #ae6360 36%, #5a324a 55%, #394459);
+}
+
+#menu-overlay #armory-panel .armory-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: 44px;
+  padding: 7px 0;
+  background: #1b1821;
+}
+#armory-panel #armory-fighter-tabs { margin-top: 8px; }
+#armory-panel #btn-armory-close {
+  min-width: 72px;
+  min-height: 36px;
+  color: var(--stage-ink);
+  background: var(--stage-amber);
+}
+
+@media (max-width: 670px) {
+  .mv-world-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "details"; }
+  #mv-world-map { gap: 6px; }
+  .mv-world-orbit { width: min(70px, 17dvh); }
+  .mv-world:nth-child(3n + 2) { margin-top: 0; }
+  .mv-world small { font-size: .65rem; }
+}
+
+@media (pointer: coarse) {
+  #armory-panel #btn-armory-close { min-height: 44px; }
+}

@@ -3,6 +3,7 @@ import { sound } from '../../engine/audio';
 import type { CombatCallbacks, Fighter } from '../../combat/fighter';
 import type { ComboRoute, SkillDef } from '../../types';
 import type { VfxManager } from '../../rendering/vfx';
+import type { MissionCast } from '../../engine/missions';
 import { segmentHitboxIntersectsFighter, sweptHitboxIntersectsFighter, sweptSphereContact } from '../../combat/hitboxes';
 import { gyroTuning as t } from './config';
 import { createSpinRibbon } from './spinRibbon';
@@ -14,6 +15,7 @@ import { disposeObject3D } from '../../rendering/vfxShaders';
 
 type Phase = 'guided' | 'falling' | 'rolling' | 'setup' | 'recall' | 'ricochet' | 'return' | 'golden' | 'lesson' | 'breaker';
 interface Ball {
+  missionCast?: MissionCast;
   id: number;
   phase: Phase;
   mesh: THREE.Group;
@@ -189,6 +191,21 @@ export class SteelBalls {
     return this.balls.find(ball => ball.phase === 'setup')?.mesh.position;
   }
 
+  canBotRecallThrough(enemy: Fighter, startup: number): boolean {
+    return this.balls.some(ball => {
+      if (ball.phase !== 'setup' || ball.remaining <= startup) return false;
+      const from = ball.mesh.position;
+      const to = this.owner.position.clone().setY(from.y);
+      const returnDistance = from.distanceTo(to);
+      if (returnDistance <= t.pickup) return false;
+      const end = to.lerp(from, t.pickup / returnDistance);
+      const travel = Math.min(returnDistance, from.distanceTo(enemy.position)) / (t.recallSpeed * this.speed);
+      const predicted = enemy.position.clone().addScaledVector(enemy.velocity, Math.min(0.3, startup + travel));
+      const power = ball.goldenSetup ? t.goldenSetupScale : this.owner.awakened ? t.awakenedRadius : 1;
+      return sweptHitboxIntersectsFighter(from, end, recallRadius * power, predicted, enemy.hurtboxScale);
+    });
+  }
+
   private forward() {
     return new THREE.Vector3(Math.sin(this.owner.yaw), 0, Math.cos(this.owner.yaw));
   }
@@ -255,13 +272,14 @@ export class SteelBalls {
     this.spawn('falling', this.muzzle(), velocity);
   }
 
-  execute(skill: SkillDef, damage: number, awakened: boolean, vfx: VfxManager, mountHeading?: number) {
+  execute(skill: SkillDef, damage: number, awakened: boolean, vfx: VfxManager, mountHeading?: number, missionCast?: MissionCast) {
     switch (skill.id) {
       case 'guided_spin': {
         if (!this.canCast(0)) { this.owner.skillCooldowns[0] = 0; return true; }
         this.inventory--;
         const origin = this.muzzle();
         const ball = this.spawn('guided', origin, this.forward().multiplyScalar(t.guideSpeed), damage);
+        ball.missionCast = missionCast;
         ball.startsCooldown = true;
         ball.travelled = 0;
         ball.trailTimer = 0;
@@ -620,7 +638,8 @@ export class SteelBalls {
           { hitstun, guardDamage: assist?.guardDamage ??
               (lesson ? this.owner.config.ultimateSequence.guardDamage : special ? 26 : 5), ultimateHit: lesson,
             preserveGroundKnockdown: groundedSpin, forceRecovery: eject,
-            feelScale: passive ? 0.4 : 1, detached: !lesson });
+            feelScale: passive ? 0.4 : 1, detached: !lesson,
+            missionCast: ball.phase === 'guided' || ball.isDiveSlam ? ball.missionCast : undefined });
         if (result !== 'ignored') {
           if (ball.phase === 'guided' && result === 'hit') {
             this.transition(ball, 'falling');

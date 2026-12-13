@@ -212,6 +212,7 @@ export interface MatchConfig {
   localFighterSlot?: 0 | 1 | null;
   p1Loadout?: FighterLoadout; p2Loadout?: FighterLoadout;
   towerRules?: ActiveTowerStageRules;
+  eventSeries?: import('./engine/tournamentPresentation').EventSeries;
 }
 
 export type GearSlot = 'head' | 'torso' | 'body' | 'weapon' | 'hair' | 'palette' | 'power' | 'powerStyle' | 'mount' | 'steelBall';

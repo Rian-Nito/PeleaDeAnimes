@@ -1,6 +1,10 @@
 # Câmera 3D & Mapeamento de Controles
 
 ## 1. Mapeamento Universal de Controles
+
+- **Torneio:** o espectador pode ligar **Transmissão** para mostrar os nomes e o placar da série no topo, com a câmera de espectador. **Gravar arena** permite baixar até cinco minutos da câmera 3D sem áudio. Ao terminar a luta, o anfitrião pode baixar um JSON com comandos, deslocamentos e marcas de impactos e rounds em ticks de 60 Hz para localizar lances.
+- **Treino:** em **Opções de treino → Desafios de combo**, escolha uma de três rotas curtas adaptadas ao lutador e aos atalhos atuais. O jogo confirma os ataques conectados, a técnica indicada e a troca em combo conforme a rota.
+- **Espelhos:** quando os dois lados usam o mesmo lutador, o mesmo modelo e cores iguais ou originais, P2 recebe uma paleta de contraste durante a luta. O efeito é visual e a escolha do Armário continua salva.
 | Input | Ação |
 | :--- | :--- |
 | `WASD` (padrão, configurável) | Mover em 3D (e controlar projéteis guiados como o Azul do Gojo) |

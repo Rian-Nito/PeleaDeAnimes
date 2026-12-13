@@ -1,3 +1,4 @@
+import type { MissionCast } from '../engine/missions';
 import * as THREE from 'three';
 import { SteelBalls } from '../fighters/gyro/steelBalls';
 import { spinReturnBeat } from '../fighters/gyro/combo';
@@ -45,8 +46,10 @@ export interface CombatCallbacks {
     blocked: boolean,
     parried: boolean,
     environmental?: boolean,
-    throwRelease?: boolean
+    throwRelease?: boolean,
+    missionCast?: MissionCast
   ) => void;
+  trackMissionCast?: (attacker: Fighter, skillId: string) => MissionCast | undefined;
   onComboEnd?: (defender: Fighter) => void;
   onLabContact?: (attacker: Fighter, defender: Fighter, contact: LabContact) => void;
   onLabDash?: (fighter: Fighter, opponent: Fighter, event: LabDashEvent) => void;
@@ -2213,9 +2216,9 @@ export class Fighter {
     return true;
   }
 
-  private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter) {
+  private executeSkillEffect(cast: SkillCast, opponent: Fighter, vfx: VfxManager, cb: CombatCallbacks, enemyAssist?: Fighter, missionCast?: MissionCast) {
     const { definition: skill, damage: dmg } = cast;
-    if (this.gyro?.execute(skill, dmg, cast.awakened, vfx, cast.mountHeading)) return;
+    if (this.gyro?.execute(skill, dmg, cast.awakened, vfx, cast.mountHeading, missionCast)) return;
     if (!itadoriSkillChoreography[skill.id] && !skill.skillCommitment && !skill.cursedInsightStartup) this.faceTarget(opponent);
 
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -3130,6 +3133,7 @@ export class Fighter {
       approachContact?: boolean;
       groundStringBlock?: 'continue' | 'end';
       throwRelease?: boolean;
+      missionCast?: MissionCast;
       labTiming?: Pick<LabContact, 'startup' | 'active' | 'step' | 'actionElapsed'>;
       ultimateHit?: boolean;
     }
@@ -3306,7 +3310,7 @@ export class Fighter {
     if (this.projectileGuardActive && !unblockable && this.hp > armoredDamage) {
       this.hp -= armoredDamage;
       vfx.spawnHitSparks(this.position.clone().add(new THREE.Vector3(0, 1.65, 0)), 0xa7f3d0, 7);
-      cb.onHit(attacker, this, armoredDamage, isHeavy, false, false, !!hitProperties?.environmental);
+      cb.onHit(attacker, this, armoredDamage, isHeavy, false, false, !!hitProperties?.environmental, false, hitProperties?.missionCast);
       return 'hit';
     }
 
@@ -3481,7 +3485,7 @@ export class Fighter {
     if (!hitProperties?.environmental) cb.onLabContact?.(attacker, this, {
       result: 'hit', damage: finalDamage, scaling: scaleMult, ...hitProperties?.labTiming,
     });
-    cb.onHit(attacker, this, finalDamage, isHeavy, false, false, !!hitProperties?.environmental, hitProperties?.throwRelease);
+    cb.onHit(attacker, this, finalDamage, isHeavy, false, false, !!hitProperties?.environmental, hitProperties?.throwRelease, hitProperties?.missionCast);
     return 'hit';
   }
 
@@ -3999,7 +4003,17 @@ export class Fighter {
       if (!this.pendingSkillCast.charging && this.skillElapsed + 1e-8 >= this.skillStartup && opponent) {
         const cast = this.pendingSkillCast;
         this.pendingSkillCast = null;
-        this.executeSkillEffect(cast, opponent, vfx, cb, enemyAssist);
+        const missionCast = cb.trackMissionCast?.(this, cast.definition.id);
+        if (!missionCast) this.executeSkillEffect(cast, opponent, vfx, cb, enemyAssist);
+        else {
+          const firstProjectile = vfx.projectiles.length;
+          const missionCallbacks: CombatCallbacks = Object.create(cb);
+          missionCallbacks.onHit = (attacker, defender, damage, heavy, blocked, parried, environmental, grab, source) =>
+            cb.onHit(attacker, defender, damage, heavy, blocked, parried, environmental, grab,
+              attacker === this ? missionCast : source);
+          this.executeSkillEffect(cast, opponent, vfx, missionCallbacks, enemyAssist, missionCast);
+          for (const projectile of vfx.projectiles.slice(firstProjectile)) projectile.missionCast = missionCast;
+        }
       }
     }
     if (this.skillAdvance && (!this.skillAdvance(dt) || this.state !== 'skill')) {

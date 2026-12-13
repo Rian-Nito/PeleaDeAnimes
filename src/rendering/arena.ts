@@ -32,8 +32,8 @@ export function buildArena(scene: THREE.Scene) {
   sun.shadow.camera.bottom = -d;
   scene.add(sun);
 
-  const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
-  rimLight.position.set(-30, 22, -26);
+  const rimLight = new THREE.DirectionalLight(0x94c8ed, 1.22);
+  rimLight.position.set(-34, 13, -31);
   scene.add(rimLight);
 
   const warmAccent = new THREE.DirectionalLight(0xf43f5e, 0.7);

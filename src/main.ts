@@ -5,6 +5,12 @@ import './ui/styles/multiverse.css';
 import './ui/styles/menuNavigation.css';
 import './ui/styles/menuPresentation.css';
 import './ui/styles/matchMenu.css';
+import './ui/styles/universeMap.css';
+import './ui/styles/tournamentPresentation.css';
+import type { EventSeries } from './engine/tournamentPresentation';
+import { ArenaRecording } from './ui/arenaRecording';
+import { DAILY_MISSIONS, readMissionProgress, stageMission, stageMissionKey } from './engine/missions';
+import type { BoxId } from './cosmetics/multiverseLoot';
 import { Difficulty, FighterId, FighterLoadout, FighterSkin, GearItem, GearSlot, MatchMode, TowerModifierId } from './types';
 import { ALTERNATE_SKINS, SKIN_NAMES } from './cosmetics/skins';
 import { FIGHTER_CONFIGS, FIGHTER_LIST } from './fighters/configs';
@@ -52,8 +58,7 @@ import { bindMenuNavigation, bindMenuPages } from './ui/menuNavigation';
 import { bindBadgeTooltips, renderFighterBadge } from './ui/fighterBadge';
 import { bindMultiverseRewards } from './ui/multiverseRewards';
 import { getAwakeningRule } from './cosmetics/awakeningAppearance';
-import { applyOutfitPieces, EXPANSION_OUTFITS, type OutfitTheme } from './cosmetics/expansionCatalog';
-import { GEAR_SLOT_LABELS, GEAR_SLOTS, RARITY_LABELS } from './cosmetics/multiverseCatalog';
+import { GEAR_SLOT_LABELS, RARITY_LABELS } from './cosmetics/multiverseCatalog';
 import { classicPowerName } from './cosmetics/powerCatalog';
 import { BOX_IDS, LOOT_TABLES } from './cosmetics/multiverseLoot';
 import {
@@ -77,10 +82,6 @@ import {
 } from './towers';
 import {
   equipGear,
-  equipExpansionOutfit,
-  equipBaseAppearance,
-  baseAppearance,
-  expandLegacyRewards,
   GEAR_CATALOG,
   getFighterLoadout,
   getGearById,
@@ -150,9 +151,8 @@ function initFullGame() {
   let titlePanel: 'armory' | 'towers' | null = null;
   let armoryFighter: FighterId = 'gojo';
   let armorySlot: GearSlot = 'head';
-  let armoryCategory: 'models' | 'equipment' | 'palettes' | 'powers' = 'models';
+  let armoryCategory: 'models' | 'overview' | 'equipment' | 'palettes' | 'powers' = 'overview';
   let inspectedSkin: FighterSkin | undefined;
-  let inspectedOutfit: OutfitTheme | undefined;
   let inspectedGear: string | null | undefined;
   let compareEquipped = false;
   let armoryAwaken = false;
@@ -343,6 +343,7 @@ function initFullGame() {
   }
 
   function showMenu() {
+    arenaRecording.stop();
     game.stopMatch();
     closeMatchMenus();
     resetOnlineMatch();
@@ -362,7 +363,14 @@ function initFullGame() {
     focusSelection();
   }
 
+  let missionResultRecorded = false;
+
   function showHud() {
+    arenaRecording.stop();
+    hudEl.classList.remove('broadcast-view');
+    document.getElementById('event-record-toggle')!.hidden = true;
+    missionResultRecorded = false;
+    document.getElementById('tower-stage-mission')!.hidden = true;
     closeMatchMenus();
     badgeTooltips.hide();
     pickSlot = null;
@@ -379,14 +387,17 @@ function initFullGame() {
   }
 
   function showKO(winner: string, subtitle: string, winnerSlot: 0 | 1) {
+    arenaRecording.stop();
     const showResult = () => {
       closeMatchMenus();
       pendingReturn = undefined;
       clearNetworkNotice();
       koOverlay.dataset.mode = towerModeActive ? 'tower' : uiMode;
       koOverlay.classList.remove('hidden');
-      koLeaveRoom.hidden = uiMode !== 'online' || !net.connected;
-      if (uiMode === 'online') syncRematchUi();
+      document.getElementById('btn-event-export')!.hidden = !game.hasEventLog();
+      document.getElementById('btn-event-video')!.hidden = !arenaRecording.ready;
+      koLeaveRoom.hidden = towerModeActive || uiMode !== 'online' || !net.connected;
+      if (!towerModeActive && uiMode === 'online') syncRematchUi();
       else {
         const select = document.querySelector<HTMLButtonElement>('#btn-charselect')!;
         select.disabled = false;
@@ -399,7 +410,7 @@ function initFullGame() {
     koSeriesBanner?.classList.add('hidden');
     const localTourSlot = getLocalTournamentSlot();
     const activeMode: MatchMode =
-      uiMode === 'online'
+      towerModeActive ? 'ai' : uiMode === 'online'
         ? tournamentState?.enabled
           ? net.role === 'host'
             ? 'online_host'
@@ -421,15 +432,18 @@ function initFullGame() {
             ? 1
             : 0;
 
-    if (uiMode === 'online' && tournamentState?.enabled && net.role === 'host') {
+    if (!towerModeActive && uiMode === 'online' && tournamentState?.enabled && net.role === 'host') {
       const winnerSelection =
         winnerSlot === 0
           ? { fighter: selectedP1, skin: selectedP1Skin, assistId: selectedP1Assist }
           : { fighter: selectedP2, skin: selectedP2Skin, assistId: selectedP2Assist };
       tournamentState = recordTournamentGameResult(tournamentState, winnerSlot, winnerSelection);
       broadcastTournamentState();
+      updateEventBoardScore(tournamentState);
     }
 
+    const missionWorld = towerModeActive ? towerManager.getCurrentTower() : undefined;
+    const missionStage = towerModeActive ? towerManager.getCurrentStage() : undefined;
     const outcome = recordMatchOutcome(progression, sessionScore, {
       winnerSlot,
       localSlot,
@@ -437,7 +451,28 @@ function initFullGame() {
       p2Fighter: selectedP2,
       mode: activeMode,
       difficulty: selectedDiff,
+      missionAttempt: !missionResultRecorded && activeMode === 'ai' ? {
+        expedition: missionWorld && missionStage ? {
+          world: missionWorld.id, stage: missionStage, mission: stageMission(missionStage, FIGHTER_CONFIGS[selectedP1]),
+          completed: game.stageMissionCompleted(),
+        } : undefined,
+      } : undefined,
     });
+    missionResultRecorded = true;
+    const missionSummary = document.getElementById('ko-mission-summary')!;
+    const missionLines = outcome.missions?.dailyRewards.map(mission => `Diária concluída · ${mission.label} · ${missionRewardText(mission.reward)}`) ?? [];
+    if (outcome.missions?.stageBonus) {
+      missionLines.push(`Bônus da etapa · ${missionRewardText(outcome.missions.stageBonus.reward)}`);
+    } else if (winnerSlot === 0 && missionWorld && missionStage &&
+      !progression.missions.stageBonuses[stageMissionKey(missionWorld.id, missionStage)]) {
+      missionLines.push('Objetivo bônus pendente. Você pode conquistá-lo em outra expedição.');
+    }
+    missionSummary.replaceChildren(...missionLines.map(line => {
+      const row = document.createElement('p');
+      row.textContent = line;
+      return row;
+    }));
+    missionSummary.hidden = !missionLines.length;
     const info = getLevelInfo(progression.xp);
 
     setText('ko-winner', winner);
@@ -459,9 +494,9 @@ function initFullGame() {
         const { nextStage, rewardSummary } = towerManager.completeCurrentStage(progression);
         if (nextStage && tower) {
           towerPendingAction = 'next';
-          setText('ko-winner', `ANDAR ${stage?.stageNumber ?? 1} CONCLUÍDO!`);
-          setText('ko-sub', `Próximo: Andar ${nextStage.stageNumber}/${tower.stages.length} — ${nextStage.title}`);
-          rematchBtn.textContent = 'PRÓXIMO ANDAR →';
+          setText('ko-winner', `ETAPA ${stage?.stageNumber ?? 1} CONCLUÍDA!`);
+          setText('ko-sub', `Etapa ${nextStage.stageNumber}/${tower.stages.length} — ${nextStage.title}`);
+          rematchBtn.textContent = 'Próxima etapa';
           rematchBtn.disabled = false;
         } else if (rewardSummary?.towerCompleted && tower) {
           towerPendingAction = 'done';
@@ -474,14 +509,14 @@ function initFullGame() {
           }
           if (unlockedCount > 0) rewards.push(`${unlockedCount} peças exclusivas liberadas no Armário`);
           setText('ko-sub', rewards.join(' • '));
-          rematchBtn.textContent = 'VOLTAR ÀS TORRES';
+          rematchBtn.textContent = 'Voltar ao Multiverso';
           rematchBtn.disabled = false;
         }
       } else {
         towerPendingAction = 'retry';
-        setText('ko-winner', 'DERROTA NA TORRE!');
-        setText('ko-sub', `${stage?.title ?? 'Andar atual'} — tente novamente!`);
-        rematchBtn.textContent = 'TENTAR ANDAR NOVAMENTE';
+        setText('ko-winner', 'DERROTA NA EXPEDIÇÃO!');
+        setText('ko-sub', `${stage?.title ?? 'Etapa atual'} — tente novamente!`);
+        rematchBtn.textContent = 'Repetir etapa';
         rematchBtn.disabled = false;
       }
       rematchNotice.classList.add('hidden');
@@ -527,6 +562,12 @@ function initFullGame() {
     showResult();
   }
 
+  const arenaRecording = new ArenaRecording(canvas, () => {
+    const toggle = document.getElementById('event-record-toggle')!;
+    toggle.textContent = arenaRecording.recording ? 'Parar gravação' : 'Gravar arena';
+    toggle.setAttribute('aria-pressed', String(arenaRecording.recording));
+    document.getElementById('btn-event-video')!.hidden = !arenaRecording.ready;
+  });
   const game = new BattleGame(canvas, showKO, openMatchMenu, net);
   let gameSettings = loadSettings();
   applySettingsToDocument(gameSettings);
@@ -742,22 +783,20 @@ function initFullGame() {
   function syncShowcase() {
     const localSide = armorySide();
     const previewingModel = armoryOpen && armoryCategory === 'models' && !compareEquipped;
-    const outfit = previewingModel ? inspectedOutfit : undefined;
-    const skinPreview = previewingModel ? outfit ? 'default' : inspectedSkin : undefined;
+    const skinPreview = previewingModel ? inspectedSkin : undefined;
     const preview = armoryOpen && !compareEquipped && inspectedGear !== undefined
       ? { ...getSideLoadout(localSide), [armorySlot]: inspectedGear }
       : null;
     if (preview && armorySlot === 'palette') delete preview.inheritedPalettes;
-    const fitted = skinPreview && getFighterLoadout(armoryFighter, progression);
-    const localPreview = outfit && fitted ? applyOutfitPieces(fitted, outfit)
-      : fitted ? skinPreview === 'default' ? baseAppearance(fitted) : fitted : preview;
+    const localPreview = skinPreview ? getFighterLoadout(armoryFighter, progression) : preview;
     const p1Loadout = localSide === 'p1' && localPreview ? localPreview : getSideLoadout('p1');
     const p2Loadout = localSide === 'p2' && localPreview ? localPreview : getSideLoadout('p2');
     const detail = armoryOpen && armoryCategory === 'equipment' && armoryFighter === 'itadori'
       ? armorySlot === 'weapon' ? 'hands' : armorySlot === 'head' || armorySlot === 'hair' ? 'face' : undefined
       : undefined;
-    game.setArmoryPreview(armoryOpen && armoryZoom, armoryOpen && armorySlot === 'mount',
-      armoryOpen && armorySlot === 'steelBall', detail);
+    const equipmentPreview = armoryOpen && armoryCategory === 'equipment';
+    game.setArmoryPreview(armoryOpen && armoryZoom, equipmentPreview && armorySlot === 'mount',
+      equipmentPreview && armorySlot === 'steelBall', detail);
 
     game.setMenuShowcase(
       selectedP1,
@@ -1063,7 +1102,6 @@ function initFullGame() {
     armoryOpen = open;
     inspectedGear = undefined;
     inspectedSkin = undefined;
-    inspectedOutfit = undefined;
     compareEquipped = false;
     armoryAwaken = false;
     armoryZoom = false;
@@ -1089,7 +1127,7 @@ function initFullGame() {
       const currentSelected = uiMode === 'online' && net.role === 'guest' ? selectedP2 : selectedP1;
       armoryFighter = currentSelected;
       armorySlot = 'head';
-      armoryCategory = 'models';
+      armoryCategory = 'overview';
       armorySearch.value = '';
       armorySearch.hidden = true;
       document.getElementById('mv-search-toggle')!.setAttribute('aria-expanded', 'false');
@@ -1110,6 +1148,36 @@ function initFullGame() {
 
   const armorySearch = document.querySelector<HTMLInputElement>('#mv-search')!;
   const catalogModeButton = document.querySelector<HTMLButtonElement>('#mv-catalog-mode')!;
+  const armoryAreas = {
+    head: { title: 'Cabeça', slots: ['hair', 'head'] },
+    body: { title: 'Traje', slots: ['torso', 'body'] },
+    gear: { title: 'Equipamento', slots: ['weapon', 'steelBall', 'mount'] },
+    style: { title: 'Estilo', slots: ['palette', 'powerStyle', 'power'] },
+  } satisfies Record<string, { title: string; slots: GearSlot[] }>;
+  type ArmoryArea = keyof typeof armoryAreas;
+  const areaButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-armory-area]'));
+  const armoryParts = document.getElementById('mv-slots')!;
+  const gearLabels: Record<FighterId, string> = {
+    gojo: 'Braçadeiras', whitebeard: 'Bisentos', simon: 'Brocas',
+    itadori: 'Punhos', gyro: 'Braceletes', sasuke: 'Espadas',
+  };
+  const partLabel = (slot: GearSlot) => {
+    if (slot === 'head') return 'Acessórios';
+    if (slot === 'palette') return 'Cores';
+    if (slot === 'weapon') return gearLabels[armoryFighter];
+    return GEAR_SLOT_LABELS[slot];
+  };
+  const slotCategory = (slot: GearSlot) =>
+    slot === 'palette' ? 'palettes' : slot === 'power' || slot === 'powerStyle' ? 'powers' : 'equipment';
+  const areaForSlot = (slot: GearSlot) =>
+    (Object.keys(armoryAreas) as ArmoryArea[]).find(area => (armoryAreas[area].slots as GearSlot[]).includes(slot))!;
+  const availableArmoryGear = () => {
+    const skin = currentArmorySkin();
+    return GEAR_CATALOG.filter(item => isGearCompatible(item, armoryFighter, skin)
+      && (skin === 'default' || item.slot === 'palette' || item.slot === 'powerStyle'));
+  };
+  const slotsForArea = (area: ArmoryArea, items: GearItem[]): GearSlot[] =>
+    (armoryAreas[area].slots as readonly GearSlot[]).filter(slot => items.some(item => item.slot === slot));
   const searchKey = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR').trim();
   const presetSelect = document.querySelector<HTMLSelectElement>('#mv-presets')!;
   const presetName = document.querySelector<HTMLInputElement>('#mv-preset-name')!;
@@ -1129,7 +1197,6 @@ function initFullGame() {
     armoryFighter = fighter;
     inspectedGear = undefined;
     inspectedSkin = undefined;
-    inspectedOutfit = undefined;
     compareEquipped = false;
     if (armorySide() === 'p1') {
       selectedP1 = fighter;
@@ -1137,6 +1204,16 @@ function initFullGame() {
     } else {
       selectedP2 = fighter;
       if (!keepSkin) selectedP2Skin = 'default';
+    }
+    if (armoryCategory === 'models' && !ALTERNATE_SKINS[fighter]) armoryCategory = 'overview';
+    if (armoryCategory !== 'models' && armoryCategory !== 'overview') {
+      const parts = slotsForArea(areaForSlot(armorySlot), availableArmoryGear());
+      if (!parts.includes(armorySlot)) {
+        if (parts[0]) {
+          armorySlot = parts[0];
+          armoryCategory = slotCategory(armorySlot);
+        } else armoryCategory = 'overview';
+      }
     }
     presetChoice = progression.multiverse.activePreset[fighter] ?? 0;
     presetName.value = progression.multiverse.presets[fighter]?.[presetChoice]?.name ?? '';
@@ -1155,7 +1232,6 @@ function initFullGame() {
     if (armorySide() === 'p1') selectedP1Skin = skin;
     else selectedP2Skin = skin;
     inspectedSkin = undefined;
-    inspectedOutfit = undefined;
     inspectedGear = undefined;
     compareEquipped = false;
   }
@@ -1170,6 +1246,17 @@ function initFullGame() {
   function renderArmory() {
     if (!armoryOpen || !armoryPanel) return;
     const editing = armoryCategory !== 'models';
+    const overview = armoryCategory === 'overview';
+    const compatible = availableArmoryGear();
+    const area = areaForSlot(armorySlot);
+    const parts = slotsForArea(area, compatible);
+    if (editing && !overview && !parts.includes(armorySlot)) {
+      if (parts[0]) {
+        armorySlot = parts[0];
+        armoryCategory = slotCategory(armorySlot);
+      } else armoryCategory = 'overview';
+    }
+    const browsing = editing && armoryCategory !== 'overview';
     armoryPanel.dataset.category = armoryCategory;
     const cfg = FIGHTER_CONFIGS[armoryFighter];
     const skin = currentArmorySkin();
@@ -1178,8 +1265,6 @@ function initFullGame() {
     const details = document.getElementById('mv-detail')!;
     const inspectText = document.getElementById('mv-inspection')!;
     const equip = document.querySelector<HTMLButtonElement>('#mv-equip-selection')!;
-    const slots = document.querySelector<HTMLSelectElement>('#mv-slots')!;
-    const searchToggle = document.querySelector<HTMLButtonElement>('#mv-search-toggle')!;
     const owns = (id: string) => isGearUnlocked(id, progression);
     const query = editing ? searchKey(armorySearch.value) : '';
     const matches = (label: string) => searchKey(label).includes(query);
@@ -1191,27 +1276,43 @@ function initFullGame() {
       const tab = armoryButton(fighter.name, () => {
         if (selected) return;
         sound.select();
-        armorySearch.value = '';
+        resetArmorySearch();
         chooseArmoryFighter(fighter.id);
         updateArmoryAppearance(true);
+        tabs.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
       }, 'armory-ftab');
       tab.setAttribute('aria-pressed', String(selected));
       return tab;
     }));
 
-    catalogModeButton.textContent = editing ? 'Ver trajes completos' : 'Personalizar';
-    catalogModeButton.setAttribute('aria-pressed', String(editing));
-    document.getElementById('mv-edit-tabs')!.hidden = !editing;
-    document.getElementById('mv-edit-controls')!.hidden = !editing;
-    document.getElementById('mv-saved-looks')!.hidden = !editing;
-    for (const category of ['equipment', 'palettes', 'powers'] as const) {
-      document.getElementById('mv-category-' + category)!.setAttribute('aria-pressed', String(armoryCategory === category));
+    catalogModeButton.hidden = !ALTERNATE_SKINS[armoryFighter] || armoryCategory !== 'overview';
+    document.getElementById('mv-edit-tabs')!.hidden = armoryCategory !== 'overview';
+    document.getElementById('mv-edit-controls')!.hidden = !browsing;
+    document.getElementById('mv-saved-looks')!.hidden = armoryCategory !== 'overview';
+    if (armoryCloseBtn) {
+      armoryCloseBtn.setAttribute('aria-label', armoryCategory === 'overview' ? 'Voltar do Armário' : 'Voltar às áreas');
+    }
+    for (const button of areaButtons) {
+      const available = slotsForArea(button.dataset.armoryArea as ArmoryArea, compatible);
+      button.hidden = !available.length;
+      button.querySelector('small')!.textContent = available.map(partLabel).join(' · ');
+    }
+    setText('mv-area-title', armoryAreas[area].title);
+    if (browsing) {
+      const previousSlot = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.armorySlot : undefined;
+      armoryParts.replaceChildren(...parts.map(slot => {
+        const button = armoryButton(partLabel(slot), () => openArmorySlot(slot));
+        button.dataset.armorySlot = slot;
+        button.setAttribute('aria-pressed', String(slot === armorySlot));
+        return button;
+      }));
+      if (previousSlot) armoryParts.querySelector<HTMLButtonElement>(`[data-armory-slot="${previousSlot}"]`)?.focus({ preventScroll: true });
     }
     for (const [id, pressed] of [['mv-base', !armoryAwaken], ['mv-awaken', armoryAwaken], ['mv-zoom', armoryZoom], ['mv-compare', compareEquipped]] as const) {
       document.getElementById(id)!.setAttribute('aria-pressed', String(pressed));
     }
     document.querySelector<HTMLButtonElement>('#mv-compare')!.disabled =
-      inspectedGear === undefined && inspectedSkin === undefined && inspectedOutfit === undefined;
+      inspectedGear === undefined && inspectedSkin === undefined;
 
     const active = progression.multiverse.activePreset[armoryFighter];
     const presets = progression.multiverse.presets[armoryFighter];
@@ -1223,29 +1324,18 @@ function initFullGame() {
     const boxCount = BOX_IDS.reduce((sum, id) => sum + (progression.multiverse.boxes[id] ?? 0), 0);
     setText('mv-boxes', boxCount || progression.multiverse.receipt ? 'Abrir caixas' : 'Caixas');
 
-    const compatible = GEAR_CATALOG.filter(item => isGearCompatible(item, armoryFighter, skin)
-      && (skin === 'default' || item.slot === 'palette' || item.slot === 'powerStyle'));
-    const editingSlots = armoryCategory === 'equipment'
-      ? GEAR_SLOTS.filter(slot => slot !== 'palette' && slot !== 'powerStyle' && slot !== 'power'
-        && compatible.some(item => item.slot === slot))
-      : armoryCategory === 'powers' ? ['powerStyle', ...GEAR_SLOTS.filter(slot => slot === 'power' && compatible.some(item => item.slot === slot))] as GearSlot[]
-        : ['palette'] as GearSlot[];
-    if (editing && !editingSlots.includes(armorySlot)) armorySlot = editingSlots[0] ?? 'head';
-    slots.replaceChildren(...editingSlots.map(slot => new Option(GEAR_SLOT_LABELS[slot], slot)));
-    slots.hidden = !editing || editingSlots.length < 2;
-    slots.value = armorySlot;
-    searchToggle.hidden = !editing;
     const powerDemo = document.getElementById('mv-power-demo')!;
     powerDemo.hidden = armoryCategory !== 'powers' || armorySlot !== 'powerStyle'
       || !compatible.some(item => item.slot === 'powerStyle');
     const note = document.getElementById('mv-skin-note')!;
-    note.textContent = editing && armoryCategory === 'equipment' && !editingSlots.length
-      ? 'Este visual completo permite personalizar cor e poder.' : '';
+    note.hidden = armoryCategory !== 'overview' || skin === 'default';
     details.hidden = true;
     equip.hidden = true;
     equip.onclick = null;
     inspectText.textContent = '';
     items.replaceChildren();
+    items.hidden = armoryCategory === 'overview';
+    if (items.hidden) return;
 
     function inspect(description: string, equipAction?: () => void, label = 'Equipar') {
       details.hidden = false;
@@ -1283,50 +1373,27 @@ function initFullGame() {
     if (!editing) {
       const alternate = ALTERNATE_SKINS[armoryFighter];
       const choices: FighterSkin[] = alternate ? ['default', alternate] : ['default'];
-      const outfits = EXPANSION_OUTFITS.filter(outfit => outfit.fighterId === armoryFighter);
-      const hasCustomClothes = GEAR_SLOTS.some(slot => slot !== 'palette' && slot !== 'powerStyle' && loadout[slot]);
       for (const choice of choices) {
         const unlocked = choice === 'default' || isAlternateSkinUnlocked(choice);
-        const selected = choice === skin && (choice !== 'default' || !hasCustomClothes);
+        const selected = choice === skin;
         const focused = choice === inspectedSkin;
         card(SKIN_NAMES[choice], selected ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado', focused, () => {
           inspectedSkin = choice;
-          inspectedOutfit = undefined;
           inspectedGear = undefined;
           compareEquipped = false;
           updateArmoryAppearance();
+          items.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
         }, thumbnail(choice === 'default' ? armoryFighter + '_default' : choice));
-        if (focused) inspect('Prévia de ' + SKIN_NAMES[choice] + (choice === 'gojo_glb' ? ' · recompensa da Torre VALORANT.'
+        if (focused) inspect('Prévia de ' + SKIN_NAMES[choice] + (choice === 'gojo_glb' ? ' · recompensa do Circuito VALORANT.'
           : choice === 'magalhaes' ? ' · resgate com o código MAGAL.' : ' · visual base do lutador.'),
           unlocked && !selected ? () => {
-            if (choice === 'default') equipBaseAppearance(armoryFighter, progression);
             applyArmorySkin(choice);
             updateArmoryAppearance(true);
           } : undefined);
       }
-      for (const outfit of outfits) {
-        const unlocked = outfit.pieces.every(piece => owns(piece.id));
-        const selected = skin === 'default' && outfit.pieces.every(piece => loadout[piece.slot] === piece.id);
-        const focused = outfit === inspectedOutfit;
-        card(outfit.name, selected ? 'Equipado' : unlocked ? 'Disponível' : 'Bloqueado', focused, () => {
-          inspectedOutfit = outfit;
-          inspectedSkin = undefined;
-          inspectedGear = undefined;
-          compareEquipped = false;
-          updateArmoryAppearance();
-        }, thumbnail(outfit.id));
-        if (focused) inspect(RARITY_LABELS[outfit.rarity] + ' · ' + outfit.description
-          + (unlocked ? '' : ' Requer as peças do traje.'),
-          unlocked && !selected ? () => {
-            if (!equipExpansionOutfit(armoryFighter, outfit.id, progression)) return;
-            applyArmorySkin('default');
-            updateArmoryAppearance(true);
-          } : undefined, 'Equipar traje');
-      }
       return;
     }
 
-    if (armoryCategory === 'equipment' && !editingSlots.length) return;
     const list = compatible.filter(item => item.slot === armorySlot && matches(item.name));
     if (armoryCategory === 'palettes') {
       const priority = signaturePalettes[armoryFighter].map(key => 'mv_palette_' + key);
@@ -1358,7 +1425,8 @@ function initFullGame() {
       }, swatch);
       if (focused) {
         const adaptation = item?.meshId && getAwakeningRule(armoryFighter, item.slot, item.id);
-        const description = item ? [item.name, RARITY_LABELS[item.rarity], item.description, adaptation ? adaptation.description : '']
+        const setLabel = item?.setName && armoryCategory === 'equipment' ? `Conjunto ${item.setName}` : '';
+        const description = item ? [item.name, setLabel, RARITY_LABELS[item.rarity], item.description, adaptation ? adaptation.description : '']
           .filter(Boolean).join(' · ') : 'Aparência original do lutador.';
         inspect(compareEquipped ? 'Comparando com o visual equipado.' : description, unlocked && !selected ? () => {
           if (!equipGear(armoryFighter, armorySlot, id, progression)) return;
@@ -1376,14 +1444,42 @@ function initFullGame() {
   }
 
   document.getElementById('mv-power-demo')!.addEventListener('click', () => game.playArmoryPowerPreview());
-  catalogModeButton.addEventListener('click', () => {
-    armoryCategory = armoryCategory === 'models' ? 'equipment' : 'models';
-    armorySlot = 'head';
+  function resetArmorySearch() {
     armorySearch.value = '';
     armorySearch.hidden = true;
     document.getElementById('mv-search-toggle')!.setAttribute('aria-expanded', 'false');
+  }
+
+  function changeArmoryPage(category: typeof armoryCategory) {
+    armoryCategory = category;
+    resetArmorySearch();
     applyArmorySkin(currentArmorySkin());
     updateArmoryAppearance();
+    armoryPanel?.scrollTo(0, 0);
+  }
+
+  function openArmorySlot(slot: GearSlot) {
+    armorySlot = slot;
+    changeArmoryPage(slotCategory(slot));
+    armoryParts.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+  }
+
+  function backInArmory() {
+    if (armoryCategory === 'overview') return false;
+    if (armoryCategory === 'models') {
+      changeArmoryPage('overview');
+      catalogModeButton.focus({ preventScroll: true });
+    } else {
+      const area = areaForSlot(armorySlot);
+      changeArmoryPage('overview');
+      areaButtons.find(button => button.dataset.armoryArea === area)?.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  catalogModeButton.addEventListener('click', () => {
+    changeArmoryPage('models');
+    document.querySelector<HTMLButtonElement>('#armory-items button')?.focus({ preventScroll: true });
   });
   document.getElementById('mv-search-toggle')!.addEventListener('click', event => {
     armorySearch.hidden = !armorySearch.hidden;
@@ -1402,19 +1498,10 @@ function initFullGame() {
       updateArmoryAppearance();
     }
   });
-  document.querySelector<HTMLSelectElement>('#mv-slots')!.addEventListener('change', event => {
-    armorySlot = (event.currentTarget as HTMLSelectElement).value as GearSlot;
-    inspectedGear = undefined;
-    compareEquipped = false;
-    updateArmoryAppearance();
-  });
-  for (const category of ['equipment', 'palettes', 'powers'] as const) {
-    document.getElementById('mv-category-' + category)!.addEventListener('click', () => {
-      armoryCategory = category;
-      armorySlot = category === 'palettes' ? 'palette' : category === 'powers' ? 'powerStyle' : 'head';
-      armorySearch.value = '';
-      applyArmorySkin(currentArmorySkin());
-      updateArmoryAppearance();
+  for (const button of areaButtons) {
+    button.addEventListener('click', () => {
+      const [slot] = slotsForArea(button.dataset.armoryArea as ArmoryArea, availableArmoryGear());
+      if (slot) openArmorySlot(slot);
     });
   }
 
@@ -1465,18 +1552,18 @@ function initFullGame() {
   const openRewards = bindMultiverseRewards(progression, renderArmory, (item, awakened) => {
     chooseArmoryFighter(item.fighterId === 'universal' ? armoryFighter : item.fighterId,
       item.slot !== 'palette' && item.slot !== 'powerStyle');
-    armoryCategory = item.slot === 'palette' ? 'palettes'
-      : item.slot === 'powerStyle' || item.slot === 'power' ? 'powers' : 'equipment';
+    armoryCategory = slotCategory(item.slot);
     armorySlot = item.slot;
     inspectedGear = item.id;
     armoryAwaken = awakened;
-    armorySearch.value = '';
+    resetArmorySearch();
     updateArmoryAppearance(true);
     if (item.slot === 'powerStyle') game.playArmoryPowerPreview();
   });
   document.getElementById('mv-boxes')?.addEventListener('click', openRewards);
   onProgressionChanged(progression, () => {
     if (armoryOpen) updateArmoryAppearance();
+    if (activeMenuPanel === 'towers') renderTowersPanel();
   });
 
   armoryToggleBtn?.addEventListener('click', () => {
@@ -1486,7 +1573,7 @@ function initFullGame() {
 
   armoryCloseBtn?.addEventListener('click', () => {
     sound.select();
-    closeActiveMenuPanel();
+    if (!backInArmory()) closeActiveMenuPanel();
   });
 
   armoryUnequipAllBtn?.addEventListener('click', () => {
@@ -1718,6 +1805,7 @@ function initFullGame() {
     }
     if (msg.type === 'tournament_state' && net.role === 'guest') {
       tournamentState = msg.state;
+      updateEventBoardScore(msg.state);
       if (msg.yourId) localTournamentPeerId = msg.yourId;
       net.ensureSpectatorChannel();
       if (msg.p1 && msg.p1 in FIGHTER_CONFIGS) selectedP1 = msg.p1;
@@ -1825,6 +1913,7 @@ function initFullGame() {
         difficulty: selectedDiff,
         mode: guestMode,
         localFighterSlot: localSlot,
+        eventSeries: msg.tournament?.enabled ? describeEventSeries(msg.tournament) : undefined,
       });
       return;
     }
@@ -2395,6 +2484,7 @@ function initFullGame() {
           localFighterSlot: hostLocalSlot,
           p1Loadout,
           p2Loadout,
+          eventSeries: describeEventSeries(tournamentState),
         });
         return;
       }
@@ -2498,12 +2588,26 @@ function initFullGame() {
         magnetism: modifier.magnetism,
       },
     });
+    game.setStageMission(progression.missions.stageBonuses[stageMissionKey(tower.id, stage)]
+      ? undefined : stageMission(stage, FIGHTER_CONFIGS[stageCfg.p1]));
   }
 
   function localMatchSide(): 0 | 1 | null {
     if (!tournamentState?.enabled) return net.role === 'host' ? 0 : net.role === 'guest' ? 1 : null;
     const slot = getLocalTournamentSlot();
     return slot === 'p1' ? 0 : slot === 'p2' ? 1 : null;
+  }
+
+  function describeEventSeries(state: TournamentState): EventSeries {
+    return {
+      format: state.format, score: [state.p1Wins, state.p2Wins], game: state.gameNumber,
+      players: [getParticipantBySlot(state, 'p1')?.name ?? 'P1', getParticipantBySlot(state, 'p2')?.name ?? 'P2'],
+    };
+  }
+
+  function updateEventBoardScore(state: TournamentState) {
+    const board = document.querySelector('.event-board-score');
+    if (board) board.textContent = `${state.format.toUpperCase()} · ${state.p1Wins} — ${state.p2Wins}`;
   }
 
   function remoteMatchSide(peerId?: string): 0 | 1 | null {
@@ -2731,15 +2835,45 @@ function initFullGame() {
     game.setMatchMenuOpen(false);
   }
 
+  let selectedWorld = '';
+  function missionRewardText(reward: { xp: number; box?: BoxId }) {
+    return reward.box ? LOOT_TABLES[reward.box].name : `+${reward.xp} XP`;
+  }
+
+  function renderDailyMissions(missions = readMissionProgress(progression.missions)) {
+    const list = document.getElementById('mv-daily-list')!;
+    const entries = Object.entries(DAILY_MISSIONS) as [keyof typeof DAILY_MISSIONS, typeof DAILY_MISSIONS[keyof typeof DAILY_MISSIONS]][];
+    const completed = entries.filter(([id, mission]) => missions.daily[id] >= mission.goal).length;
+    setText('mv-daily-count', `${completed}/${entries.length}`);
+    list.dataset.day = missions.day;
+    list.replaceChildren(...entries.map(([id, mission]) => {
+      const row = document.createElement('li');
+      const done = missions.daily[id] >= mission.goal;
+      row.innerHTML = `<span>${mission.label}</span><strong>${done ? 'Recebido' : `${missions.daily[id]}/${mission.goal} · ${missionRewardText(mission.reward)}`}</strong>`;
+      return row;
+    }));
+  }
+
   function renderTowersPanel() {
     const list = document.getElementById('towers-list');
-    if (!list) return;
+    const map = document.getElementById('mv-world-map');
+    if (!list || !map) return;
+    renderDailyMissions();
     const rotation = getTowerRotationState();
     lastTowerRotationWindow = rotation.windowIndex;
     const countdown = document.getElementById('tower-rotation-countdown');
     if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
-    list.innerHTML = '';
+    const focusedWorld = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.world : undefined;
+    list.replaceChildren();
+    map.replaceChildren();
     const activeRun = towerManager.getActiveRun();
+    if (activeRun && !activeRun.completed) selectedWorld = activeRun.towerId;
+    if (!selectedWorld) selectedWorld = rotation.activeTowerIds[0] ?? TIME_TOWERS[0].id;
+    const selectWorld = (id: string) => {
+      selectedWorld = id;
+      for (const button of map.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.world === id));
+      for (const card of list.querySelectorAll<HTMLElement>('.tower-card')) card.hidden = card.dataset.world !== id;
+    };
     const fighterModifiers = Object.values(TOWER_MODIFIERS).filter(modifier => modifier.fighter === selectedP1);
     for (const tower of TIME_TOWERS) {
       const inRotation = rotation.activeTowerIds.includes(tower.id);
@@ -2748,56 +2882,63 @@ function initFullGame() {
       const available = Boolean(
         isRunInProgress || (!anotherRunInProgress && (tower.permanent || inRotation))
       );
-      const rewardIds = expandLegacyRewards(tower.rewardGearIds);
-      const unlocked = rewardIds.filter((id) => progression.unlockedGearIds.includes(id)).length;
       const skinReward = tower.rewardSkin
-        ? ` • Skin ${SKIN_NAMES[tower.rewardSkin]}${isAlternateSkinUnlocked(tower.rewardSkin) ? ' ✓' : ''}`
+        ? ` · ${SKIN_NAMES[tower.rewardSkin]}${isAlternateSkinUnlocked(tower.rewardSkin) ? ' já desbloqueado' : ''}`
         : '';
+      const state = isRunInProgress ? 'Em andamento' : tower.permanent ? 'Permanente' : inRotation ? 'Em rotação' : 'Fora da rotação';
+      const world = document.createElement('button');
+      world.type = 'button';
+      world.className = 'mv-world';
+      world.dataset.world = tower.id;
+      world.style.setProperty('--world-color', tower.themeColor);
+      world.setAttribute('aria-controls', `mv-world-${tower.id}`);
+      world.innerHTML = `<span class="mv-world-orbit" aria-hidden="true"><span class="mv-world-globe"></span></span>
+        <strong>${escapeHtml(tower.name)}</strong><small>${state}</small>`;
+      world.addEventListener('click', () => {
+        selectWorld(tower.id);
+        sound.select();
+      });
+      map.append(world);
       const boss = tower.stages[tower.stages.length - 1];
       const pool = (tower.modifierPool ?? [...new Set(tower.stages.map((stage) => stage.modifierId))])
         .map((id) => TOWER_MODIFIERS[id])
         .filter((modifier) => modifier !== undefined);
-      const modifierBadges = pool
-        .slice(0, 3)
-        .map((modifier) => `<span class="tower-condition-badge" title="${escapeHtml(modifier.description)}">${modifier.icon}</span>`)
-        .join('');
       const modifierDetails = pool
         .map((modifier) => `<div><strong>${modifier.icon} ${escapeHtml(modifier.label)}:</strong> ${escapeHtml(modifier.description)}</div>`)
         .join('');
+      const objectives = tower.stages.map(stage => {
+        const mission = stageMission(stage, FIGHTER_CONFIGS[selectedP1]);
+        const earned = progression.missions.stageBonuses[stageMissionKey(tower.id, stage)];
+        return `<li><span>Etapa ${stage.stageNumber} · ${mission.label}</span><strong>${earned ? 'Recebido' : missionRewardText(mission.reward)}</strong></li>`;
+      }).join('');
       const card = document.createElement('div');
+      card.id = `mv-world-${tower.id}`;
+      card.dataset.world = tower.id;
       card.className = `tower-card${inRotation ? ' in-rotation' : ''}${tower.permanent ? ' permanent' : ''}${isRunInProgress ? ' run-in-progress' : ''}`;
       card.style.setProperty('--tower-color', tower.themeColor);
       card.innerHTML = `
         <div class="tower-card-heading">
           <div>
-            <div class="tower-card-title">${escapeHtml(tower.name)}</div>
+            <h3 class="tower-card-title">${escapeHtml(tower.name)}</h3>
             <div class="tower-card-sub">${escapeHtml(tower.subtitle)}</div>
-            <div class="tower-rotation-badge">${isRunInProgress ? 'RUN EM ANDAMENTO' : tower.permanent ? 'SEMPRE DISPONÍVEL' : inRotation ? 'EM ROTAÇÃO • +25% XP' : 'FORA DA ROTAÇÃO'}</div>
+            <div class="tower-rotation-badge">${state}${inRotation ? ' · +25% XP' : ''}</div>
           </div>
-          <div class="tower-condition-icons">${modifierBadges}<button class="tower-info-trigger" type="button" aria-expanded="false" aria-label="Detalhes das condições de ${escapeHtml(tower.name)}">?</button></div>
         </div>
-        <div class="tower-condition-details hidden">${modifierDetails}</div>
         <div class="tower-card-meta">
-          <span>⚔️ ${tower.stages.length} Andares • Boss: <strong>${boss?.opponentId.toUpperCase() ?? '—'}</strong></span>
-          <span>🎁 Recompensa: ${LOOT_TABLES[getTowerCompletionBox(tower.id)].name} • ${unlocked}/${rewardIds.length} itens${skinReward} • +${tower.bonusXpOnClear} XP</span>
+          <span>${tower.stages.length} etapas · Chefe: <strong>${boss ? escapeHtml(FIGHTER_CONFIGS[boss.opponentId].name) : '—'}</strong></span>
+          <span>${LOOT_TABLES[getTowerCompletionBox(tower.id)].name}${skinReward} · +${tower.bonusXpOnClear} XP</span>
         </div>
-        ${available && fighterModifiers.length ? `<label class="tower-modifier-field">Modificador da escalada
+        <details class="mv-world-conditions"><summary>Condições da expedição</summary><div>${modifierDetails}</div></details>
+        <details class="mv-missions mv-stage-missions"><summary>Objetivos por etapa</summary><ol>${objectives}</ol></details>
+        ${available && fighterModifiers.length ? `<label class="tower-modifier-field">Modificador da expedição
           <select class="tower-player-modifier" ${isRunInProgress ? 'disabled' : ''}>
             <option value="">Sem modificador</option>
             ${fighterModifiers.map(mod => `<option value="${mod.id}" ${mod.id === activeRun?.playerModifierId && isRunInProgress ? 'selected' : ''}>
               ${escapeHtml(mod.label)} — ${escapeHtml(mod.description)}
             </option>`).join('')}
           </select></label>` : ''}
-        <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'CONTINUAR ESCALADA' : 'INICIAR ESCALADA'}</button>
+        <button class="tower-start-btn" type="button" ${available ? '' : 'disabled'}>${isRunInProgress ? 'Continuar expedição' : 'Iniciar expedição'}</button>
       `;
-      card.querySelector<HTMLButtonElement>('.tower-info-trigger')?.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const button = event.currentTarget as HTMLButtonElement;
-        const details = card.querySelector('.tower-condition-details');
-        const expanded = button.getAttribute('aria-expanded') !== 'true';
-        button.setAttribute('aria-expanded', String(expanded));
-        details?.classList.toggle('hidden', !expanded);
-      });
       card.querySelector('.tower-start-btn')?.addEventListener('click', () => {
         if (isRunInProgress) {
           launchCurrentTowerStage();
@@ -2823,6 +2964,8 @@ function initFullGame() {
       });
       list.appendChild(card);
     }
+    selectWorld(selectedWorld);
+    if (focusedWorld) Array.from(map.querySelectorAll('button')).find(button => button.dataset.world === focusedWorld)?.focus({ preventScroll: true });
   }
 
   window.setInterval(() => {
@@ -2831,6 +2974,10 @@ function initFullGame() {
     if (countdown) countdown.textContent = `PRÓXIMA ROTAÇÃO: ${formatRotationCountdown(rotation.nextRotationAt - Date.now())}`;
     if (rotation.windowIndex !== lastTowerRotationWindow && activeMenuPanel === 'towers') {
       renderTowersPanel();
+    }
+    if (activeMenuPanel === 'towers') {
+      const missions = readMissionProgress(progression.missions);
+      if (document.getElementById('mv-daily-list')!.dataset.day !== missions.day) renderDailyMissions(missions);
     }
     lastTowerRotationWindow = rotation.windowIndex;
   }, 1000);
@@ -2893,6 +3040,17 @@ function initFullGame() {
   });
   matchMenuButton.addEventListener('click', () => openMatchMenu());
   koLeaveRoom.addEventListener('click', leaveOnlineMatch);
+  document.getElementById('btn-event-export')?.addEventListener('click', () => game.downloadEventLog());
+  document.getElementById('btn-event-video')?.addEventListener('click', () => arenaRecording.download());
+  document.getElementById('event-record-toggle')?.addEventListener('click', () => {
+    if (arenaRecording.recording) arenaRecording.stop();
+    else arenaRecording.start();
+  });
+  document.getElementById('event-broadcast-toggle')?.addEventListener('click', event => {
+    const active = hudEl.classList.toggle('broadcast-view');
+    (event.currentTarget as HTMLElement).setAttribute('aria-pressed', String(active));
+    document.getElementById('event-record-toggle')!.hidden = !active || !arenaRecording.supported;
+  });
 
   // Initial boot: render live 3D Showcase, Kit Inspector & Progression!
   syncShowcase();
@@ -3197,6 +3355,11 @@ function initFullGame() {
     game.setMatchMenuOpen(false);
   });
   document.getElementById('in-match-resume')?.addEventListener('click', closeMatchMenus);
+  document.getElementById('lab-combo-start')?.addEventListener('click', () => {
+    const picker = document.querySelector<HTMLSelectElement>('#lab-combo-select');
+    if (game.startComboChallenge(Number(picker?.value))) closeMatchMenus();
+  });
+  document.getElementById('lab-combo-stop')?.addEventListener('click', () => game.stopComboChallenge());
   matchTraining.addEventListener('click', openTrainingOptions);
   matchRestart.addEventListener('click', () => {
     if (uiMode === 'training' && !towerModeActive) {
@@ -3353,6 +3516,7 @@ function initFullGame() {
         else inMatch.close();
       }
       else if (dialog) dialog.close();
+      else if (activeMenuPanel === 'armory' && backInArmory()) return;
       else if (activeMenuPanel) closeActiveMenuPanel();
       else if (!koOverlay.classList.contains('hidden')) document.getElementById('btn-charselect')?.click();
       else if (cancelPickSlot()) return;

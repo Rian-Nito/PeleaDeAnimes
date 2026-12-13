@@ -146,7 +146,7 @@ export function bindMultiverseRewards(progression: PlayerProgression, changed: (
           `${RARITY_LABELS[rank]} ${(table.weights[min + i] * 100 / total).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
         dialog.append(create('p', `Primeira recompensa garantida · ${guarantee.join(' / ')}. Demais sorteios seguem a tabela.`));
       }
-      dialog.append(create('p', 'Conclua as torres para receber caixas. Repetições viram créditos automaticamente.'));
+      dialog.append(create('p', 'Conclua expedições no Multiverso para receber caixas. Repetições viram créditos automaticamente.'));
     }
 
     const status = create('p', '', 'mv-reward-status');

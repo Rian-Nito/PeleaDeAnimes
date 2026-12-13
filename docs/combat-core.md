@@ -3,6 +3,8 @@
 > **Fonte da Verdade** consultada obrigatoriamente antes de qualquer nova mecânica ou lutador (Regra 5 em `AGENTS.md`).
 
 ## 1. Filosofia de Combate
+
+No torneio, o anfitrião reserva dois segundos para a apresentação de líderes, assistências e placar FT2/FT3 antes do primeiro round. O relógio e os comandos ofensivos começam após essa apresentação. No nocaute que encerra a luta, câmera e efeitos rodam a 25% por 0,8 s como apresentação local. O resultado já foi resolvido pelo anfitrião, e a simulação e a rede mantêm seu passo fixo. A opção Reduzir Movimento dispensa essa cena.
 Combate 3D arcade veloz inspirado em **Dragon Ball: Sparking! Zero** + **Naruto Storm 4**:
 - **Game Feel > Realismo:** hitstop, screen shake, homing nos golpes e suspensão aérea (`airSuspendTimer`) durante combos no ar.
 - **Toda mecânica defensiva tem contramedida** e **todo Super/Ultimate respeita defesa e parry**.
@@ -225,5 +227,9 @@ A CPU reavalia a continuação de M1 a cada tick da simulação dentro da janela
 Para escolher uma Skill Cancel, a IA compara o tempo até o primeiro contato autorado com o tempo restante de hitstun do alvo. No Itadori, Punho Divergente, Rajada Marcial, Kokusen e Clivar usam os tempos da própria coreografia para essa comparação.
 
 A cadência de decisões de neutral é independente da execução de combos. As respostas defensivas usam ameaças observáveis e atraso variável por dificuldade. A seleção de skills combina contexto, disponibilidade real do slot e penalidade pela última skill usada. O posicionamento volta à faixa de M1 quando as opções de longo alcance estão em recarga. O histórico recente de guarda adversária perde peso ao longo do tempo e afeta a decisão de agarrar quando o lutador possui agarrão.
+
+Os perfis da IA definem a faixa de luta e a preferência por guardar Storm para o Despertar. Gojo avalia a trajetória do Azul antes de lançar Vermelho. Barba Branca prioriza o alcance da bisento e usa o Haki em aberturas. Simon guarda Storm para usar o kit desperto e intercepta projéteis legíveis com a Barreira. Itadori usa Manji contra aproximações físicas em Difícil e Especialista. Gyro considera a trajetória de volta das esferas. Sasuke só usa a Descida como opção de longo alcance quando já está no ar e considera o preparo atmosférico para Kirin.
+
+Especialista prepara a Descida de uma faixa intermediária e pode chamar assistência à distância na recuperação quando o parceiro tem alcance e a reserva de cargas permite. As outras dificuldades usam assistência ofensiva em confirmações de M1. A decisão de retenção de cargas para o Breaker continua vinculada à vida do lutador.
 
 Em partidas contra CPU, abra o jogo com `?aiDebug=1` para registrar mudanças de decisão no console. Os registros incluem ação, motivo, distância, confirmação de M1, janela, Storm, reação e contadores. Os testes com dois controladores avançam a simulação em ticks fixos, usam seeds para as decisões e registram dano líquido e finalizadores emitidos. O cenário de teste tem duração limitada e usa o fluxo comum de lutadores e projéteis.

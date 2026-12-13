@@ -344,6 +344,27 @@ function run(match, ticks = 24) {
   for (let i = 0; i < ticks; i++) match.step();
 }
 
+test('a técnica da missão preserva a origem no projétil e nos impactos do mesmo uso', () => {
+  const ranged = makeMatch(undefined, 'neutral', true, 'gojo');
+  const rangedCast = { round: 1 };
+  ranged.cb.trackMissionCast = (fighter, skill) => fighter === ranged.attacker && skill === 'red' ? rangedCast : undefined;
+  assert.equal(ranged.attacker.useSkill(0, ranged.target, ranged.vfx, ranged.cb), true);
+  run(ranged, 35);
+  assert.equal(ranged.vfx.projectiles.find(projectile => projectile.tag === 'gojo_red')?.missionCast, rangedCast);
+
+  const melee = makeMatch(undefined, 'neutral', true, 'itadori');
+  const meleeCast = { round: 1 };
+  const confirmed = [];
+  melee.cb.trackMissionCast = (fighter, skill) => fighter === melee.attacker && skill === 'divergent_fist' ? meleeCast : undefined;
+  melee.cb.onHit = (_attacker, _target, damage, _heavy, blocked, parried, _env, _grab, source) => {
+    if (damage > 0 && !blocked && !parried) confirmed.push(source);
+  };
+  assert.equal(melee.attacker.useSkill(0, melee.target, melee.vfx, melee.cb), true);
+  run(melee, 85);
+  assert.ok(confirmed.length > 0);
+  assert.ok(confirmed.every(source => source === meleeCast));
+});
+
 test('Sasuke connects four stages and branches into all three directional finishers', () => {
   for (const route of ['neutral', 'up', 'down']) {
     const match = makeMatch(undefined, route, true, 'sasuke');
@@ -4393,7 +4414,9 @@ test('Simon base drill advances against Gojo and stops on his body', () => {
 });
 
 test('Simon CPU intercepts a readable projectile and guards when it arrives too early', () => {
-  for (const distance of [8, 15]) {
+  for (const [difficulty, distance, expectsBarrier] of [
+    ['hard', 8, false], ['hard', 15, true], ['hard', 13.6, false], ['expert', 13.6, true],
+  ]) {
     const match = makeMatch(undefined, 'neutral', true, 'simon', 'gojo');
     const { attacker, target, vfx, cb } = match;
     attacker.awakened = true;
@@ -4401,7 +4424,7 @@ test('Simon CPU intercepts a readable projectile and guards when it arrives too 
     target.position.z = distance;
     vfx.spawnProjectile({ ownerId: 1, position: new Vector3(0, 1.4, distance), velocity: new Vector3(0, 0, -35),
       radius: 0.35, damage: 80, knockback: 8, maxAge: 1, kind: 'orb', color: 0xffffff });
-    const ai = new FighterAI('hard', () => 0);
+    const ai = new FighterAI(difficulty, () => 0);
     const advance = projectileTick(match);
     let barrier = false;
     let guarded = false;
@@ -4412,8 +4435,8 @@ test('Simon CPU intercepts a readable projectile and guards when it arrives too 
       guarded ||= attacker.isBlocking;
       advance();
     }
-    assert.equal(barrier, distance === 15, `distance ${distance}, guard ${guarded}, HP ${attacker.hp}, z ${attacker.position.z}`);
-    assert.equal(guarded, distance === 8, `distance ${distance}`);
+    assert.equal(barrier, expectsBarrier, `${difficulty} at ${distance}, guard ${guarded}, HP ${attacker.hp}`);
+    assert.equal(guarded, !expectsBarrier, `${difficulty} at ${distance}`);
     if (barrier) assert.equal(attacker.hp, attacker.maxHp);
   }
 });
@@ -5838,6 +5861,100 @@ test('CPU saves Breaker after the last contact of a neutral finisher', () => {
   assert.equal(attempts, 1);
 });
 
+test('Awakened Hebi closes the ground gap and creates an aerial opening only at a safe distance', () => {
+  for (const [difficulty, distance, jumps] of [['normal', 4.2, false], ['expert', 4.2, false], ['expert', 6.5, true]]) {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'sasuke');
+    attacker.awakened = true;
+    attacker.skillCooldowns = [10, 10, 10, 0];
+    target.position.z = distance;
+    const ai = new FighterAI(difficulty, () => 0.5);
+    ai.decisionTimer = 0;
+    ai.skillBreathTimer = 0;
+    ai.update(tick, attacker, target, vfx, cb);
+    if (!jumps) {
+      assert.equal(attacker.state, 'move');
+      assert.ok(attacker.velocity.z > 0);
+    } else {
+      assert.equal(attacker.state, 'jump');
+      assert.equal(attacker.onGround, false);
+    }
+  }
+});
+
+test('Whitebeard CPU uses bisento reach in base and Haki to capitalize on an awakening opening', () => {
+  for (const awakened of [false, true]) {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'whitebeard');
+    attacker.awakened = awakened;
+    attacker.awakeningTimer = awakened ? 10 : 0;
+    target.position.z = awakened ? 5 : 4.25;
+    if (awakened) {
+      target.state = 'hitstun';
+      target.stateTimer = 0.65;
+    }
+    const ai = new FighterAI('hard', () => 0);
+    ai.decisionTimer = 0;
+    ai.skillBreathTimer = 0;
+    ai.update(tick, attacker, target, vfx, cb);
+    assert.equal(attacker.state, awakened ? 'skill' : 'attack');
+    if (awakened) assert.equal(attacker.activeSkillId, 'conqueror_haki');
+  }
+});
+
+test('CPU prioritizes Red into a reachable Blue and saves Gyro recall for the return path', () => {
+  const gojo = makeMatch(undefined, 'neutral', true, 'gojo');
+  gojo.attacker.awakened = true;
+  gojo.target.position.z = 12;
+  gojo.vfx.spawnProjectile({
+    ownerId: 0, tag: 'gojo_blue', kind: 'orb', position: new Vector3(0, 2.3, 8), velocity: new Vector3(),
+    radius: 1.75, damage: 30, knockback: 2, maxAge: 5.5, color: 0x38bdf8,
+  });
+  assert.equal(rankAvailableSkills(gojo.attacker, gojo.target, 12, gojo.vfx.projectiles)[0]?.skill.id, 'red');
+  const gojoAI = new FighterAI('hard', () => 0);
+  gojoAI.decisionTimer = 0;
+  gojoAI.update(tick, gojo.attacker, gojo.target, gojo.vfx, gojo.cb);
+  assert.equal(gojo.attacker.activeSkillId, 'red');
+
+  const { attacker, target, vfx } = makeMatch(undefined, 'neutral', true, 'gyro');
+  attacker.gyro.applySnapshot({
+    stock: 2, mounted: false,
+    balls: [{ id: 1, phase: 'setup', position: [0, 0.33, 8], velocity: [0, 0, 0], warning: false }],
+  });
+  target.position.set(0, 0, 4);
+  assert.equal(rankAvailableSkills(attacker, target, 4, vfx.projectiles)[0]?.skill.id, 'resonant_recall');
+  target.position.set(4, 0, 0);
+  assert.ok(!rankAvailableSkills(attacker, target, 4, vfx.projectiles).some(({ skill }) => skill.id === 'resonant_recall'));
+});
+
+test('advanced Itadori uses Manji against an incoming grounded dash and Easy keeps basic defense', () => {
+  for (const difficulty of ['easy', 'expert']) {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'itadori');
+    target.position.z = 3.2;
+    target.velocity.z = -25;
+    target.state = 'dash';
+    new FighterAI(difficulty, () => 0).update(tick, attacker, target, vfx, cb);
+    assert.equal(attacker.activeSkillId === 'manji_kick', difficulty === 'expert');
+  }
+});
+
+test('Expert calls ranged cover during recovery once and saves close assists for confirms', () => {
+  const { attacker, target } = makeMatch(undefined, 'neutral', true, 'gojo');
+  const scene = new Scene();
+  const ranged = new Fighter(0, FIGHTER_CONFIGS.sasuke, scene, new Vector3());
+  const close = new Fighter(0, FIGHTER_CONFIGS.itadori, scene, new Vector3());
+  target.position.z = 7;
+  target.state = 'attack';
+  target.comboStep = target.comboLength;
+  target.attackHitDone = true;
+  target.attackElapsed = 1;
+  target.stateTimer = 0.9;
+  const expert = new FighterAI('expert', () => 0);
+  const hard = new FighterAI('hard', () => 0);
+  assert.equal(hard.shouldCallAssist(attacker, target, 2, 2, ranged), false);
+  assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, close), false);
+  assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, ranged), true);
+  assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, ranged), false);
+});
+
 test('round pacing benchmark measures mixed matchups with Assist and Breaker', (context) => {
   const roster = Object.keys(FIGHTER_CONFIGS);
   const fullRoster = process.env.PELEA_FULL_MATCHUP_BENCHMARK === '1';
@@ -5943,7 +6060,9 @@ test('round pacing benchmark measures mixed matchups with Assist and Breaker', (
               game.assistActiveTimers[1 - side] > 0 ? assistFighters[1 - side] : undefined);
           }
           for (const [side, fighter] of fighters.entries()) {
-            if (controllers[side].shouldCallAssist(fighter, fighters[1 - side], game.assistCharges[side], 2)) callAssist(side);
+            if (controllers[side].shouldCallAssist(fighter, fighters[1 - side], game.assistCharges[side], 2, assistFighters[side])) {
+              callAssist(side);
+            }
           }
           game.rechargeAssists(tick, rechargeSeconds);
           game.updateAssists(tick);

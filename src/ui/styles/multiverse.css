@@ -1,8 +1,7 @@
 .menu-3d-stage.panel-focus #armory-panel { top: 120px; max-height: calc(100vh - 144px); }
 .menu-3d-stage:has(#armory-panel:not(.hidden)) .mode-tabs { display: none; }
 #armory-panel .armory-header > div:first-child { flex: 1; }
-#armory-panel .armory-header .armory-fighter-tabs { order: 1; flex-basis: 100%; }
-#armory-panel [hidden] { display: none; }
+#armory-panel [hidden] { display: none !important; }
 #armory-panel .armory-header { flex-wrap: wrap; }
 #menu-overlay #armory-panel {
   background: #181719;
@@ -23,7 +22,69 @@
   color: #f5eee3;
 }
 #armory-panel .mv-armory-actions { margin: 12px 0 18px; }
-#armory-panel .mv-row .mv-customize { background: #eec768; border-color: #08080a; color: #211a14; font-weight: 800; }
+#armory-panel .mv-areas {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px 20px;
+}
+#armory-panel .mv-areas > button {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 10px;
+  gap: 14px;
+  align-items: center;
+  min-height: clamp(55px, 9vh, 76px);
+  padding: 7px 18px;
+  border: 0;
+  border-left: 3px solid #94706a;
+  color: #f5eee3;
+  background: linear-gradient(100deg, #362a32, #252027);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+  cursor: pointer;
+  text-align: start;
+}
+#armory-panel .mv-areas > button:is(:hover, :focus-visible) {
+  border-left-color: #eec768;
+  background: linear-gradient(100deg, #544034, #2f2429);
+  outline: 2px solid #eec768;
+  outline-offset: -2px;
+}
+#armory-panel .mv-areas > button::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid #eec768;
+  border-right: 2px solid #eec768;
+  transform: rotate(45deg);
+}
+#armory-panel .mv-areas svg { width: 30px; stroke: #eec768; stroke-width: 1.65; }
+#armory-panel .mv-areas strong {
+  display: block;
+  font: 400 clamp(1.15rem, 3vh, 1.55rem)/1.1 var(--font-display, sans-serif);
+}
+#armory-panel .mv-areas small { color: #dbcbc3; font-size: .76rem; }
+#armory-panel .mv-parts-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#armory-panel .mv-parts-heading h3 {
+  margin: 0;
+  font: 400 1.5rem/1.15 var(--font-display, sans-serif);
+}
+#armory-panel :is(#mv-search-toggle, #mv-search, #mv-power-demo) {
+  font: inherit;
+  font-size: .85rem;
+  color: #f5eee3;
+  background: #282426;
+  border: 1px solid #625451;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+#armory-panel :is(#mv-search-toggle, #mv-power-demo) { cursor: pointer; }
+#armory-panel #mv-search { width: 100%; margin-bottom: 8px; }
+#armory-panel #mv-power-demo { margin-bottom: 8px; }
+#armory-panel .mv-detail .mv-row { margin-bottom: 0; }
 #armory-panel .armory-items {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -58,9 +119,12 @@
 #armory-panel .mv-detail { margin: 12px 0; padding: 10px; border-left: 3px solid #eec768; background: #292426; }
 #armory-panel .mv-detail .mv-status { margin: 0 0 5px; color: #f5eee3; }
 #armory-panel .mv-detail .mv-equip { padding: 6px 12px; border: 0; border-radius: 0; background: #eec768; color: #211a14; font-weight: 800; }
-#armory-panel :is(#mv-saved-looks, #mv-redeem) { margin-top: 14px; }
+#armory-panel :is(#mv-saved-looks, #mv-preview-options, #mv-redeem) { margin-top: 14px; }
 #armory-panel details summary { cursor: pointer; color: #f5eee3; font-size: .85rem; }
 @media (max-width: 760px) {
+  #armory-panel .mv-areas { gap: 6px; margin-block: 10px 14px; }
+  #armory-panel .mv-areas > button { min-height: 56px; padding: 6px 14px; }
+  #armory-panel .mv-areas strong { font-size: 1.2rem; }
   #armory-panel .mv-costume-thumb { height: 98px; }
   #armory-panel .armory-items { max-height: none; }
 }
