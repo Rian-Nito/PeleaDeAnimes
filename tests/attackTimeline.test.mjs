@@ -17,6 +17,7 @@ after(() => vite.close());
 const { Fighter } = await vite.ssrLoadModule('/src/combat/fighter.ts');
 const { FIGHTER_CONFIGS } = await vite.ssrLoadModule('/src/fighters/configs.ts');
 const { FighterAI } = await vite.ssrLoadModule('/src/combat/ai.ts');
+const { observeOpponent } = await vite.ssrLoadModule('/src/combat/aiPerception.ts');
 const { rankAvailableSkills } = await vite.ssrLoadModule('/src/combat/aiSkillPolicy.ts');
 const { CombatLab } = await vite.ssrLoadModule('/src/lab/combatLab.ts');
 const { AssistRescue, planAssistRescue } = await vite.ssrLoadModule('/src/combat/assistRescue.ts');
@@ -754,7 +755,8 @@ test('CPU Hebi fits Quick Chidori into Itadori hitstun and skips an already clos
   target.position.z = 4.2;
   target.state = 'hitstun';
   target.stateTimer = 0.27;
-  assert.ok(rankAvailableSkills(attacker, target, 4.2, []).every(choice => choice.slot !== 0));
+  assert.ok(rankAvailableSkills(attacker, target, 4.2, [], undefined, observeOpponent(target, 0.15))
+    .every(choice => choice.slot !== 0));
   target.stateTimer = 0.50;
   ai.update(tick, attacker, target, vfx, cb);
   assert.equal(attacker.activeSkillId, 'hebi_chidori');
@@ -768,13 +770,13 @@ test('CPU Hebi fits Quick Chidori into Itadori hitstun and skips an already clos
 test('CPU Hebi reserves Serpent Rush for space or enough time to summon it', () => {
   const match = makeMatch(undefined, 'neutral', true, 'sasuke', 'itadori');
   const { attacker, target } = match;
-  const serpentAvailable = distance => rankAvailableSkills(attacker, target, distance, []).some(choice => choice.slot === 2);
+  const serpentAvailable = (distance, phaseAge = 0) =>
+    rankAvailableSkills(attacker, target, distance, [], undefined, observeOpponent(target, phaseAge))
+      .some(choice => choice.slot === 2);
   assert.equal(serpentAvailable(5), false);
   assert.equal(serpentAvailable(10), true);
   target.state = 'hitstun';
-  target.stateTimer = 0.25;
-  assert.equal(serpentAvailable(5), false);
-  target.stateTimer = 0.55;
+  assert.equal(serpentAvailable(5, 0.17), false);
   assert.equal(serpentAvailable(5), true);
 });
 
@@ -4361,7 +4363,7 @@ test('Simon advances after blocking when the next Steel Ball has cleared', () =>
   for (const situation of ['clear', 'followup', 'recovery']) {
     const match = makeMatch(undefined, 'neutral', true, 'simon', 'gyro');
     const { attacker, target, vfx, cb, contacts } = match;
-    target.position.z = 8;
+    target.position.z = 15;
     attacker.parryCooldown = 1;
     target.faceTarget(attacker);
     const ai = new FighterAI('hard', () => 0);
@@ -4384,9 +4386,9 @@ test('Simon advances after blocking when the next Steel Ball has cleared', () =>
     }
     ai.update(tick, attacker, target, vfx, cb);
     if (situation === 'followup') assert.equal(attacker.isBlocking, true);
-    else if (situation === 'recovery') assert.equal(attacker.activeSkillId, 'drill_rush');
+    else if (situation === 'recovery') assert.notEqual(attacker.activeSkillId, 'drill_rush');
     else {
-      assert.equal(attacker.state, 'move');
+      assert.ok(attacker.state === 'move' || attacker.state === 'dash');
       assert.ok(attacker.velocity.z > 0);
     }
   }
@@ -4415,12 +4417,13 @@ test('Simon base drill advances against Gojo and stops on his body', () => {
 
 test('Simon CPU intercepts a readable projectile and guards when it arrives too early', () => {
   for (const [difficulty, distance, expectsBarrier] of [
-    ['hard', 8, false], ['hard', 15, true], ['hard', 13.6, false], ['expert', 13.6, true],
+    ['hard', 8, false], ['hard', 18, true], ['expert', 17, true],
   ]) {
     const match = makeMatch(undefined, 'neutral', true, 'simon', 'gojo');
     const { attacker, target, vfx, cb } = match;
     attacker.awakened = true;
     attacker.awakeningTimer = 10;
+    attacker.move = () => {};
     target.position.z = distance;
     vfx.spawnProjectile({ ownerId: 1, position: new Vector3(0, 1.4, distance), velocity: new Vector3(0, 0, -35),
       radius: 0.35, damage: 80, knockback: 8, maxAge: 1, kind: 'orb', color: 0xffffff });
@@ -4436,8 +4439,8 @@ test('Simon CPU intercepts a readable projectile and guards when it arrives too 
       advance();
     }
     assert.equal(barrier, expectsBarrier, `${difficulty} at ${distance}, guard ${guarded}, HP ${attacker.hp}`);
-    assert.equal(guarded, !expectsBarrier, `${difficulty} at ${distance}`);
     if (barrier) assert.equal(attacker.hp, attacker.maxHp);
+    else assert.equal(guarded, false, 'the shot arrived before the minimum reaction');
   }
 });
 
@@ -4454,7 +4457,7 @@ test('AI prioritizes Simons situational utility and filters invulnerability and 
     velocity: new Vector3(0, 0, -35), radius: 0.6, damage: 60, knockback: 5, maxAge: 1,
     kind: 'orb', color: 0xffffff });
   assert.equal(rankAvailableSkills(simon, target, 14, vfx.projectiles)[0].skill.id, 'spiral_boomerang');
-  target.invulnTimer = 1;
+  target.state = 'getup';
   assert.deepEqual(rankAvailableSkills(simon, target, 14, vfx.projectiles), []);
 });
 
@@ -5665,7 +5668,7 @@ test('HUD keeps grounded combo damage until recovery and starts a clean string a
 });
 
 test('Hard CPU checks the first Rajada contact before choosing a skill cancel', () => {
-  for (const [remaining, expected] of [[0.11, 'attack'], [0.22, 'skill']]) {
+  for (const [phaseAge, expected] of [[0.30, 'attack'], [0.18, 'skill']]) {
     const match = makeMatch(undefined, 'neutral', true);
     const { attacker, target, vfx, cb } = match;
     const ai = new FighterAI('hard', () => 0);
@@ -5677,7 +5680,9 @@ test('Hard CPU checks the first Rajada contact before choosing a skill cancel', 
     }
     assert.equal(attacker.canComboCancel('skill'), true);
     attacker.skillCooldowns[0] = attacker.skillCooldowns[1] = attacker.skillCooldowns[3] = 5;
-    target.stateTimer = remaining;
+    ai.opponentPhase = 'hitstun';
+    ai.opponentHealth = target.hp;
+    ai.phaseAge = phaseAge;
     ai.update(tick, attacker, target, vfx, cb);
     assert.equal(attacker.state, expected);
     if (expected === 'skill') assert.equal(attacker.activeSkillId, 'cursed_rush');
@@ -5931,13 +5936,18 @@ test('advanced Itadori uses Manji against an incoming grounded dash and Easy kee
     target.position.z = 3.2;
     target.velocity.z = -25;
     target.state = 'dash';
-    new FighterAI(difficulty, () => 0).update(tick, attacker, target, vfx, cb);
+    const ai = new FighterAI(difficulty, () => 0);
+    for (let frame = 0; frame < 11; frame++) {
+      ai.update(tick, attacker, target, vfx, cb);
+      assert.notEqual(attacker.activeSkillId, 'manji_kick');
+    }
+    ai.update(tick, attacker, target, vfx, cb);
     assert.equal(attacker.activeSkillId === 'manji_kick', difficulty === 'expert');
   }
 });
 
 test('Expert calls ranged cover during recovery once and saves close assists for confirms', () => {
-  const { attacker, target } = makeMatch(undefined, 'neutral', true, 'gojo');
+  const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'gojo');
   const scene = new Scene();
   const ranged = new Fighter(0, FIGHTER_CONFIGS.sasuke, scene, new Vector3());
   const close = new Fighter(0, FIGHTER_CONFIGS.itadori, scene, new Vector3());
@@ -5950,6 +5960,9 @@ test('Expert calls ranged cover during recovery once and saves close assists for
   const expert = new FighterAI('expert', () => 0);
   const hard = new FighterAI('hard', () => 0);
   assert.equal(hard.shouldCallAssist(attacker, target, 2, 2, ranged), false);
+  assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, ranged), false);
+  expert.update(tick, attacker, target, vfx, cb);
+  expert.update(0.2, attacker, target, vfx, cb);
   assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, close), false);
   assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, ranged), true);
   assert.equal(expert.shouldCallAssist(attacker, target, 2, 2, ranged), false);
@@ -6157,8 +6170,8 @@ test('Hebi makes progress on every roster matchup in seeded base and Awakening o
 });
 
 test('CPU guard responds only after the configured delay to a visible attack', () => {
-  for (const [difficulty, earliestTick] of [['easy', 21], ['normal', 14], ['hard', 9]]) {
-    const { attacker, target, vfx, cb } = makeMatch();
+  for (const [difficulty, earliestTick] of [['easy', 30], ['normal', 21], ['hard', 16], ['expert', 11]]) {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'gojo');
     const ai = new FighterAI(difficulty, () => 0.1);
     target.state = 'attack';
     target.comboStep = 1;
@@ -6171,4 +6184,88 @@ test('CPU guard responds only after the configured delay to a visible attack', (
     }
     assert.equal(attacker.isBlocking, true, difficulty);
   }
+});
+
+test('CPU only reacts to executed moves and drops expired perceptions and round state', () => {
+  const { attacker, target, vfx, cb } = makeMatch();
+  const ai = new FighterAI('expert', () => 0);
+  ai.decisionTimer = 10;
+  target.activeSkillId = 'black_flash';
+  target.bufferedCancel = { intent: { kind: 'skill', slot: 3 }, state: 'idle', remaining: 1 };
+  for (let i = 0; i < 20; i++) ai.update(tick, attacker, target, vfx, cb);
+  assert.equal(ai.metrics.responses, 0);
+  assert.equal(ai.observedAction, '');
+  target.state = 'hitstun';
+  target.stateTimer = 0.6;
+  const freshStagger = observeOpponent(target, 0.15).stagger;
+  target.stateTimer = 0.1;
+  assert.equal(observeOpponent(target, 0.15).stagger, freshStagger);
+  target.state = 'skill';
+  ai.update(tick, attacker, target, vfx, cb);
+  assert.equal(ai.observedAction, 'skill');
+  assert.equal(ai.metrics.responses, 0);
+  target.state = 'idle';
+  for (let i = 0; i < 20; i++) ai.update(tick, attacker, target, vfx, cb);
+  assert.equal(ai.metrics.responses, 0);
+  const nextRound = ai.forNextRound();
+  assert.equal(nextRound.observedAction, '');
+  assert.equal(nextRound.clock, 0);
+  assert.equal(nextRound.metrics.responses, 0);
+});
+
+test('CPU cannot abandon a committed attack to guard or spend unavailable Storm', () => {
+  const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'gojo');
+  const ai = new FighterAI('expert', () => 0);
+  attacker.stormGauge = 0;
+  attacker.attackM1(target, vfx, cb);
+  target.state = 'grab';
+  for (let frame = 0; frame < 24; frame++) ai.update(tick, attacker, target, vfx, cb);
+  assert.equal(attacker.state, 'attack');
+  assert.equal(attacker.isBlocking, false);
+  assert.equal(attacker.stormGauge, 0);
+  assert.equal(ai.shouldCallAssist(attacker, target, 0, 2), false);
+});
+
+test('CPU reaction occurs on the same simulation tick at different render rates', () => {
+  const responses = [30, 60, 144].map(fps => {
+    const { attacker, target, vfx, cb } = makeMatch(undefined, 'neutral', true, 'gojo');
+    const ai = new FighterAI('expert', () => 0);
+    target.state = 'attack';
+    let accumulator = 0;
+    let steps = 0;
+    for (let frame = 0; frame < fps && !attacker.isBlocking; frame++) {
+      accumulator += 1 / fps;
+      while (accumulator + 1e-8 >= tick && !attacker.isBlocking) {
+        ai.update(tick, attacker, target, vfx, cb);
+        accumulator -= tick;
+        steps++;
+      }
+    }
+    assert.equal(attacker.isBlocking, true);
+    return steps;
+  });
+  assert.deepEqual(responses, [responses[0], responses[0], responses[0]]);
+});
+
+test('matched readable attacks give Easy more missed responses than Expert over seeded trials', () => {
+  function responses(difficulty) {
+    let missed = 0;
+    let reacted = 0;
+    for (let seed = 1; seed <= 24; seed++) {
+      const { attacker, target, vfx, cb } = makeMatch();
+      const ai = new FighterAI(difficulty, () => (seed - 0.5) / 24);
+      ai.decisionTimer = 10;
+      target.state = 'attack';
+      for (let frame = 0; frame < 58; frame++) ai.update(tick, attacker, target, vfx, cb);
+      missed += ai.metrics.missedOpportunities;
+      reacted += ai.metrics.responses;
+      vfx.dispose();
+    }
+    return { missed, reacted };
+  }
+  const easy = responses('easy');
+  const expert = responses('expert');
+  assert.equal(easy.reacted, 24);
+  assert.equal(expert.reacted, 24);
+  assert.ok(easy.missed > expert.missed, JSON.stringify({ easy, expert }));
 });

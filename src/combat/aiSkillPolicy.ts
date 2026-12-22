@@ -2,6 +2,7 @@ import type { Fighter } from './fighter';
 import type { SkillDef } from '../types';
 import type { Projectile } from '../rendering/vfx';
 import { sweptSphereContact } from './hitboxes';
+import { observeOpponent } from './aiPerception';
 
 interface SkillSituation {
   distance: number;
@@ -134,7 +135,7 @@ function scoreSkill(skill: SkillDef, situation: SkillSituation): number {
   return (punishable ? 8 : 5) + (skill.tags.includes('projectile') && distance > 8 ? 2 : 0) - (guarding ? 3 : 0);
 }
 
-function canFuseWithRed(self: Fighter, target: Fighter, red: SkillDef, blue: Projectile): boolean {
+function canFuseWithRed(self: Fighter, target: ReturnType<typeof observeOpponent>, red: SkillDef, blue: Projectile): boolean {
   const forward = target.position.clone().sub(self.position).setY(0).normalize();
   const muzzle = self.position.clone().addScaledVector(forward, Math.min(1.5, self.position.distanceTo(target.position) * 0.5));
   muzzle.y += 1.8 * self.combatScale;
@@ -149,40 +150,40 @@ function canFuseWithRed(self: Fighter, target: Fighter, red: SkillDef, blue: Pro
 }
 
 export function rankAvailableSkills(self: Fighter, target: Fighter, distance: number,
-  projectiles: readonly Projectile[], lastSkill?: string) {
-  if (target.hp <= 0) return [];
-  const targetAttack = target.state === 'attack' || target.state === 'skill';
+  projectiles: readonly Projectile[], lastSkill?: string, observed = observeOpponent(target)) {
+  if (observed.hp <= 0) return [];
+  const targetAttack = observed.swinging || observed.state === 'skill';
   const incomingProjectile = hasIncomingProjectile(self, projectiles, target);
   const redSlot = self.awakened ? self.activeSkills.findIndex(skill => skill.id === 'red') : -1;
   const blue = redSlot >= 0 ? projectiles.find(projectile =>
     projectile.ownerId === self.slotIndex && projectile.tag === 'gojo_blue') : undefined;
   const recall = self.gyro ? self.activeSkills.find(skill => skill.id === 'resonant_recall') : undefined;
   const situation = {
-    distance, height: target.position.y - self.position.y,
+    distance, height: observed.position.y - self.position.y,
     incomingProjectile,
-    advancing: target.state === 'dash',
-    pressure: targetAttack && target.actionRecovery <= 0 && distance < 6,
-    punishable: target.actionRecovery > 0 || (target.state === 'knockdown' && target.onGround),
-    airborne: !target.onGround,
-    guarding: target.isBlocking,
-    combo: target.state === 'hitstun' || target.state === 'knockdown',
-    safe: !incomingProjectile && target.state !== 'dash' && (!targetAttack || target.actionRecovery > 0),
+    advancing: observed.state === 'dash',
+    pressure: targetAttack && !observed.recovering && distance < 6,
+    punishable: observed.recovering || (observed.state === 'knockdown' && observed.onGround),
+    airborne: !observed.onGround,
+    guarding: observed.isBlocking,
+    combo: observed.state === 'hitstun' || observed.state === 'knockdown',
+    safe: !incomingProjectile && observed.state !== 'dash' && (!targetAttack || observed.recovering),
     fighterAirborne: !self.onGround,
     missingHealth: (self.maxHp - self.hp) / self.maxHp,
     insight: self.insightRemaining > 0,
     prepared: self.atmosphericPreparation > 0,
-    punishTime: ['hitstun', 'knockdown'].includes(target.state) ? target.stateTimer : target.actionRecovery,
-    physicalThreat: target.state === 'attack' && !target.attackHitDone || target.state === 'dash',
-    redFusion: !!blue && canFuseWithRed(self, target, self.activeSkills[redSlot], blue),
+    punishTime: Math.max(observed.stagger, observed.recovery),
+    physicalThreat: observed.swinging || observed.state === 'dash',
+    redFusion: !!blue && canFuseWithRed(self, observed, self.activeSkills[redSlot], blue),
     preparingFusion: redSlot >= 0 && !blue && self.skillCooldowns[redSlot] <= 2 &&
-      distance >= 5 && !incomingProjectile && !target.isBlocking,
+      distance >= 5 && !incomingProjectile && !observed.isBlocking,
     recallContact: !!(recall && self.gyro?.canBotRecallThrough(target, recall.startup)),
     lowStock: !!self.gyro && self.gyro.stock <= 1,
   };
   return self.activeSkills.map((skill, slot) => ({
     slot, skill,
     score: !self.canUseSkill(slot) || (self.gyro?.mounted && slot === 2) ||
-      (skill.id !== 'hebi_rebirth' && (target.invulnTimer > 0 || target.state === 'getup')) ||
+      (skill.id !== 'hebi_rebirth' && observed.protectedPose) ||
       (skill.id === 'core_throw' && distance > skill.range)
       ? 0 : (skill.projectileGuardDuration && canInterceptProjectile(self, target, skill, projectiles)
         ? 13 : scoreSkill(skill, situation)) - (skill.id === lastSkill ? 1.5 : 0),

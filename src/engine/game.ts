@@ -3127,7 +3127,10 @@ export class BattleGame {
     const rival = localSide === 1 ? this.p1 : this.p2;
 
     if (code === 'F2') {
-      if (this.matchMode === 'training') this.setCombatDebugVisible(!this.debugVisible);
+      if (this.matchMode === 'training' || (import.meta.env.DEV && this.matchMode === 'ai' &&
+        new URLSearchParams(window.location.search).get('aiDebug') === '1')) {
+        this.setCombatDebugVisible(!this.debugVisible);
+      }
       return;
     }
     if (this.assistRescue) return;
@@ -4133,6 +4136,7 @@ export class BattleGame {
       this.lastCountdownStage = '';
       this.roundNumber++;
       this.matchTime = 99;
+      this.ai = this.ai?.forNextRound() ?? null;
       this.vfx.clear();
       this.applyRoundTowerHooks();
       this.syncRoundMusic();
@@ -4917,7 +4921,7 @@ export class BattleGame {
   }
 
   private updateCombatDebug(dt: number, p1: Fighter, p2: Fighter) {
-    if (this.matchMode !== 'training' || !this.debugVisible) return;
+    if (!this.debugVisible || (this.matchMode !== 'training' && this.matchMode !== 'ai')) return;
     this.debugRefresh -= dt;
     if (this.debugRefresh > 0) return;
     this.debugRefresh = 0.1;
@@ -4925,7 +4929,9 @@ export class BattleGame {
     const data = document.getElementById('combat-debug-data');
     if (!panel || !data) return;
     panel.classList.remove('hidden');
-    data.textContent = this.getDebugFrameLines(p1, p2).join('\n');
+    data.textContent = (this.matchMode === 'ai' && this.ai
+      ? this.ai.debugLines(p2, p1, this.assistCharges[1])
+      : this.getDebugFrameLines(p1, p2)).join('\n');
   }
 
   private getDebugFrameLines(p1: Fighter, p2: Fighter) {
